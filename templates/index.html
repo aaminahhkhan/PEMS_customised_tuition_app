@@ -314,11 +314,16 @@
 
       <!-- Main Fee Table -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <div class="flex justify-between items-center mb-4">
+        <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
           <h3 class="text-base font-bold text-slate-900">All Families Monthly Fee Ledger (<span id="ledger-month-title"></span>)</h3>
-          <span class="text-xs bg-blue-50 text-blue-700 px-3 py-1 rounded-full font-semibold">
-            Online Surcharge: +Rs. <span id="surcharge-tag">200</span>
-          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="sendFeePushReminder('', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+              <i class="fa-solid fa-bell"></i> <span>Push Fee Reminder (All Unpaid)</span>
+            </button>
+            <span class="text-xs bg-blue-50 text-blue-700 px-3 py-1 rounded-full font-semibold">
+              Online Surcharge: +Rs. <span id="surcharge-tag">200</span>
+            </span>
+          </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -1550,7 +1555,11 @@
                           Family paid
                         </label>
                       </div>
-                      <button onclick="openEditFamilyModal('${f.family_id}')" class="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Edit family</button>
+                      <div class="flex flex-wrap justify-end gap-1.5">
+                        ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" onclick="sendFeePushReminder('${f.family_id}', false)" title="Send Phone Push Notification" class="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded"><i class="fa-solid fa-bell mr-1"></i>Push</button>` : ""}
+                        ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" title="Send Fee Reminder on WhatsApp" class="px-2 py-1 text-xs font-bold text-white bg-emerald-500 hover:bg-emerald-600 rounded"><i class="fa-brands fa-whatsapp mr-1"></i>Remind</a>` : ""}
+                        <button onclick="openEditFamilyModal('${f.family_id}')" class="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Edit family</button>
+                      </div>
                     </div>
                   </td>
                 </tr>`;
@@ -2001,6 +2010,41 @@
       const waPhone = formatWhatsAppPhone(targetPhone);
       if (!waPhone) return "#";
       return `https://wa.me/${waPhone}?text=${encodeURIComponent(buildFamilyLoginMessage(fam, targetPhone))}`;
+    }
+
+    function buildFeeReminderWhatsAppUrl(feeRow) {
+      const phones = parsePhoneNumbers(feeRow.guardian_phone);
+      const waPhone = formatWhatsAppPhone(phones[0] || "");
+      if (!waPhone) return "#";
+      const dueAmt = Number(feeRow.balance_due ?? feeRow.base_fee) || 0;
+      const onlineAmt = dueAmt + (Number(feeRow.online_surcharge) || 0);
+      const msg = [
+        `Assalam-o-Alaikum ${feeRow.guardian_name || "Parent"},`,
+        ``,
+        `This is a gentle reminder for *PEMS Academy* monthly tuition fee (Due Date: ${feeRow.custom_due_day || 10}th):`,
+        `• Cash in Hand: Rs. ${dueAmt}`,
+        `• JazzCash / EasyPaisa: Rs. ${onlineAmt}`,
+        ``,
+        `You can also view details in the Parent Portal: ${window.location.origin}/parent`,
+        `Thank you, PEMS Academy`,
+      ].join("\n");
+      return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+    }
+
+    async function sendFeePushReminder(familyId, sendAll = false) {
+      if (sendAll && !confirm("Send a phone push notification reminder to all unpaid families who enabled notifications?")) return;
+      try {
+        const res = await fetch("/api/fees/send-reminder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sendAll ? { send_all: true } : { family_id: familyId })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not send reminder.");
+        alert(`Fee Push Reminders: ${data.sent} sent, ${data.no_subscription} not subscribed yet, ${data.failed} failed.`);
+      } catch (err) {
+        alert(err.message || "Could not send reminder.");
+      }
     }
 
     async function copyFamilyLoginMessage(familyId) {

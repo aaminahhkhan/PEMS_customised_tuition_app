@@ -1,5 +1,6 @@
 .env
 .env.*
+push_subscriptions.json
 __pycache__/
 *.py[cod]
 .vscode/

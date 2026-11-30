@@ -5,8 +5,14 @@ import hmac
 import secrets
 from datetime import date, datetime, timedelta, timezone
 import requests
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory
 import random, logging, json
+
+try:
+    from pywebpush import webpush, WebPushException
+except ImportError:
+    webpush = None
+    WebPushException = Exception
 
 # Load local .env values for direct server startup.
 _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
@@ -26,6 +32,9 @@ SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 TEACHER_PASSWORD = os.environ.get("TEACHER_PASSWORD", "").strip()
+VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:admin@pemsacademy.local").strip()
 
 
 def _parse_teacher_accounts(raw: str) -> dict:
@@ -72,9 +81,9 @@ def enforce_staff_auth():
     if not _auth_enabled():
         return None
     path = request.path
-    # Public routes (parent/student portal, auth endpoints, static assets)
+    # Public routes (parent/student portal, auth endpoints, static assets, service worker)
     if (
-        path in ("/login", "/logout", "/parent", "/portal")
+        path in ("/login", "/logout", "/parent", "/portal", "/sw.js")
         or path.startswith("/static/")
         or path.startswith("/api/parent/")
         or path.startswith("/api/student/")
@@ -1806,6 +1815,151 @@ def assign_students_to_hall():
     if not r.ok:
         return jsonify({"error": r.text}), r.status_code
     return jsonify({"updated": len(cleaned_ids), "hall_name": hall_name})
+
+@app.route("/sw.js")
+def service_worker():
+    resp = send_from_directory(os.path.join(app.root_path, "static"), "sw.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+# ----------------- WEB PUSH NOTIFICATIONS (100% FREE VAPID) -----------------
+PUSH_SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "push_subscriptions.json")
+
+
+def load_push_subscriptions():
+    if not os.path.exists(PUSH_SUBS_FILE):
+        return []
+    try:
+        with open(PUSH_SUBS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_push_subscriptions(subs):
+    with open(PUSH_SUBS_FILE, "w", encoding="utf-8") as f:
+        json.dump(subs, f, ensure_ascii=False, indent=2)
+
+
+def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee"):
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return {"sent": 0, "failed": 0, "no_subscription": 1}
+    subs = load_push_subscriptions()
+    family_subs = [s for s in subs if s.get("family_id") == family_id]
+    if not family_subs:
+        return {"sent": 0, "failed": 0, "no_subscription": 1}
+
+    sent = 0
+    failed = 0
+    expired_endpoints = set()
+    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
+
+    for item in family_subs:
+        sub_info = item.get("subscription")
+        if not sub_info:
+            continue
+        try:
+            webpush(
+                subscription_info=sub_info,
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_EMAIL},
+                timeout=10,
+            )
+            sent += 1
+        except WebPushException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (404, 410):
+                expired_endpoints.add(sub_info.get("endpoint"))
+            failed += 1
+        except Exception:
+            logging.exception("Web push failed")
+            failed += 1
+
+    if expired_endpoints:
+        cleaned = [s for s in subs if (s.get("subscription") or {}).get("endpoint") not in expired_endpoints]
+        save_push_subscriptions(cleaned)
+
+    return {"sent": sent, "failed": failed, "no_subscription": 0}
+
+
+@app.route("/api/parent/push/public-key")
+def push_public_key():
+    return jsonify({
+        "public_key": VAPID_PUBLIC_KEY,
+        "enabled": bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
+    })
+
+
+@app.route("/api/parent/push/subscribe", methods=["POST"])
+def push_subscribe():
+    data = request.json or {}
+    family_id = (data.get("family_id") or "").strip()
+    subscription = data.get("subscription")
+    if not family_id or not isinstance(subscription, dict) or not subscription.get("endpoint"):
+        return jsonify({"error": "family_id and valid push subscription are required."}), 400
+
+    subs = load_push_subscriptions()
+    endpoint = subscription["endpoint"]
+    subs = [s for s in subs if (s.get("subscription") or {}).get("endpoint") != endpoint]
+    subs.append({
+        "family_id": family_id,
+        "subscription": subscription,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    save_push_subscriptions(subs)
+    return jsonify({"success": True, "count": len([s for s in subs if s.get("family_id") == family_id])}), 201
+
+
+@app.route("/api/fees/send-reminder", methods=["POST"])
+def send_fee_push_reminder():
+    data = request.json or {}
+    family_id = (data.get("family_id") or "").strip()
+    send_all = bool(data.get("send_all"))
+    if not family_id and not send_all:
+        return jsonify({"error": "Provide family_id or send_all=true."}), 400
+
+    headers = get_headers()
+    current_month = datetime.now().strftime("%B %Y")
+    r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=id,guardian_name,custom_monthly_fee,custom_due_day", headers=headers)
+    r_inv = requests.get(f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month}&select=family_id,student_id,status", headers=headers)
+    if not r_fam.ok or not r_inv.ok:
+        return jsonify({"error": "Could not load fee status for reminders."}), 502
+
+    paid_family_ids = {
+        inv["family_id"] for inv in r_inv.json()
+        if not inv.get("student_id") and inv.get("status") == "PAID"
+    }
+    targets = r_fam.json()
+    if family_id:
+        targets = [f for f in targets if f["id"] == family_id]
+    else:
+        targets = [
+            f for f in targets
+            if float(f.get("custom_monthly_fee") or 0) > 0 and f["id"] not in paid_family_ids
+        ]
+
+    total_sent = 0
+    total_failed = 0
+    total_no_sub = 0
+    for fam in targets:
+        fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
+        due_day = int(fam.get("custom_due_day") or 10)
+        title = "PEMS Academy — Fee Reminder"
+        body = f"Assalam-o-Alaikum {fam.get('guardian_name', 'Parent')}, {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {due_day}th. Tap to view details."
+        res = send_push_to_family(fam["id"], title, body, url="/parent", tag=f"fee-{current_month}")
+        total_sent += res["sent"]
+        total_failed += res["failed"]
+        total_no_sub += res["no_subscription"]
+
+    return jsonify({
+        "targets": len(targets),
+        "sent": total_sent,
+        "failed": total_failed,
+        "no_subscription": total_no_sub,
+    })
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
