@@ -400,18 +400,39 @@
     </section>
 
     <!-- ==================== TAB 5: QUIZZES & TESTS ==================== -->
-    <section id="tab-quizzes" class="tab-content hidden">
-      <div class="flex justify-between items-center mb-6">
+    <section id="tab-quizzes" class="tab-content hidden space-y-5">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h2 class="text-lg font-bold text-slate-900">Quizzes & Test Marks</h2>
-          <p class="text-xs text-slate-500">Create class tests and record student marks.</p>
+          <h2 class="text-lg font-bold text-slate-900">Quizzes &amp; Test Marks</h2>
+          <p class="text-xs text-slate-500">Create, edit, or delete class tests and manage student marks &amp; remarks.</p>
         </div>
-        <button onclick="openNewQuizModal()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition flex items-center space-x-1.5">
-          <i class="fa-solid fa-plus"></i> <span>+ Create New Quiz</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="text" id="quiz-search" oninput="renderQuizzes()" placeholder="Search title or subject..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-44 sm:w-52 outline-none focus:ring-2 focus:ring-emerald-500">
+          <select id="quiz-class-filter" onchange="renderQuizzes()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="ALL">All Classes</option>
+            <option value="Nursery">Nursery</option>
+            <option value="Prep">Prep</option>
+            <option value="Class 1">Class 1</option>
+            <option value="Class 2">Class 2</option>
+            <option value="Class 3">Class 3</option>
+            <option value="Class 4">Class 4</option>
+            <option value="Class 5">Class 5</option>
+            <option value="Class 6">Class 6</option>
+            <option value="Class 7">Class 7</option>
+            <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+            <option value="Class 9">Class 9</option>
+            <option value="Class 10">Class 10</option>
+            <option value="1st Year">1st Year</option>
+            <option value="2nd Year">2nd Year</option>
+          </select>
+          <button onclick="openNewQuizModal()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition flex items-center space-x-1.5">
+            <i class="fa-solid fa-plus"></i> <span>Create New Quiz</span>
+          </button>
+        </div>
       </div>
 
-      <div id="quizzes-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div id="quizzes-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         <!-- Quiz Cards Loaded via JS -->
       </div>
     </section>
@@ -822,6 +843,52 @@
         </div>
         <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl">Create Quiz</button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT QUIZ -->
+  <div id="modal-edit-quiz" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 class="text-base font-bold text-slate-900">Edit Quiz</h3>
+        <button type="button" onclick="closeModal('modal-edit-quiz')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="form-edit-quiz" onsubmit="submitEditQuiz(event)" class="space-y-3">
+        <input type="hidden" id="edit-quiz-id">
+        <input id="edit-quiz-title" required placeholder="Quiz title" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <div class="grid grid-cols-2 gap-2">
+          <select id="edit-quiz-class" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <option value="Nursery">Nursery</option><option value="Prep">Prep</option><option value="Class 1">Class 1</option><option value="Class 2">Class 2</option><option value="Class 3">Class 3</option><option value="Class 4">Class 4</option><option value="Class 5">Class 5</option><option value="Class 6">Class 6</option><option value="Class 7">Class 7</option><option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option><option value="Class 9">Class 9</option><option value="Class 10">Class 10</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option>
+          </select>
+          <input id="edit-quiz-subject" required placeholder="Subject" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="edit-quiz-total" type="number" required min="1" step="0.5" placeholder="Total marks" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          <input id="edit-quiz-date" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl">Save Quiz Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: QUIZ MARKS SHEET -->
+  <div id="modal-quiz-marks" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="flex justify-between items-start p-5 border-b border-slate-100">
+        <div>
+          <span id="admin-marks-meta" class="text-[11px] font-bold uppercase text-emerald-700">Class • Subject</span>
+          <h3 id="admin-marks-title" class="text-base font-extrabold text-slate-900">Quiz Marks Sheet</h3>
+        </div>
+        <button type="button" onclick="closeModal('modal-quiz-marks')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <div id="admin-marks-list" class="p-5 overflow-y-auto space-y-2.5 flex-1"></div>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center gap-3">
+        <span id="admin-marks-hint" class="text-xs text-slate-500">Leave blank to skip a student.</span>
+        <button type="button" onclick="saveAdminQuizMarks()" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition">
+          <i class="fa-solid fa-floppy-disk mr-1.5"></i> Save &amp; Publish Marks
+        </button>
+      </div>
     </div>
   </div>
 
@@ -1562,23 +1629,213 @@
       }
     }
 
+    let currentQuizzesList = [];
+    let activeAdminQuiz = null;
+    let activeAdminQuizStudents = [];
+
     async function loadQuizzes() {
       try {
         const response = await fetch("/api/quizzes");
         if (!response.ok) throw new Error(`Quizzes request failed (${response.status})`);
-        const quizzes = await response.json();
-        const container = document.getElementById("quizzes-container");
-        container.innerHTML = quizzes.length ? quizzes.map(quiz => `
-          <article class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-            <div class="flex justify-between items-start gap-2">
-              <h3 class="font-bold text-slate-900">${escapeHtml(quiz.title)}</h3>
-              <span class="text-[10px] bg-indigo-50 text-indigo-700 rounded px-2 py-1">${escapeHtml(quiz.class_level)}</span>
-            </div>
-            <p class="text-xs text-slate-500 mt-2">${escapeHtml(quiz.subject)} · ${escapeHtml(quiz.quiz_date)}</p>
-            <p class="text-xs text-slate-500 mt-1">Total marks: ${escapeHtml(quiz.total_marks)}</p>
-          </article>`).join("") : '<p class="text-xs text-slate-400">No quizzes created yet.</p>';
+        currentQuizzesList = await response.json();
+        renderQuizzes();
       } catch (e) {
         console.error("Error loading quizzes", e);
+      }
+    }
+
+    function renderQuizzes() {
+      const container = document.getElementById("quizzes-container");
+      if (!container) return;
+      const q = (document.getElementById("quiz-search")?.value || "").trim().toLowerCase();
+      const clsFilter = document.getElementById("quiz-class-filter")?.value || "ALL";
+      const filtered = currentQuizzesList.filter(quiz => {
+        if (clsFilter !== "ALL" && quiz.class_level !== clsFilter) return false;
+        if (q && !`${quiz.title || ""} ${quiz.subject || ""}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `<p class="text-xs text-slate-400 col-span-full py-8 text-center bg-white rounded-2xl border border-slate-200">No quizzes match this filter.</p>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(quiz => {
+        const scores = quiz.quiz_scores || [];
+        const total = Number(quiz.total_marks) || 20;
+        const gradedCount = scores.length;
+        const avgPct = gradedCount
+          ? Math.round((scores.reduce((acc, s) => acc + (Number(s.marks_obtained) || 0), 0) / (gradedCount * total)) * 100)
+          : null;
+        const highest = gradedCount
+          ? Math.max(...scores.map(s => Number(s.marks_obtained) || 0))
+          : null;
+
+        return `
+          <article class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex justify-between items-start gap-2">
+                <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(quiz.title)}</h3>
+                <span class="text-[10px] font-bold bg-indigo-50 text-indigo-700 rounded-md px-2 py-1 whitespace-nowrap">${escapeHtml(quiz.class_level)}</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1.5">${escapeHtml(quiz.subject)} · ${escapeHtml(quiz.quiz_date)}</p>
+              <div class="flex flex-wrap items-center gap-2 mt-2.5 text-[11px]">
+                <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">Total: ${escapeHtml(total)}</span>
+                <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">${gradedCount} graded</span>
+                ${avgPct !== null ? `<span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold">Avg: ${avgPct}%</span>` : ""}
+                ${highest !== null ? `<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold">Top: ${highest}/${total}</span>` : ""}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+              <button type="button" onclick="openAdminQuizMarks('${quiz.id}')" class="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition">
+                <i class="fa-solid fa-pen-to-square mr-1"></i> Marks (${gradedCount})
+              </button>
+              <button type="button" onclick="openEditQuizModal('${quiz.id}')" title="Edit Quiz" class="py-1.5 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg transition">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" onclick="deleteQuiz('${quiz.id}')" title="Delete Quiz" class="py-1.5 px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-lg transition">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </article>`;
+      }).join("");
+    }
+
+    function openEditQuizModal(quizId) {
+      const quiz = currentQuizzesList.find(item => item.id === quizId);
+      if (!quiz) return;
+      document.getElementById("edit-quiz-id").value = quiz.id;
+      document.getElementById("edit-quiz-title").value = quiz.title || "";
+      document.getElementById("edit-quiz-class").value = quiz.class_level || "Class 9";
+      document.getElementById("edit-quiz-subject").value = quiz.subject || "";
+      document.getElementById("edit-quiz-total").value = quiz.total_marks || 20;
+      document.getElementById("edit-quiz-date").value = quiz.quiz_date || "";
+      openModal("modal-edit-quiz");
+    }
+
+    async function submitEditQuiz(event) {
+      event.preventDefault();
+      const quizId = document.getElementById("edit-quiz-id").value;
+      const payload = {
+        title: document.getElementById("edit-quiz-title").value.trim(),
+        class_level: document.getElementById("edit-quiz-class").value,
+        subject: document.getElementById("edit-quiz-subject").value.trim(),
+        total_marks: document.getElementById("edit-quiz-total").value,
+        quiz_date: document.getElementById("edit-quiz-date").value
+      };
+      try {
+        const res = await fetch(`/api/quizzes/${quizId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not update quiz.");
+        closeModal("modal-edit-quiz");
+        await loadQuizzes();
+      } catch (err) {
+        alert(err.message || "Could not update quiz.");
+      }
+    }
+
+    async function deleteQuiz(quizId) {
+      const quiz = currentQuizzesList.find(item => item.id === quizId);
+      if (!confirm(`Delete quiz "${quiz?.title || "this quiz"}" and all its student marks?`)) return;
+      try {
+        const res = await fetch(`/api/quizzes/${quizId}`, { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not delete quiz.");
+        await loadQuizzes();
+      } catch (err) {
+        alert(err.message || "Could not delete quiz.");
+      }
+    }
+
+    async function openAdminQuizMarks(quizId) {
+      const quiz = currentQuizzesList.find(item => item.id === quizId);
+      if (!quiz) return;
+      activeAdminQuiz = quiz;
+      document.getElementById("admin-marks-meta").innerText = `${quiz.class_level} • ${quiz.subject} • ${quiz.quiz_date}`;
+      document.getElementById("admin-marks-title").innerText = `${quiz.title} (Total: ${quiz.total_marks})`;
+      const listEl = document.getElementById("admin-marks-list");
+      listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Loading students...</p>`;
+      openModal("modal-quiz-marks");
+
+      if (!currentFamiliesList.length) await loadFamilies();
+      const scoreMap = new Map((quiz.quiz_scores || []).map(s => [s.student_id, s]));
+      activeAdminQuizStudents = getActiveStudentsFlat()
+        .filter(s => s.class_level === quiz.class_level)
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      if (!activeAdminQuizStudents.length) {
+        listEl.innerHTML = `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-4">No active students enrolled in ${escapeHtml(quiz.class_level)}.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = activeAdminQuizStudents.map(s => {
+        const existing = scoreMap.get(s.id);
+        const marksVal = existing ? existing.marks_obtained : "";
+        const remarkVal = existing ? (existing.teacher_remark || "") : "";
+        return `
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="min-w-[140px]">
+              <p class="text-xs font-bold text-slate-900">${escapeHtml(s.name)}</p>
+              <p class="text-[10px] text-slate-400">${escapeHtml(s.hall_name)}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 flex-1 justify-end">
+              <input type="number" id="admin-mark-${s.id}" min="0" max="${quiz.total_marks}" step="0.5" value="${escapeHtml(marksVal)}" placeholder="Marks" class="w-20 border border-slate-300 bg-white rounded-lg px-2 py-1.5 text-xs font-bold text-center outline-none focus:ring-2 focus:ring-emerald-500">
+              <span class="text-xs text-slate-400 font-bold">/ ${escapeHtml(quiz.total_marks)}</span>
+              <input type="text" id="admin-remark-${s.id}" value="${escapeHtml(remarkVal)}" placeholder="Remark (optional)" class="flex-1 min-w-[130px] border border-slate-300 bg-white rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+              ${existing ? `<button type="button" onclick="clearAdminQuizScore('${quiz.id}', '${s.id}')" title="Clear saved mark" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"><i class="fa-solid fa-xmark"></i></button>` : ""}
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    async function clearAdminQuizScore(quizId, studentId) {
+      if (!confirm("Remove this student's saved mark?")) return;
+      try {
+        const res = await fetch(`/api/quizzes/${quizId}/scores/${studentId}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("Could not remove score.");
+        await loadQuizzes();
+        openAdminQuizMarks(quizId);
+      } catch (err) {
+        alert(err.message || "Could not remove score.");
+      }
+    }
+
+    async function saveAdminQuizMarks() {
+      if (!activeAdminQuiz) return;
+      const scores = [];
+      for (const s of activeAdminQuizStudents) {
+        const val = document.getElementById(`admin-mark-${s.id}`)?.value;
+        const remark = document.getElementById(`admin-remark-${s.id}`)?.value || "";
+        if (val !== "" && val !== undefined) {
+          scores.push({
+            student_id: s.id,
+            marks_obtained: parseFloat(val),
+            teacher_remark: remark.trim()
+          });
+        }
+      }
+      if (!scores.length) {
+        alert("Enter marks for at least one student.");
+        return;
+      }
+      try {
+        const res = await fetch(`/api/quizzes/${activeAdminQuiz.id}/scores`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scores })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save marks.");
+        closeModal("modal-quiz-marks");
+        await loadQuizzes();
+        alert(`Saved marks for ${scores.length} student(s)!`);
+      } catch (err) {
+        alert(err.message || "Could not save marks.");
       }
     }
 

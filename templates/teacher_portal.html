@@ -346,31 +346,66 @@
     }
 
     // QUIZZES LOGIC
+    let teacherQuizzesList = [];
+
     async function loadRecentQuizzes() {
       const feed = document.getElementById("teacher-quizzes-feed");
       try {
         const res = await fetch("/api/quizzes");
         const list = await res.json();
-        if (list.length === 0) {
+        teacherQuizzesList = Array.isArray(list) ? list : [];
+        if (teacherQuizzesList.length === 0) {
           feed.innerHTML = `<p class="text-xs text-slate-400">No quizzes created yet.</p>`;
           return;
         }
-        feed.innerHTML = list.map(q => `
-          <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center text-xs">
-            <div>
+        feed.innerHTML = teacherQuizzesList.map(q => {
+          const scores = q.quiz_scores || [];
+          const avg = scores.length
+            ? Math.round((scores.reduce((a, s) => a + (Number(s.marks_obtained) || 0), 0) / (scores.length * (Number(q.total_marks) || 20))) * 100)
+            : null;
+          return `
+          <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center gap-2 text-xs">
+            <div class="min-w-0">
               <div class="flex items-center space-x-1.5 mb-0.5">
                 <span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-bold rounded">${q.class_level}</span>
                 <span class="text-slate-400 text-[10px]">${q.quiz_date}</span>
+                ${avg !== null ? `<span class="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded">Avg ${avg}%</span>` : ""}
               </div>
-              <p class="font-bold text-slate-800">${q.title}</p>
-              <p class="text-[10px] text-slate-500">${q.subject} • Total Marks: ${q.total_marks}</p>
+              <p class="font-bold text-slate-800 truncate">${q.title}</p>
+              <p class="text-[10px] text-slate-500">${q.subject} • Total: ${q.total_marks} • ${scores.length} graded</p>
             </div>
-            <button onclick="openExistingQuizMarks('${q.id}', '${q.title}', '${q.class_level}', '${q.subject}', ${q.total_marks})" class="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg transition">
-              Marks Sheet
-            </button>
-          </div>
-        `).join("");
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="openTeacherQuizById('${q.id}')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition">
+                Marks
+              </button>
+              <button onclick="deleteTeacherQuiz('${q.id}')" title="Delete Quiz" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition">
+                <i class="fa-solid fa-trash text-[11px]"></i>
+              </button>
+            </div>
+          </div>`;
+        }).join("");
       } catch (err) { feed.innerHTML = `<p class="text-xs text-rose-500">Error loading quizzes</p>`; }
+    }
+
+    function openTeacherQuizById(id) {
+      const q = teacherQuizzesList.find(item => item.id === id);
+      if (!q) return;
+      openExistingQuizMarks(q.id, q.title, q.class_level, q.subject, q.total_marks, q.quiz_scores || []);
+    }
+
+    async function deleteTeacherQuiz(id) {
+      const q = teacherQuizzesList.find(item => item.id === id);
+      if (!confirm(`Delete quiz "${q?.title || "this quiz"}" and all its marks?`)) return;
+      try {
+        const res = await fetch(`/api/quizzes/${id}`, { method: "DELETE" });
+        if (res.ok) {
+          if (activeQuizId === id) {
+            activeQuizId = null;
+            document.getElementById("marks-sheet-container").classList.add("hidden");
+          }
+          loadRecentQuizzes();
+        }
+      } catch (err) { alert("Error deleting quiz"); }
     }
 
     async function handleCreateQuiz(e) {
@@ -392,13 +427,13 @@
         const created = await res.json();
         if (res.ok) {
           alert("Quiz created! Now enter student marks below.");
-          loadRecentQuizzes();
-          openExistingQuizMarks(created.id, created.title, created.class_level, created.subject, created.total_marks);
+          await loadRecentQuizzes();
+          openExistingQuizMarks(created.id, created.title, created.class_level, created.subject, created.total_marks, []);
         }
       } catch (err) { alert("Error creating quiz"); }
     }
 
-    async function openExistingQuizMarks(id, title, classLevel, subject, totalMarks) {
+    async function openExistingQuizMarks(id, title, classLevel, subject, totalMarks, existingScores = []) {
       activeQuizId = id;
       activeQuizTotal = totalMarks;
 
@@ -406,6 +441,8 @@
       document.getElementById("sheet-title").innerText = title;
       document.getElementById("sheet-total-badge").innerText = `Total: ${totalMarks}`;
       document.getElementById("marks-sheet-container").classList.remove("hidden");
+
+      const scoreMap = new Map((existingScores || []).map(sc => [sc.student_id, sc]));
 
       try {
         const res = await fetch("/api/students");
@@ -418,18 +455,25 @@
           return;
         }
 
-        listContainer.innerHTML = studentsInClass.map(s => `
-          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
-            <div class="flex-1 truncate">
-              <p class="text-xs font-bold text-slate-800">${s.name}</p>
-              <p class="text-[10px] text-slate-400">${s.hall_name || 'Hall 1'}</p>
+        listContainer.innerHTML = studentsInClass.map(s => {
+          const ex = scoreMap.get(s.id);
+          const marksVal = ex ? ex.marks_obtained : "";
+          const remarkVal = ex ? (ex.teacher_remark || "") : "";
+          return `
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex-1 truncate">
+                <p class="text-xs font-bold text-slate-800">${s.name}</p>
+                <p class="text-[10px] text-slate-400">${s.hall_name || 'Hall 1'}</p>
+              </div>
+              <div class="flex items-center space-x-1.5">
+                <input type="number" id="marks-${s.id}" min="0" max="${totalMarks}" step="0.5" value="${marksVal}" placeholder="Marks" class="w-16 border border-slate-300 bg-white rounded-lg px-2 py-1 text-xs font-black text-center outline-none focus:ring-2 focus:ring-emerald-500">
+                <span class="text-xs text-slate-400 font-bold">/ ${totalMarks}</span>
+              </div>
             </div>
-            <div class="flex items-center space-x-2">
-              <input type="number" id="marks-${s.id}" min="0" max="${totalMarks}" placeholder="Marks" class="w-16 border border-slate-300 rounded-lg px-2 py-1 text-xs font-black text-center outline-none focus:ring-2 focus:ring-emerald-500">
-              <span class="text-xs text-slate-400 font-bold">/ ${totalMarks}</span>
-            </div>
-          </div>
-        `).join("");
+            <input type="text" id="remark-${s.id}" value="${String(remarkVal).replace(/"/g, '&quot;')}" placeholder="Teacher remark (optional)" class="w-full border border-slate-200 bg-white rounded-lg px-2.5 py-1 text-[11px] outline-none focus:ring-1 focus:ring-emerald-500">
+          </div>`;
+        }).join("");
 
         document.getElementById("marks-sheet-container").scrollIntoView({ behavior: 'smooth' });
       } catch (err) { console.error("Error loading students for class", err); }
@@ -441,11 +485,12 @@
 
       for (const s of studentsInClass) {
         const input = document.getElementById(`marks-${s.id}`);
+        const remarkInput = document.getElementById(`remark-${s.id}`);
         if (input && input.value !== "") {
           scores.push({
             student_id: s.id,
             marks_obtained: parseFloat(input.value),
-            teacher_remark: ""
+            teacher_remark: remarkInput ? remarkInput.value.trim() : ""
           });
         }
       }
@@ -462,7 +507,11 @@
           body: JSON.stringify({ scores })
         });
         if (res.ok) {
+          await loadRecentQuizzes();
           alert(`Success! Published marks for ${scores.length} student(s). Parents and students can now see them!`);
+        } else {
+          const data = await res.json().catch(() => ({}));
+          alert(data.error || "Error saving quiz marks");
         }
       } catch (err) { alert("Error saving quiz marks"); }
     }
