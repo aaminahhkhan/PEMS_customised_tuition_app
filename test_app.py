@@ -686,6 +686,39 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(del_quiz.call_args.kwargs["params"], {"id": "eq.q1"})
 
+    def test_push_subscription_and_fee_reminder_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
+            with patch.object(app, "PUSH_SUBS_FILE", temp_subs), \
+                 patch.object(app, "VAPID_PUBLIC_KEY", "pub-test"), \
+                 patch.object(app, "VAPID_PRIVATE_KEY", "priv-test"):
+                key_res = self.client.get("/api/parent/push/public-key")
+                self.assertEqual(key_res.status_code, 200)
+                self.assertTrue(key_res.get_json()["enabled"])
+
+                sub_res = self.client.post(
+                    "/api/parent/push/subscribe",
+                    json={
+                        "family_id": "fam-1",
+                        "subscription": {"endpoint": "https://push.example/123", "keys": {"p256dh": "a", "auth": "b"}},
+                    },
+                )
+                self.assertEqual(sub_res.status_code, 201)
+
+                def fake_get(url, headers=None, params=None):
+                    if "families?" in url:
+                        return response([{"id": "fam-1", "guardian_name": "Ali", "custom_monthly_fee": 5000, "custom_due_day": 10}])
+                    if "fee_invoices?" in url:
+                        return response([])
+                    raise AssertionError(f"Unexpected URL: {url}")
+
+                with patch.object(app.requests, "get", side_effect=fake_get), \
+                     patch.object(app, "webpush") as mock_push:
+                    rem = self.client.post("/api/fees/send-reminder", json={"send_all": True})
+                self.assertEqual(rem.status_code, 200)
+                self.assertEqual(rem.get_json()["sent"], 1)
+                self.assertEqual(mock_push.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,6 +116,22 @@
 
       <div class="flex-1 p-5 space-y-5 overflow-y-auto pb-10">
 
+        <!-- PUSH NOTIFICATION OPT-IN BANNER -->
+        <div id="push-optin-banner" class="hidden bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <i class="fa-solid fa-bell text-xs"></i>
+            </span>
+            <div>
+              <p class="text-xs font-extrabold text-indigo-950">Fee &amp; Attendance Notifications</p>
+              <p class="text-[11px] text-indigo-700">Fee reminder phone par hasil karne ke liye Allow karein.</p>
+            </div>
+          </div>
+          <button type="button" onclick="enableParentPushNotifications()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shrink-0 shadow-sm">
+            Enable
+          </button>
+        </div>
+
         <!-- 1. FEE STATUS & PAYMENT CARD -->
         <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
           <div class="flex justify-between items-start mb-3">
@@ -499,6 +515,9 @@
 
     // Auto-login immediately if parent already signed in once on this phone
     document.addEventListener("DOMContentLoaded", () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
       try {
         const raw = localStorage.getItem(PARENT_AUTH_STORAGE_KEY);
         if (raw) {
@@ -510,6 +529,73 @@
       } catch (_) {}
     });
 
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
+    }
+
+    async function checkPushNotificationBanner() {
+      const banner = document.getElementById("push-optin-banner");
+      if (!banner) return;
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        banner.classList.add("hidden");
+        return;
+      }
+      if (Notification.permission === "granted") {
+        banner.classList.add("hidden");
+        // Ensure subscription is synced for this family
+        syncParentPushSubscription().catch(() => {});
+      } else if (Notification.permission === "default") {
+        banner.classList.remove("hidden");
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+
+    async function syncParentPushSubscription() {
+      if (!currentFamilyData?.family?.id) return false;
+      const keyRes = await fetch("/api/parent/push/public-key");
+      const keyData = await keyRes.json();
+      if (!keyData.enabled || !keyData.public_key) return false;
+
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
+        });
+      }
+      const res = await fetch("/api/parent/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          family_id: currentFamilyData.family.id,
+          subscription: sub.toJSON()
+        })
+      });
+      return res.ok;
+    }
+
+    async function enableParentPushNotifications() {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          alert("Please allow notifications in your browser settings to receive fee reminders.");
+          return;
+        }
+        const ok = await syncParentPushSubscription();
+        document.getElementById("push-optin-banner")?.classList.add("hidden");
+        if (ok) {
+          alert("Notifications enabled! You will now receive fee reminders on this phone.");
+        }
+      } catch (err) {
+        alert("Could not enable notifications on this browser/connection (HTTPS required on live phones).");
+      }
+    }
+
     // 2. DASHBOARD DISPLAY
     function showParentDashboard() {
       document.getElementById("view-login").classList.add("hidden");
@@ -518,6 +604,7 @@
 
       const fam = currentFamilyData.family;
       const fee = currentFamilyData.fee_info;
+      checkPushNotificationBanner();
       const settings = currentFamilyData.settings;
       const students = currentFamilyData.students;
       const partialPayment = fee.status === "PARTIALLY_PAID";
