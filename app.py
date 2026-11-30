@@ -92,7 +92,7 @@ def enforce_staff_auth():
         or (path == "/api/halls" and request.method == "GET")
         or (path == "/api/students" and request.method == "GET")
         or path == "/api/quizzes"
-        or (path.startswith("/api/quizzes/") and path.endswith("/scores") and request.method == "POST")
+        or path.startswith("/api/quizzes/")
     )
     if role == "teacher" and teacher_allowed:
         return None
@@ -1157,21 +1157,93 @@ def handle_quizzes():
         return jsonify(r.json())
     return jsonify([]), r.status_code
 
+@app.route("/api/quizzes/<quiz_id>", methods=["PATCH", "DELETE"])
+def modify_quiz(quiz_id):
+    headers = get_headers()
+    if request.method == "DELETE":
+        r = requests.delete(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"})
+        if r.ok:
+            return jsonify({"success": True, "deleted": quiz_id})
+        return jsonify({"error": r.text}), r.status_code
+
+    data = request.json or {}
+    payload = {}
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify({"error": "Quiz title cannot be empty."}), 400
+        payload["title"] = title
+    if "subject" in data:
+        subject = (data.get("subject") or "").strip()
+        if not subject:
+            return jsonify({"error": "Subject cannot be empty."}), 400
+        payload["subject"] = subject
+    if "class_level" in data:
+        class_level = data.get("class_level")
+        if class_level not in CLASS_LEVELS:
+            return jsonify({"error": "Select a valid quiz class."}), 400
+        payload["class_level"] = class_level
+    if "total_marks" in data:
+        try:
+            total_marks = float(data.get("total_marks"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Total marks must be a number."}), 400
+        if total_marks <= 0:
+            return jsonify({"error": "Total marks must be greater than 0."}), 400
+        payload["total_marks"] = total_marks
+    if "quiz_date" in data:
+        qdate = (data.get("quiz_date") or "").strip()
+        try:
+            date.fromisoformat(qdate)
+        except ValueError:
+            return jsonify({"error": "Invalid quiz date."}), 400
+        payload["quiz_date"] = qdate
+
+    if not payload:
+        return jsonify({"error": "No valid fields to update."}), 400
+
+    r = requests.patch(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"}, json=payload)
+    if r.ok:
+        rows = r.json()
+        return jsonify(rows[0] if rows else payload)
+    return jsonify({"error": r.text}), r.status_code
+
+
 @app.route("/api/quizzes/<quiz_id>/scores", methods=["POST"])
 def save_quiz_scores(quiz_id):
     headers = get_headers()
     scores = request.json.get("scores", []) # list of {student_id, marks_obtained, teacher_remark}
+    if not scores:
+        return jsonify({"error": "Provide at least one student score."}), 400
     payload = [{
         "quiz_id": quiz_id,
         "student_id": s["student_id"],
         "marks_obtained": float(s["marks_obtained"]),
-        "teacher_remark": s.get("teacher_remark", "")
+        "teacher_remark": (s.get("teacher_remark") or "").strip()
     } for s in scores]
 
     upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
-    r = requests.post(f"{SUPABASE_URL}/rest/v1/quiz_scores", headers=upsert_headers, json=payload)
+    r = requests.post(
+        f"{SUPABASE_URL}/rest/v1/quiz_scores",
+        headers=upsert_headers,
+        params={"on_conflict": "quiz_id,student_id"},
+        json=payload,
+    )
     if r.ok:
         return jsonify({"success": True, "count": len(scores)})
+    return jsonify({"error": r.text}), r.status_code
+
+
+@app.route("/api/quizzes/<quiz_id>/scores/<student_id>", methods=["DELETE"])
+def delete_quiz_score(quiz_id, student_id):
+    headers = get_headers()
+    r = requests.delete(
+        f"{SUPABASE_URL}/rest/v1/quiz_scores",
+        headers=headers,
+        params={"quiz_id": f"eq.{quiz_id}", "student_id": f"eq.{student_id}"},
+    )
+    if r.ok:
+        return jsonify({"success": True})
     return jsonify({"error": r.text}), r.status_code
 
 # ----------------- SETTINGS -----------------

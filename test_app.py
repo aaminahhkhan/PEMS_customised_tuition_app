@@ -659,6 +659,33 @@ class AcademyApiTests(unittest.TestCase):
         pw = app.generate_password()
         self.assertRegex(pw, r"^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
 
+    def test_quiz_edit_delete_and_score_upsert_and_clear(self):
+        with patch.object(app.requests, "patch", return_value=response([{"id": "q1", "title": "Updated Quiz"}])) as patch_req:
+            edited = self.client.patch(
+                "/api/quizzes/q1",
+                json={"title": "Updated Quiz", "class_level": "Pre-9th", "total_marks": 25},
+            )
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(patch_req.call_args.kwargs["json"]["class_level"], "Pre-9th")
+
+        with patch.object(app.requests, "post", return_value=response([])) as post_req:
+            saved = self.client.post(
+                "/api/quizzes/q1/scores",
+                json={"scores": [{"student_id": "s1", "marks_obtained": 22, "teacher_remark": "Great"}]},
+            )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(post_req.call_args.kwargs["params"], {"on_conflict": "quiz_id,student_id"})
+
+        with patch.object(app.requests, "delete", return_value=response([])) as del_score:
+            cleared = self.client.delete("/api/quizzes/q1/scores/s1")
+        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(del_score.call_args.kwargs["params"], {"quiz_id": "eq.q1", "student_id": "eq.s1"})
+
+        with patch.object(app.requests, "delete", return_value=response([])) as del_quiz:
+            removed = self.client.delete("/api/quizzes/q1")
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(del_quiz.call_args.kwargs["params"], {"id": "eq.q1"})
+
 
 if __name__ == "__main__":
     unittest.main()
