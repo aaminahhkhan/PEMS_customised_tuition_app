@@ -1,0 +1,1603 @@
+import os
+import re
+import math
+from datetime import date, datetime, timezone
+import requests
+from flask import Flask, render_template, request, jsonify
+import random, logging, json
+
+# Load local .env values for direct server startup.
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
+if os.path.exists(_env_path):
+    with open(_env_path) as _env_file:
+        for _line in _env_file:
+            _line = _line.strip()
+            if _line and not _line.startswith('#') and '=' in _line:
+                _key, _value = _line.split('=', 1)
+                os.environ.setdefault(_key.strip(), _value.strip())
+
+app = Flask(__name__)
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+
+def get_headers():
+    """Return Supabase auth headers with return=representation preference."""
+    return {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation"
+    }
+
+
+def generate_password() -> str:
+    """Generate a simple 6‑digit numeric password."""
+    return ''.join(random.choices('0123456789', k=6))
+
+
+CLASS_LEVELS = (
+    "Nursery", "Prep", *(f"Class {level}" for level in range(1, 9)),
+    "Pre-9th", "Class 9", "Class 10",
+    "1st Year", "2nd Year",
+)
+OVERDUE_MODE_ENABLED = False
+
+
+def is_fee_overdue(family, invoice, today=None):
+    """Keep overdue status disabled until the academy explicitly enables it."""
+    if not OVERDUE_MODE_ENABLED:
+        return False
+    today = today or date.today()
+    if today.strftime("%B %Y") != (invoice or {}).get("month_year"):
+        return False
+    if float((family or {}).get("custom_monthly_fee") or 0) <= 0:
+        return False
+    if (invoice or {}).get("status") == "PAID":
+        return False
+    due_day = int((family or {}).get("custom_due_day") or 10)
+    return today.day > due_day
+
+
+def family_billing_mode(family):
+    students = [student for student in family.get("students", []) if student.get("is_active", True)]
+    family_fee = float(family.get("custom_monthly_fee") or 0)
+    student_fees = [float(student.get("custom_monthly_fee") or 0) for student in students]
+    if students and all(fee > 0 for fee in student_fees) and abs(sum(student_fees) - family_fee) < 0.01:
+        return "STUDENT"
+    return "FAMILY"
+
+
+def summarize_family_fee(family, family_invoice, student_invoices):
+    students = [student for student in family.get("students", []) if student.get("is_active", True)]
+    billing_mode = family_billing_mode(family)
+    family_fee = float(family.get("custom_monthly_fee") or 0)
+    base_fee = (
+        sum(float(student.get("custom_monthly_fee") or 0) for student in students)
+        if billing_mode == "STUDENT"
+        else family_fee
+    )
+    family_paid = bool(family_invoice and family_invoice.get("status") == "PAID")
+    student_payments = []
+    for student in students:
+        invoice = student_invoices.get(student["id"])
+        student_paid = family_paid or bool(invoice and invoice.get("status") == "PAID")
+        student_payments.append({
+            "student_id": student["id"],
+            "name": student.get("name", ""),
+            "class_level": student.get("class_level", ""),
+            "base_fee": float(student.get("custom_monthly_fee") or 0),
+            "status": "PAID" if student_paid else (invoice or {}).get("status", "PENDING"),
+            "payment_method": family_invoice.get("payment_method") if family_paid else (invoice or {}).get("payment_method"),
+            "invoice_id": family_invoice.get("id") if family_paid else (invoice or {}).get("id"),
+            "covered_by_family": family_paid,
+        })
+
+    paid_students = [
+        payment for payment in student_payments
+        if payment["status"] == "PAID"
+    ] if billing_mode == "STUDENT" else []
+    if family_paid:
+        status = "PAID"
+        amount_paid = base_fee
+    elif billing_mode == "STUDENT" and students and len(paid_students) == len(students):
+        status = "PAID"
+        amount_paid = base_fee
+    elif paid_students:
+        status = "PARTIALLY_PAID"
+        amount_paid = sum(payment["base_fee"] for payment in paid_students)
+    else:
+        status = (family_invoice or {}).get("status", "PENDING")
+        amount_paid = base_fee if status == "PAID" else 0
+
+    payment_methods = {
+        payment["payment_method"]
+        for payment in paid_students
+        if payment["payment_method"]
+    }
+    payment_method = (
+        family_invoice.get("payment_method") if family_paid
+        else next(iter(payment_methods)) if len(payment_methods) == 1
+        else "MIXED" if len(payment_methods) > 1
+        else (family_invoice or {}).get("payment_method")
+    )
+    return {
+        "billing_mode": billing_mode,
+        "base_fee": base_fee,
+        "amount_paid": amount_paid,
+        "balance_due": max(0, base_fee - amount_paid),
+        "status": status,
+        "payment_method": payment_method,
+        "student_payments": student_payments,
+    }
+
+
+def find_fee_invoice(family_id, month_year, student_id=None):
+    select_fields = "id,family_id,student_id,month_year,status,base_fee,online_surcharge,payment_method,transaction_ref,paid_at"
+    params = {
+        "family_id": f"eq.{family_id}",
+        "month_year": f"eq.{month_year}",
+        "select": select_fields,
+    }
+    params["student_id"] = f"eq.{student_id}" if student_id else "is.null"
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices",
+        headers=get_headers(),
+        params=params,
+    )
+    if not response.ok and "student_id" in response.text and "does not exist" in response.text:
+        if student_id:
+            return None, "Run docs/fee_invoice_student_migration.sql in Supabase to enable individual fee marking.", 503
+        legacy_params = {key: value for key, value in params.items() if key != "student_id"}
+        legacy_params["select"] = select_fields.replace("student_id,", "")
+        response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/fee_invoices",
+            headers=get_headers(),
+            params=legacy_params,
+        )
+    if not response.ok:
+        return None, response.text, response.status_code
+    invoices = response.json()
+    if len(invoices) > 1:
+        return None, "Duplicate invoices exist for this family/student and month.", 409
+    return (invoices[0] if invoices else None), None, None
+
+
+def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=False):
+    existing, error, status_code = find_fee_invoice(family_id, month_year, student_id)
+    if error:
+        return None, error, status_code
+    if not payload.get("status") == "PAID" and not existing and not allow_create:
+        return None, None, None
+
+    url = f"{SUPABASE_URL}/rest/v1/fee_invoices"
+    if existing:
+        response = requests.patch(
+            f"{url}?id=eq.{existing['id']}",
+            headers=get_headers(),
+            json=payload,
+        )
+    else:
+        invoice_payload = {
+            "family_id": family_id,
+            "month_year": month_year,
+            **payload,
+        }
+        if student_id:
+            invoice_payload["student_id"] = student_id
+        response = requests.post(url, headers=get_headers(), json=invoice_payload)
+    if not response.ok:
+        return None, response.text, response.status_code
+    rows = response.json()
+    return (rows[0] if rows else payload), None, None
+
+
+def phone_digits(phone):
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if digits.startswith("0092"):
+        digits = "0" + digits[4:]
+    elif digits.startswith("92") and len(digits) == 12:
+        digits = "0" + digits[2:]
+    elif len(digits) == 10 and digits.startswith("3"):
+        digits = "0" + digits
+    return digits
+
+
+def check_unique_guardian_phone(phone, exclude_family_id=None):
+    if len(phone_digits(phone)) < 7:
+        return jsonify({"error": "Enter a valid guardian phone number."}), 400
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families",
+        headers=get_headers(),
+        params={"select": "id,guardian_phone"},
+    )
+    if not response.ok:
+        return jsonify({"error": "Could not verify phone number uniqueness."}), 502
+    candidate = phone_digits(phone)
+    duplicate = any(
+        family.get("id") != exclude_family_id
+        and phone_digits(family.get("guardian_phone")) == candidate
+        for family in response.json()
+    )
+    if duplicate:
+        return jsonify({"error": "This guardian phone number is already used by another family."}), 409
+    return None
+
+
+# Load admin token from env (used to protect admin API)
+ADMIN_TOKEN = os.getenv('ADMIN_TOKEN')
+
+def send_whatsapp(phone: str, password: str):
+    """Send a WhatsApp message with login credentials.
+    Uses Twilio API if WHATSAPP_* env vars are set; otherwise logs.
+    """
+    sid = os.getenv('WHATSAPP_SID')
+    token = os.getenv('WHATSAPP_TOKEN')
+    sender = os.getenv('WHATSAPP_FROM')
+    if not (sid and token and sender):
+        logging.info(f"[WhatsApp stub] Would send to {phone}: password={password}")
+        return
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+    data = {
+        "From": sender,
+        "To": f"whatsapp:{phone}",
+        "Body": f"Your PE‑MS login password is {password}. Use it with your phone number to sign in."
+    }
+    resp = requests.post(url, data=data, auth=(sid, token))
+    resp.raise_for_status()
+    logging.info(f"[WhatsApp] Sent password to {phone}")
+
+
+# ----------------- PAGES -----------------
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+@app.route("/parent")
+@app.route("/portal")
+def parent_portal():
+    return render_template("parent_portal.html")
+
+@app.route("/teacher")
+def teacher_portal():
+    return render_template("teacher_portal.html")
+
+# ----------------- STATS OVERVIEW -----------------
+@app.route("/api/stats")
+def get_stats():
+    headers = get_headers()
+    today_str = date.today().isoformat()
+    
+    # Students count
+    r_students = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=id,is_active", headers=headers)
+    if not r_students.ok:
+        return jsonify({"error": "Could not load student statistics."}), 502
+    active_students = [s for s in r_students.json() if s.get("is_active", True)]
+    
+    # Families count
+    r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=id,custom_monthly_fee,custom_due_day", headers=headers)
+    if not r_fam.ok:
+        return jsonify({"error": "Could not load family statistics."}), 502
+    families = r_fam.json()
+    
+    # Today's attendance
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{today_str}&select=status", headers=headers)
+    if not r_att.ok:
+        return jsonify({"error": "Could not load attendance statistics."}), 502
+    att_list = r_att.json()
+    present_today = len([a for a in att_list if a.get("status") == "PRESENT"])
+    absent_today = len([a for a in att_list if a.get("status") == "ABSENT"])
+    
+    # Settings (for online fee)
+    r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
+    if not r_set.ok:
+        return jsonify({"error": "Could not load academy settings."}), 502
+    settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+
+    return jsonify({
+        "total_students": len(active_students),
+        "total_families": len(families),
+        "present_today": present_today,
+        "absent_today": absent_today,
+        "defaulters_count": 0,
+        "online_extra_fee": settings.get("online_extra_fee", 200),
+        "today_date": today_str
+    })
+
+# ----------------- FAMILIES & SIBLINGS -----------------
+@app.route("/api/families", methods=["GET", "POST"])
+def handle_families():
+    headers = get_headers()
+    if request.method == "POST":
+        data = request.json or {}
+        if not (data.get("guardian_name") or "").strip():
+            return jsonify({"error": "Family name is required."}), 400
+        due_day = int(data.get("custom_due_day", 10))
+        family_fee = float(data.get("custom_monthly_fee", 0))
+        if due_day < 1 or due_day > 31:
+            return jsonify({"error": "Due day must be between 1 and 31."}), 400
+        if family_fee < 0:
+            return jsonify({"error": "Monthly family fee cannot be negative."}), 400
+        if data.get("student_name") and data.get("class_level", "Class 9") not in CLASS_LEVELS:
+            return jsonify({"error": "Select a valid student class."}), 400
+        phone_error = check_unique_guardian_phone(data.get("guardian_phone"))
+        if phone_error:
+            return phone_error
+        # 1. Create family
+        password = generate_password()
+        fam_payload = {
+            "guardian_name": data.get("guardian_name"),
+            "guardian_phone": data.get("guardian_phone"),
+            "address": data.get("address", ""),
+            "custom_monthly_fee": family_fee,
+            "custom_due_day": due_day,
+            "parent_pin": data.get("parent_pin", "1234"),
+            "password": password,
+        }
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
+        if not r.ok:
+            return jsonify({"error": r.text}), r.status_code
+        new_fam = r.json()[0]
+        
+        # 2. Add first student if provided
+        if data.get("student_name"):
+            std_payload = {
+                "family_id": new_fam["id"],
+                "name": data.get("student_name"),
+                "class_level": data.get("class_level", "Class 9"),
+                "school_name": data.get("school_name", ""),
+                "subjects_mode": data.get("subjects_mode", "ALL"),
+                "selected_subjects": data.get("selected_subjects", []),
+                "hall_name": data.get("hall_name", "Hall 1"),
+                "custom_monthly_fee": data.get("student_fee", 0),
+                "password": password,
+            }
+            student_response = requests.post(
+                f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload
+            )
+            if not student_response.ok:
+                return jsonify({"error": "Family was created, but the first student could not be saved."}), 502
+
+        return jsonify(new_fam), 201
+    
+    # GET families with linked students
+    r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=*,students(*)", headers=headers)
+    if r_fam.ok:
+        return jsonify(r_fam.json())
+    return jsonify({"error": "Could not load families."}), 502
+# ----------------- ADMIN ENDPOINT -----------------
+@app.route("/api/admin/create-family-student", methods=["POST"])
+def admin_create_family_student():
+    # Verify admin token
+    if not ADMIN_TOKEN or request.headers.get("X-Admin-Token") != ADMIN_TOKEN:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    data = request.json or {}
+    # Expected keys: guardian_name, fee, custom_due_day (optional), students (list of dicts)
+    guardian_name = data.get("guardian_name")
+    fee = data.get("fee", 0)
+    custom_due_day = data.get("custom_due_day")
+    students = data.get("students", [])
+
+    # Generate password for family and its students
+    password = generate_password()
+
+    # Build family payload – use unique placeholder phone if none supplied
+    # (guardian_phone has a UNIQUE constraint in Supabase)
+    supplied_phone = data.get("guardian_phone", "")
+    if not supplied_phone or supplied_phone == "0000000000":
+        import hashlib
+        # Deterministic 10-digit fake phone per family name so reruns are idempotent
+        h = int(hashlib.md5(guardian_name.encode()).hexdigest(), 16) % 10_000_000_000
+        placeholder_phone = str(h).zfill(10)
+    else:
+        placeholder_phone = supplied_phone
+
+    fam_payload = {
+        "guardian_name": guardian_name,
+        "guardian_phone": placeholder_phone,
+        "custom_monthly_fee": fee,
+        "custom_due_day": custom_due_day if custom_due_day is not None else 10,
+        "password": password,
+        "parent_pin": data.get("parent_pin", "1234")
+    }
+    fam_resp = requests.post(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), json=fam_payload)
+    if not fam_resp.ok:
+        return jsonify({"error": fam_resp.text}), fam_resp.status_code
+    family_id = fam_resp.json()[0]["id"]
+
+    created_student_ids = []
+    for stu in students:
+        student_payload = {
+            "family_id": family_id,
+            "name": stu.get("first_name", ""),
+            "class_level": stu.get("class_level", "Class 9"),
+            "hall_name": stu.get("hall_name", "Hall 1"),
+            "phone": stu.get("phone", "0000000000"),
+            "password": password,
+            "custom_monthly_fee": stu.get("fee", 0),
+            "is_active": True
+        }
+        std_resp = requests.post(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), json=student_payload)
+        if not std_resp.ok:
+            # Could log or handle error; continue for now
+            continue
+        created_student_ids.append(std_resp.json()[0]["id"])
+
+        # Send WhatsApp if real phone provided
+        phone = stu.get("phone")
+        if phone and phone != "0000000000":
+            send_whatsapp(phone, password)
+
+    return jsonify({"family_id": family_id, "student_ids": created_student_ids, "generated_password": password}), 201
+@app.route("/api/students", methods=["GET", "POST"])
+def handle_students():
+    headers = get_headers()
+    if request.method == "POST":
+        data = request.json or {}
+        class_level = data.get("class_level", "Class 9")
+        fee = float(data.get("custom_monthly_fee", 0) or 0)
+        if class_level not in CLASS_LEVELS:
+            return jsonify({"error": "Select a valid student class."}), 400
+        if fee < 0:
+            return jsonify({"error": "Student fee cannot be negative."}), 400
+        family_response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/families?id=eq.{data.get('family_id')}&select=password",
+            headers=headers,
+        )
+        if not family_response.ok or not family_response.json():
+            return jsonify({"error": "Family not found."}), 404
+        family_password = family_response.json()[0].get("password") or "123456"
+        std_payload = {
+            "family_id": data.get("family_id"),
+            "name": data.get("name"),
+            "class_level": class_level,
+            "school_name": data.get("school_name", ""),
+            "subjects_mode": data.get("subjects_mode", "ALL"),
+            "selected_subjects": data.get("selected_subjects", []),
+            "hall_name": data.get("hall_name", "Hall 1"),
+            "custom_monthly_fee": fee,
+            "password": family_password,
+            "is_active": True,
+        }
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload)
+        if r.ok:
+            return jsonify(r.json()[0]), 201
+        return jsonify({"error": r.text}), r.status_code
+
+    # GET students with family info
+    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=*,families(guardian_name,guardian_phone,custom_monthly_fee,custom_due_day)&order=class_level.asc,name.asc", headers=headers)
+    if r_std.ok:
+        return jsonify(r_std.json())
+    return jsonify({"error": "Could not load students."}), 502
+
+# ----------------- SINGLE-SCREEN ATTENDANCE (2-HALL SUPPORT) -----------------
+@app.route("/api/attendance", methods=["GET", "POST"])
+def handle_attendance():
+    headers = get_headers()
+    att_date = request.args.get("date", date.today().isoformat())
+    hall_filter = request.args.get("hall", "ALL")
+
+    if request.method == "POST":
+        records = request.json.get("records", []) # list of {student_id, status}
+        marked_by = request.json.get("marked_by", "Teacher")
+        if not records:
+            return jsonify({"message": "No records provided"}), 400
+        
+        # Upsert attendance records
+        payload = [{
+            "attendance_date": att_date,
+            "student_id": r["student_id"],
+            "status": r["status"],
+            "marked_by": marked_by
+        } for r in records]
+
+        upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
+        resp = requests.post(
+            f"{SUPABASE_URL}/rest/v1/attendance",
+            headers=upsert_headers,
+            params={"on_conflict": "attendance_date,student_id"},
+            json=payload,
+        )
+        if resp.ok:
+            return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
+        return jsonify({"error": resp.text}), resp.status_code
+
+    # GET: return all active students joined with attendance for given date
+    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,name,class_level,hall_name,families(guardian_name,guardian_phone)&order=hall_name.asc,class_level.asc,name.asc", headers=headers)
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by", headers=headers)
+    if not r_std.ok or not r_att.ok:
+        return jsonify({"error": "Could not load attendance records."}), 502
+
+    students = r_std.json()
+    att_map = {a["student_id"]: a for a in r_att.json()}
+
+    result = []
+
+    try:
+        attendance_date = date.fromisoformat(att_date)
+    except ValueError:
+        attendance_date = date.today()
+
+    if attendance_date.weekday() == 6:
+        try:
+            sunday_overrides = load_sunday_schedule()
+        except (OSError, ValueError):
+            logging.exception("Could not read Sunday schedule")
+            return jsonify({"error": "Sunday schedule data could not be read."}), 500
+        sunday_override = next((r for r in sunday_overrides if r.get("date") == attendance_date.isoformat()), None)
+        if sunday_override:
+            open_classes = set(sunday_override.get("classes") or [])
+            students = [s for s in students if s.get("class_level") in open_classes]
+        else:
+            students = []
+
+    for s in students:
+        hall = s.get("hall_name") or "Hall 1"
+        if hall_filter != "ALL" and hall != hall_filter:
+            continue
+        s_id = s["id"]
+        att_record = att_map.get(s_id, {})
+        status = att_record.get("status", "PRESENT") # default to PRESENT
+        marked_by = att_record.get("marked_by", "")
+        fam = s.get("families") or {}
+        result.append({
+            "student_id": s_id,
+            "name": s["name"],
+            "class_level": s["class_level"],
+            "hall_name": hall,
+            "guardian_name": fam.get("guardian_name", ""),
+            "guardian_phone": fam.get("guardian_phone", ""),
+            "status": status,
+            "marked_by": marked_by
+        })
+
+    return jsonify(result)
+
+
+@app.route("/api/attendance/history")
+def attendance_history():
+    headers = get_headers()
+    today = date.today()
+    default_start = today.replace(day=1).isoformat()
+    start_str = (request.args.get("start_date") or default_start).strip()
+    end_str = (request.args.get("end_date") or today.isoformat()).strip()
+    hall_filter = (request.args.get("hall") or "ALL").strip()
+
+    try:
+        start_dt = date.fromisoformat(start_str)
+        end_dt = date.fromisoformat(end_str)
+    except ValueError:
+        return jsonify({"error": "Invalid start_date or end_date. Use YYYY-MM-DD."}), 400
+    if start_dt > end_dt:
+        return jsonify({"error": "start_date cannot be after end_date."}), 400
+
+    r_std = requests.get(
+        f"{SUPABASE_URL}/rest/v1/students",
+        headers=headers,
+        params={
+            "is_active": "eq.true",
+            "select": "id,name,class_level,hall_name,families(guardian_name,guardian_phone)",
+            "order": "name.asc",
+        },
+    )
+    r_att = requests.get(
+        f"{SUPABASE_URL}/rest/v1/attendance",
+        headers=headers,
+        params={
+            "and": f"(attendance_date.gte.{start_dt.isoformat()},attendance_date.lte.{end_dt.isoformat()})",
+            "select": "attendance_date,student_id,status,marked_by",
+            "order": "attendance_date.asc",
+        },
+    )
+    if not r_std.ok or not r_att.ok:
+        return jsonify({"error": "Could not load attendance history."}), 502
+
+    students = r_std.json()
+    if hall_filter and hall_filter != "ALL":
+        students = [s for s in students if (s.get("hall_name") or "Hall 1") == hall_filter]
+
+    # Load configured custom Sundays within the requested range
+    custom_sundays_by_date = {}
+    try:
+        for rec in load_sunday_schedule():
+            rec_date = rec.get("date", "")
+            if start_dt.isoformat() <= rec_date <= end_dt.isoformat():
+                custom_sundays_by_date[rec_date] = {
+                    "classes": set(rec.get("classes") or []),
+                    "note": rec.get("note") or "",
+                }
+    except (OSError, ValueError):
+        logging.exception("Could not read Sunday schedule for history")
+
+    # Map attendance records: student_id -> { date_str: status }
+    att_by_student = {}
+    dates_by_student = {}
+    for row in r_att.json():
+        sid = row.get("student_id")
+        dstr = row.get("attendance_date")
+        status = row.get("status")
+        if not sid or not dstr or status not in ("PRESENT", "ABSENT"):
+            continue
+        att_by_student.setdefault(sid, {})[dstr] = status
+        dates_by_student.setdefault(sid, set()).add(dstr)
+
+    # Group students by class_level
+    students_by_class = {}
+    for s in students:
+        cls = s.get("class_level") or "Unassigned"
+        students_by_class.setdefault(cls, []).append(s)
+
+    class_order = {cls: idx for idx, cls in enumerate(CLASS_LEVELS)}
+    ordered_classes = sorted(
+        students_by_class.keys(),
+        key=lambda c: (class_order.get(c, 999), c),
+    )
+
+    classes_payload = []
+    grand_present = 0
+    grand_absent = 0
+    all_custom_sunday_dates = set()
+
+    for cls in ordered_classes:
+        cls_students = sorted(students_by_class[cls], key=lambda s: (s.get("name") or "").lower())
+        cls_date_set = set()
+        for s in cls_students:
+            cls_date_set.update(dates_by_student.get(s["id"], set()))
+        # Also include any custom Sundays configured for this class even if not marked yet
+        for dstr, info in custom_sundays_by_date.items():
+            if cls in info["classes"]:
+                cls_date_set.add(dstr)
+
+        sorted_dates = sorted(cls_date_set)
+        date_meta = []
+        for dstr in sorted_dates:
+            try:
+                is_sun = date.fromisoformat(dstr).weekday() == 6
+            except ValueError:
+                is_sun = False
+            cs_info = custom_sundays_by_date.get(dstr)
+            is_custom_sun = is_sun and (bool(cs_info and cls in cs_info["classes"]) or any(dstr in dates_by_student.get(s["id"], set()) for s in cls_students))
+            if is_custom_sun:
+                all_custom_sunday_dates.add(dstr)
+            date_meta.append({
+                "date": dstr,
+                "is_sunday": is_sun,
+                "is_custom_sunday": is_custom_sun,
+                "sunday_note": (cs_info or {}).get("note", "") if is_custom_sun else "",
+            })
+
+        sunday_date_set = {d["date"] for d in date_meta if d["is_custom_sunday"]}
+        cls_present = 0
+        cls_absent = 0
+        student_rows = []
+        for s in cls_students:
+            rec_map = att_by_student.get(s["id"], {})
+            present_days = sum(1 for st in rec_map.values() if st == "PRESENT")
+            absent_days = sum(1 for st in rec_map.values() if st == "ABSENT")
+            total_marked = present_days + absent_days
+            rate = round((present_days / total_marked) * 100) if total_marked else None
+            sun_present = sum(1 for d, st in rec_map.items() if d in sunday_date_set and st == "PRESENT")
+            sun_absent = sum(1 for d, st in rec_map.items() if d in sunday_date_set and st == "ABSENT")
+            cls_present += present_days
+            cls_absent += absent_days
+            fam = s.get("families") or {}
+            student_rows.append({
+                "student_id": s["id"],
+                "name": s.get("name", ""),
+                "hall_name": s.get("hall_name") or "Hall 1",
+                "guardian_name": fam.get("guardian_name", ""),
+                "present_days": present_days,
+                "absent_days": absent_days,
+                "total_marked": total_marked,
+                "attendance_rate": rate,
+                "sunday_present": sun_present,
+                "sunday_absent": sun_absent,
+                "records": rec_map,
+            })
+
+        cls_total = cls_present + cls_absent
+        grand_present += cls_present
+        grand_absent += cls_absent
+        classes_payload.append({
+            "class_level": cls,
+            "student_count": len(student_rows),
+            "dates": date_meta,
+            "custom_sundays_count": len(sunday_date_set),
+            "total_present": cls_present,
+            "total_absent": cls_absent,
+            "attendance_rate": round((cls_present / cls_total) * 100) if cls_total else None,
+            "students": student_rows,
+        })
+
+    grand_total = grand_present + grand_absent
+    return jsonify({
+        "start_date": start_dt.isoformat(),
+        "end_date": end_dt.isoformat(),
+        "hall": hall_filter,
+        "totals": {
+            "total_classes": len(classes_payload),
+            "total_students": len(students),
+            "total_present": grand_present,
+            "total_absent": grand_absent,
+            "attendance_rate": round((grand_present / grand_total) * 100) if grand_total else None,
+            "custom_sundays_count": len(all_custom_sunday_dates),
+        },
+        "classes": classes_payload,
+    })
+
+# ----------------- FEES & DEFAULTERS -----------------
+@app.route("/api/fees")
+def get_fees():
+    headers = get_headers()
+    # Get settings for surcharge
+    r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
+    if not r_set.ok:
+        return jsonify({"error": "Could not load fee settings."}), 502
+    settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+    surcharge = settings.get("online_extra_fee", 200)
+
+    # Get fee amounts for active siblings as well as each family total.
+    r_fam = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families?select=*,students(id,name,class_level,custom_monthly_fee,is_active)",
+        headers=headers,
+    )
+    if not r_fam.ok:
+        return jsonify({"error": "Could not load fee families."}), 502
+    families = r_fam.json()
+
+    current_month_name = datetime.now().strftime("%B %Y")
+    # Check fee invoices
+    r_inv = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month_name}&select=*",
+        headers=headers,
+    )
+    if not r_inv.ok:
+        return jsonify({
+            "error": "Could not load monthly invoices. Apply the student-payment invoice migration first."
+        }), 502
+    r_student_invoice_schema = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices?select=student_id&limit=1",
+        headers=headers,
+    )
+    if not r_student_invoice_schema.ok and not (
+        "student_id" in r_student_invoice_schema.text
+        and "does not exist" in r_student_invoice_schema.text
+    ):
+        return jsonify({"error": "Could not verify individual fee payment support."}), 502
+    student_invoice_schema_ready = r_student_invoice_schema.ok
+    family_invoices = {}
+    student_invoices = {}
+    for invoice in r_inv.json():
+        if invoice.get("student_id"):
+            student_invoices[invoice["student_id"]] = invoice
+        else:
+            family_invoices[invoice["family_id"]] = invoice
+
+    defaulters = []
+    all_fees = []
+
+    for f in families:
+        f_id = f["id"]
+        due_day = f.get("custom_due_day", 10)
+        family_invoice = family_invoices.get(f_id)
+        student_invoices_for_family = {
+            student["id"]: student_invoices[student["id"]]
+            for student in f.get("students", [])
+            if student.get("is_active", True) and student["id"] in student_invoices
+        }
+        summary = summarize_family_fee(f, family_invoice, student_invoices_for_family)
+        base_fee = summary["base_fee"]
+        online_fee = base_fee + surcharge
+
+        # Sibling names
+        kids = [
+            s["name"] + f" ({s['class_level']})"
+            for s in f.get("students", [])
+            if s.get("is_active", True)
+        ]
+
+        is_overdue = is_fee_overdue(f, family_invoice)
+        days_overdue = (date.today().day - due_day) if is_overdue else 0
+
+        fee_item = {
+            "family_id": f_id,
+            "guardian_name": f["guardian_name"],
+            "guardian_phone": f["guardian_phone"],
+            "kids": kids,
+            "base_fee": base_fee,
+            "online_fee": online_fee,
+            "amount_paid": summary["amount_paid"],
+            "balance_due": summary["balance_due"],
+            "billing_mode": summary["billing_mode"],
+            "student_payments": summary["student_payments"],
+            "due_day": due_day,
+            "status": summary["status"],
+            "payment_method": summary["payment_method"],
+            "transaction_ref": (family_invoice or {}).get("transaction_ref"),
+            "is_overdue": is_overdue,
+            "days_overdue": days_overdue,
+            "invoice_id": (family_invoice or {}).get("id")
+        }
+        all_fees.append(fee_item)
+        if is_overdue:
+            defaulters.append(fee_item)
+
+    return jsonify({
+        "month_year": current_month_name,
+        "online_extra_fee": surcharge,
+        "fees": all_fees,
+        "defaulters": defaulters,
+        "settings": settings,
+        "student_invoice_schema_ready": student_invoice_schema_ready,
+    })
+
+
+@app.route("/api/fees/mark-paid", methods=["POST"])
+def set_fee_paid():
+    data = request.json or {}
+    family_id = data.get("family_id")
+    student_id = data.get("student_id")
+    is_paid = data.get("is_paid")
+    payment_method = data.get("payment_method", "CASH")
+    if not family_id:
+        return jsonify({"error": "Family id is required."}), 400
+    if not isinstance(is_paid, bool):
+        return jsonify({"error": "Paid status must be true or false."}), 400
+    if payment_method not in ("CASH", "JAZZCASH", "EASYPAISA"):
+        return jsonify({"error": "Select Cash, JazzCash, or EasyPaisa."}), 400
+
+    family_response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families",
+        headers=get_headers(),
+        params={
+            "id": f"eq.{family_id}",
+            "select": "id,custom_monthly_fee,custom_due_day,students(id,name,class_level,custom_monthly_fee,is_active)",
+        },
+    )
+    if not family_response.ok:
+        return jsonify({"error": "Could not load the family fee details."}), 502
+    if not family_response.json():
+        return jsonify({"error": "Family not found."}), 404
+    family = family_response.json()[0]
+    students = [student for student in family.get("students", []) if student.get("is_active", True)]
+    billing_mode = family_billing_mode(family)
+    month_year = datetime.now().strftime("%B %Y")
+    family_invoice, error, status_code = find_fee_invoice(family_id, month_year)
+    if error:
+        return jsonify({"error": error}), status_code
+
+    if student_id:
+        if billing_mode != "STUDENT":
+            return jsonify({
+                "error": "Individual fee marking is available after every active sibling has an individual fee totaling the family fee."
+            }), 409
+        if family_invoice and family_invoice.get("status") == "PAID":
+            return jsonify({"error": "The family invoice is already paid. Unmark the family before changing individual payments."}), 409
+        student = next((item for item in students if item["id"] == student_id), None)
+        if not student:
+            return jsonify({"error": "Active student not found in this family."}), 404
+        invoice_student_id = student_id
+        amount = float(student.get("custom_monthly_fee") or 0)
+    else:
+        invoice_student_id = None
+        amount = (
+            sum(float(student.get("custom_monthly_fee") or 0) for student in students)
+            if billing_mode == "STUDENT"
+            else float(family.get("custom_monthly_fee") or 0)
+        )
+
+    surcharge = 0
+    if is_paid and payment_method != "CASH":
+        settings_response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1",
+            headers=get_headers(),
+        )
+        if not settings_response.ok:
+            return jsonify({"error": "Could not load the online payment surcharge."}), 502
+        settings = settings_response.json()[0] if settings_response.json() else {}
+        surcharge = float(settings.get("online_extra_fee", 200))
+
+    invoice_payload = {
+        "due_date": date.today().isoformat(),
+        "base_fee": amount,
+        "online_surcharge": surcharge,
+        "status": "PAID" if is_paid else "PENDING",
+        "payment_method": payment_method if is_paid else None,
+        "paid_at": datetime.now(timezone.utc).isoformat() if is_paid else None,
+        "transaction_ref": None,
+    }
+    invoice, error, status_code = save_fee_invoice(
+        family_id, month_year, invoice_student_id, invoice_payload
+    )
+    if error:
+        return jsonify({"error": error}), status_code
+    return jsonify({"success": True, "invoice": invoice, "billing_mode": billing_mode})
+
+
+@app.route("/api/fees/receive-cash", methods=["POST"])
+def receive_cash():
+    headers = get_headers()
+    data = request.json
+    family_id = data.get("family_id")
+    amount = float(data.get("amount", 0))
+    current_month_name = datetime.now().strftime("%B %Y")
+    today_str = date.today().isoformat()
+
+    invoice_payload = {
+        "family_id": family_id,
+        "month_year": current_month_name,
+        "due_date": today_str,
+        "base_fee": amount,
+        "online_surcharge": 0,
+        "status": "PAID",
+        "payment_method": "CASH",
+        "paid_at": datetime.now(timezone.utc).isoformat()
+    }
+    invoice, error, status_code = save_fee_invoice(
+        family_id, current_month_name, None, invoice_payload
+    )
+    if error:
+        return jsonify({"error": error}), status_code
+    return jsonify({"success": True, "invoice": invoice})
+
+@app.route("/api/fees/approve-online", methods=["POST"])
+def approve_online():
+    headers = get_headers()
+    data = request.json
+    family_id = data.get("family_id")
+    amount = float(data.get("amount", 0))
+    surcharge = float(data.get("online_surcharge", 200))
+    payment_method = data.get("payment_method", "JAZZCASH") # or EASYPAISA
+    tx_ref = data.get("transaction_ref", "TRANS123")
+    current_month_name = datetime.now().strftime("%B %Y")
+    today_str = date.today().isoformat()
+
+    invoice_payload = {
+        "family_id": family_id,
+        "month_year": current_month_name,
+        "due_date": today_str,
+        "base_fee": amount,
+        "online_surcharge": surcharge,
+        "status": "PAID",
+        "payment_method": payment_method,
+        "transaction_ref": tx_ref,
+        "paid_at": datetime.now(timezone.utc).isoformat()
+    }
+    invoice, error, status_code = save_fee_invoice(
+        family_id, current_month_name, None, invoice_payload
+    )
+    if error:
+        return jsonify({"error": error}), status_code
+    return jsonify({"success": True, "invoice": invoice})
+
+# ----------------- ANNOUNCEMENTS -----------------
+@app.route("/api/announcements", methods=["GET", "POST"])
+def handle_announcements():
+    headers = get_headers()
+    if request.method == "POST":
+        data = request.json
+        class_level = data.get("target_class", "ALL")
+        if class_level != "ALL" and class_level not in CLASS_LEVELS:
+            return jsonify({"error": "Select a valid announcement class."}), 400
+        payload = {
+            "title": data.get("title"),
+            "message": data.get("message"),
+            "target_class": class_level
+        }
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/announcements", headers=headers, json=payload)
+        if r.ok:
+            return jsonify(r.json()[0]), 201
+        return jsonify({"error": r.text}), r.status_code
+
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc", headers=headers)
+    if r.ok:
+        return jsonify(r.json())
+    return jsonify([]), r.status_code
+
+# ----------------- QUIZZES & MARKS -----------------
+@app.route("/api/quizzes", methods=["GET", "POST"])
+def handle_quizzes():
+    headers = get_headers()
+    if request.method == "POST":
+        data = request.json
+        class_level = data.get("class_level")
+        if class_level not in CLASS_LEVELS:
+            return jsonify({"error": "Select a valid quiz class."}), 400
+        payload = {
+            "title": data.get("title"),
+            "class_level": class_level,
+            "subject": data.get("subject"),
+            "total_marks": float(data.get("total_marks", 20)),
+            "quiz_date": data.get("quiz_date", date.today().isoformat())
+        }
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, json=payload)
+        if r.ok:
+            return jsonify(r.json()[0]), 201
+        return jsonify({"error": r.text}), r.status_code
+
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/quizzes?select=*,quiz_scores(*)&order=quiz_date.desc", headers=headers)
+    if r.ok:
+        return jsonify(r.json())
+    return jsonify([]), r.status_code
+
+@app.route("/api/quizzes/<quiz_id>/scores", methods=["POST"])
+def save_quiz_scores(quiz_id):
+    headers = get_headers()
+    scores = request.json.get("scores", []) # list of {student_id, marks_obtained, teacher_remark}
+    payload = [{
+        "quiz_id": quiz_id,
+        "student_id": s["student_id"],
+        "marks_obtained": float(s["marks_obtained"]),
+        "teacher_remark": s.get("teacher_remark", "")
+    } for s in scores]
+
+    upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
+    r = requests.post(f"{SUPABASE_URL}/rest/v1/quiz_scores", headers=upsert_headers, json=payload)
+    if r.ok:
+        return jsonify({"success": True, "count": len(scores)})
+    return jsonify({"error": r.text}), r.status_code
+
+# ----------------- SETTINGS -----------------
+@app.route("/api/settings", methods=["GET", "POST"])
+def handle_settings():
+    headers = get_headers()
+    if request.method == "POST":
+        data = request.json or {}
+        try:
+            online_extra_fee = float(data.get("online_extra_fee", 200))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Online payment extra fee must be a valid amount."}), 400
+        if not math.isfinite(online_extra_fee) or online_extra_fee < 0:
+            return jsonify({"error": "Online payment extra fee must be zero or more."}), 400
+        payload = {
+            "online_extra_fee": online_extra_fee,
+            "jazzcash_title": data.get("jazzcash_title", "PEMS ACADEMY"),
+            "jazzcash_number": data.get("jazzcash_number", "03001234567"),
+            "easypaisa_title": data.get("easypaisa_title", "PEMS ACADEMY"),
+            "easypaisa_number": data.get("easypaisa_number", "03451234567")
+        }
+        r = requests.patch(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, json=payload)
+        if r.ok:
+            return jsonify(r.json()[0] if r.json() else payload)
+        return jsonify({"error": r.text}), r.status_code
+
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
+    if r.ok and r.json():
+        return jsonify(r.json()[0])
+    return jsonify({"error": "Could not load academy settings."}), 502
+
+# ----------------- MOBILE PARENT & STUDENT APIS -----------------
+@app.route("/api/parent/login", methods=["POST"])
+def parent_login():
+    headers = get_headers()
+    phone = (request.json.get("phone") or "").strip()
+    clean_phone = phone.replace(" ", "").replace("-", "")
+
+    # Look up family by phone
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/families?guardian_phone=ilike.%25{clean_phone[-10:]}%25&select=*,students(*)", headers=headers)
+    if not r.ok or not r.json():
+        return jsonify({"error": "No family account found with this phone number. Please check with academy administration."}), 404
+
+    family = r.json()[0]
+    family["students"] = [
+        student for student in family.get("students", [])
+        if student.get("is_active", True)
+    ]
+    provided_password = (request.json.get("password") or "").strip()
+    stored_password = (family.get("password") or "123456").strip()
+
+    # Password check
+    if provided_password and provided_password != stored_password:
+        return jsonify({"error": "Ghalat Password! Baraye meharbani durust password darj karein (Incorrect Password)."}), 401
+
+    f_id = family["id"]
+    current_month_name = datetime.now().strftime("%B %Y")
+    due_day = family.get("custom_due_day", 10)
+
+    # Get settings for surcharge & account numbers
+    r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
+    settings = r_set.json()[0] if r_set.ok and r_set.json() else {}
+    surcharge = settings.get("online_extra_fee", 200)
+
+    # Check family and student invoices for this month.
+    r_inv = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices?family_id=eq.{f_id}&month_year=eq.{current_month_name}&select=*",
+        headers=headers,
+    )
+    if not r_inv.ok:
+        return jsonify({"error": "Could not load monthly billing. Apply the student-payment invoice migration first."}), 502
+    family_invoice = next((invoice for invoice in r_inv.json() if not invoice.get("student_id")), None)
+    student_invoices = {
+        invoice["student_id"]: invoice
+        for invoice in r_inv.json()
+        if invoice.get("student_id")
+    }
+    summary = summarize_family_fee(family, family_invoice, student_invoices)
+    student_payment_map = {
+        payment["student_id"]: payment for payment in summary["student_payments"]
+    }
+    for student in family["students"]:
+        payment = student_payment_map.get(student["id"], {})
+        student["fee_payment_status"] = payment.get("status", "PENDING")
+        student["fee_payment_method"] = payment.get("payment_method")
+
+    base_fee = summary["base_fee"]
+    online_fee = base_fee + surcharge
+    is_overdue = is_fee_overdue(family, family_invoice)
+    days_overdue = (date.today().day - due_day) if is_overdue else 0
+
+    # Get announcements
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=10", headers=headers)
+    announcements = r_ann.json() if r_ann.ok else []
+
+    return jsonify({
+        "family": family,
+        "students": family.get("students", []),
+        "fee_info": {
+            "month_year": current_month_name,
+            "base_fee": base_fee,
+            "online_fee": online_fee,
+            "online_surcharge": surcharge,
+            "due_day": due_day,
+            "status": summary["status"],
+            "billing_mode": summary["billing_mode"],
+            "amount_paid": summary["amount_paid"],
+            "balance_due": summary["balance_due"],
+            "is_overdue": is_overdue,
+            "days_overdue": days_overdue,
+            "payment_method": summary["payment_method"],
+            "transaction_ref": (family_invoice or {}).get("transaction_ref")
+        },
+        "settings": settings,
+        "announcements": announcements
+    })
+
+@app.route("/api/parent/submit-payment", methods=["POST"])
+def parent_submit_payment():
+    headers = get_headers()
+    data = request.json
+    family_id = data.get("family_id")
+    method = data.get("payment_method", "JAZZCASH") # JAZZCASH or EASYPAISA
+    tx_ref = data.get("transaction_ref", "").strip()
+    current_month_name = datetime.now().strftime("%B %Y")
+    today_str = date.today().isoformat()
+
+    # Load the same fee breakdown used by the parent dashboard so partial student
+    # payments only request the remaining balance.
+    r_fam = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families?id=eq.{family_id}&select=*,students(id,name,class_level,custom_monthly_fee,is_active)",
+        headers=headers,
+    )
+    if not r_fam.ok or not r_fam.json():
+        return jsonify({"error": "Family not found"}), 404
+    fam = r_fam.json()[0]
+
+    r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
+    settings = r_set.json()[0] if r_set.ok and r_set.json() else {}
+    surcharge = settings.get("online_extra_fee", 200)
+
+    r_inv = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices?family_id=eq.{family_id}&month_year=eq.{current_month_name}&select=*",
+        headers=headers,
+    )
+    if not r_inv.ok:
+        return jsonify({"error": "Could not load monthly billing."}), 502
+    invoices = r_inv.json()
+    family_invoice = next((invoice for invoice in invoices if not invoice.get("student_id")), None)
+    student_invoices = {
+        invoice["student_id"]: invoice
+        for invoice in invoices
+        if invoice.get("student_id")
+    }
+    summary = summarize_family_fee(fam, family_invoice, student_invoices)
+    if summary["status"] == "PAID":
+        return jsonify({"error": "This month's fee is already marked paid."}), 409
+    base_fee = (
+        summary["balance_due"]
+        if summary["status"] == "PARTIALLY_PAID"
+        else summary["base_fee"]
+    )
+
+    payload = {
+        "family_id": family_id,
+        "month_year": current_month_name,
+        "due_date": today_str,
+        "base_fee": base_fee,
+        "online_surcharge": surcharge,
+        "status": "VERIFICATION_PENDING",
+        "payment_method": method,
+        "transaction_ref": tx_ref
+    }
+    existing, error, status_code = find_fee_invoice(family_id, current_month_name)
+    if error:
+        return jsonify({"error": error}), status_code
+    if existing and existing.get("status") == "PAID":
+        return jsonify({"error": "This month's family fee is already marked paid."}), 409
+    invoice, error, status_code = save_fee_invoice(
+        family_id, current_month_name, None, payload, allow_create=True
+    )
+    if error:
+        return jsonify({"error": error}), status_code
+    return jsonify({"success": True, "message": "Payment proof submitted! Admin will verify.", "invoice": invoice})
+
+@app.route("/api/student/<student_id>/details")
+def student_details(student_id):
+    headers = get_headers()
+    # Student record
+    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?id=eq.{student_id}&select=*,families(*)", headers=headers)
+    if not r_std.ok or not r_std.json():
+        return jsonify({"error": "Student not found"}), 404
+    student = r_std.json()[0]
+
+    # Attendance history
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=30", headers=headers)
+    attendance = r_att.json() if r_att.ok else []
+
+    # Quiz scores
+    r_scores = requests.get(f"{SUPABASE_URL}/rest/v1/quiz_scores?student_id=eq.{student_id}&select=*,quizzes(*)&order=created_at.desc", headers=headers)
+    scores = r_scores.json() if r_scores.ok else []
+
+    # Targeted announcements (All + student's class)
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?or=(target_class.eq.ALL,target_class.eq.{student['class_level']})&order=created_at.desc&limit=10", headers=headers)
+    announcements = r_ann.json() if r_ann.ok else []
+
+    return jsonify({
+        "student": student,
+        "attendance": attendance,
+        "scores": scores,
+        "announcements": announcements
+    })
+
+@app.route("/api/families/<family_id>", methods=["PATCH"])
+def update_family(family_id):
+    data = request.json or {}
+    payload = {}
+    if "guardian_name" in data:
+        payload["guardian_name"] = data["guardian_name"]
+    if "guardian_phone" in data:
+        phone_error = check_unique_guardian_phone(data["guardian_phone"], family_id)
+        if phone_error:
+            return phone_error
+        payload["guardian_phone"] = data["guardian_phone"]
+    if "address" in data:
+        payload["address"] = data["address"]
+    if "custom_monthly_fee" in data:
+        payload["custom_monthly_fee"] = float(data["custom_monthly_fee"] or 0)
+    if "custom_due_day" in data:
+        due_day = int(data["custom_due_day"] or 10)
+        if due_day < 1 or due_day > 31:
+            return jsonify({"error": "Due day must be between 1 and 31."}), 400
+        payload["custom_due_day"] = due_day
+    if "password" in data:
+        payload["password"] = str(data["password"] or "")
+    if "parent_pin" in data:
+        payload["parent_pin"] = str(data["parent_pin"] or "1234")
+
+    if not payload:
+        return jsonify({"error": "No family fields provided"}), 400
+
+    r = requests.patch(
+        f"{SUPABASE_URL}/rest/v1/families?id=eq.{family_id}",
+        headers=get_headers(),
+        json=payload,
+    )
+    if r.ok:
+        if "password" in payload:
+            student_response = requests.patch(
+                f"{SUPABASE_URL}/rest/v1/students?family_id=eq.{family_id}",
+                headers=get_headers(),
+                json={"password": payload["password"]},
+            )
+            if not student_response.ok:
+                return jsonify({"error": "Family saved, but linked student passwords could not be synchronized."}), 502
+        return jsonify(payload)
+    if r.status_code == 409:
+        return jsonify({"error": "This guardian phone number is already used by another family."}), 409
+    return jsonify({"error": r.text}), r.status_code
+
+@app.route("/api/students/<student_id>", methods=["PATCH"])
+def update_student(student_id):
+    data = request.json or {}
+    payload = {}
+    allowed_fields = {
+        "name": "name",
+        "class_level": "class_level",
+        "school_name": "school_name",
+        "subjects_mode": "subjects_mode",
+        "selected_subjects": "selected_subjects",
+        "hall_name": "hall_name",
+        "is_active": "is_active",
+        "custom_monthly_fee": "custom_monthly_fee",
+    }
+    for input_key, db_key in allowed_fields.items():
+        if input_key in data:
+            if input_key == "custom_monthly_fee":
+                fee = float(data[input_key] or 0)
+                if fee < 0:
+                    return jsonify({"error": "Student fee cannot be negative."}), 400
+                payload[db_key] = fee
+            elif input_key == "class_level":
+                if data[input_key] not in CLASS_LEVELS:
+                    return jsonify({"error": "Select a valid class."}), 400
+                payload[db_key] = data[input_key]
+            elif input_key == "subjects_mode":
+                if data[input_key] not in ("ALL", "SPECIFIC"):
+                    return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
+                payload[db_key] = data[input_key]
+            elif input_key == "selected_subjects":
+                if not isinstance(data[input_key], list):
+                    return jsonify({"error": "Selected subjects must be a list."}), 400
+                payload[db_key] = data[input_key]
+            elif input_key == "is_active":
+                if not isinstance(data[input_key], bool):
+                    return jsonify({"error": "Active status must be true or false."}), 400
+                payload[db_key] = data[input_key]
+            else:
+                payload[db_key] = data[input_key]
+
+    if not payload:
+        return jsonify({"error": "No student fields provided"}), 400
+
+    r = requests.patch(
+        f"{SUPABASE_URL}/rest/v1/students?id=eq.{student_id}",
+        headers=get_headers(),
+        json=payload,
+    )
+    if r.ok:
+        return jsonify(payload)
+    return jsonify({"error": r.text}), r.status_code
+
+# ----------------- SUNDAY SCHEDULE -----------------
+SUNDAY_SCHEDULE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sunday_schedule.json")
+
+
+def load_sunday_schedule():
+    if not os.path.exists(SUNDAY_SCHEDULE_FILE):
+        return []
+    with open(SUNDAY_SCHEDULE_FILE, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, list) or any(
+        not isinstance(record, dict)
+        or not isinstance(record.get("date"), str)
+        or not isinstance(record.get("id"), str)
+        or not isinstance(record.get("classes"), list)
+        for record in data
+    ):
+        raise ValueError("Sunday schedule data must be a list.")
+    return data
+
+
+def save_sunday_schedule(records):
+    with open(SUNDAY_SCHEDULE_FILE, "w", encoding="utf-8") as file:
+        json.dump(records, file, ensure_ascii=False, indent=2)
+
+
+@app.route("/api/sunday-schedule", methods=["GET", "POST", "DELETE"])
+def sunday_schedule():
+    try:
+        records = load_sunday_schedule()
+    except (OSError, ValueError):
+        logging.exception("Could not read Sunday schedule")
+        return jsonify({"error": "Sunday schedule data could not be read."}), 500
+
+    if request.method == "GET":
+        selected_date = (request.args.get("date") or "").strip()
+        if selected_date:
+            records = [r for r in records if r.get("date") == selected_date]
+        return jsonify(records)
+
+    if request.method == "DELETE":
+        schedule_id = (request.json or {}).get("id")
+        if not schedule_id:
+            return jsonify({"error": "Schedule id is required."}), 400
+        if not any(r.get("id") == schedule_id for r in records):
+            return jsonify({"error": "Sunday schedule not found."}), 404
+        records = [r for r in records if r.get("id") != schedule_id]
+        try:
+            save_sunday_schedule(records)
+        except OSError:
+            logging.exception("Could not save Sunday schedule")
+            return jsonify({"error": "Sunday schedule could not be saved."}), 500
+        return jsonify({"success": True})
+
+    data = request.json or {}
+    schedule_date = (data.get("date") or "").strip()
+    classes = data.get("classes") or []
+    note = (data.get("note") or "").strip()
+
+    if not schedule_date:
+        return jsonify({"error": "Sunday date is required"}), 400
+
+    try:
+        parsed_date = date.fromisoformat(schedule_date)
+    except ValueError:
+        return jsonify({"error": "Invalid date"}), 400
+
+    if parsed_date.weekday() != 6:
+        return jsonify({"error": "The selected date must be a Sunday"}), 400
+
+    if not isinstance(classes, list) or not classes:
+        return jsonify({"error": "Select at least one class."}), 400
+    invalid_classes = sorted(set(str(item) for item in classes) - set(CLASS_LEVELS))
+    if invalid_classes:
+        return jsonify({"error": "Schedule contains an invalid class."}), 400
+
+    record = {
+        "id": schedule_date,
+        "date": schedule_date,
+        "classes": sorted(set(classes)),
+        "note": note,
+    }
+    records = [r for r in records if r.get("id") != schedule_date]
+    records.append(record)
+    records.sort(key=lambda r: r.get("date", ""))
+    try:
+        save_sunday_schedule(records)
+    except OSError:
+        logging.exception("Could not save Sunday schedule")
+        return jsonify({"error": "Sunday schedule could not be saved."}), 500
+    return jsonify(record), 201
+
+
+# ----------------- HALLS MANAGEMENT & DISTRIBUTION -----------------
+HALLS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "halls.json")
+DEFAULT_HALLS = ["Hall 1", "Hall 2"]
+
+
+def load_halls():
+    if not os.path.exists(HALLS_FILE):
+        return list(DEFAULT_HALLS)
+    with open(HALLS_FILE, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, list) or not all(isinstance(h, str) and h.strip() for h in data):
+        raise ValueError("Halls data must be a list of non-empty strings.")
+    cleaned = []
+    seen = set()
+    for h in data:
+        name = h.strip()
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            cleaned.append(name)
+    return cleaned or list(DEFAULT_HALLS)
+
+
+def save_halls(halls):
+    with open(HALLS_FILE, "w", encoding="utf-8") as file:
+        json.dump(halls, file, ensure_ascii=False, indent=2)
+
+
+@app.route("/api/halls", methods=["GET", "POST", "PATCH", "DELETE"])
+def manage_halls():
+    try:
+        halls = load_halls()
+    except (OSError, ValueError):
+        logging.exception("Could not read halls")
+        return jsonify({"error": "Halls configuration could not be read."}), 500
+
+    if request.method == "GET":
+        # Also merge any hall_name currently in use by active students so nothing gets hidden
+        try:
+            r = requests.get(
+                f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=hall_name",
+                headers=get_headers(),
+            )
+            if r.ok:
+                existing_lower = {h.lower() for h in halls}
+                for row in r.json():
+                    hn = (row.get("hall_name") or "").strip()
+                    if hn and hn.lower() not in existing_lower:
+                        halls.append(hn)
+                        existing_lower.add(hn.lower())
+        except Exception:
+            pass
+        return jsonify({"halls": halls})
+
+    data = request.json or {}
+
+    if request.method == "POST":
+        name = (data.get("name") or "").strip()
+        if not name or len(name) > 50:
+            return jsonify({"error": "Hall name is required (max 50 characters)."}), 400
+        if any(h.lower() == name.lower() for h in halls):
+            return jsonify({"error": f"Hall '{name}' already exists."}), 409
+        halls.append(name)
+        try:
+            save_halls(halls)
+        except OSError:
+            logging.exception("Could not save halls")
+            return jsonify({"error": "Could not save halls."}), 500
+        return jsonify({"halls": halls, "added": name}), 201
+
+    if request.method == "PATCH":
+        old_name = (data.get("old_name") or "").strip()
+        new_name = (data.get("new_name") or "").strip()
+        if not old_name or not new_name or len(new_name) > 50:
+            return jsonify({"error": "Both old_name and new_name are required (max 50 characters)."}), 400
+        if old_name not in halls:
+            return jsonify({"error": f"Hall '{old_name}' not found."}), 404
+        if old_name.lower() != new_name.lower() and any(h.lower() == new_name.lower() for h in halls):
+            return jsonify({"error": f"Hall '{new_name}' already exists."}), 409
+
+        r = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/students",
+            headers=get_headers(),
+            params={"hall_name": f"eq.{old_name}"},
+            json={"hall_name": new_name},
+        )
+        if not r.ok:
+            return jsonify({"error": f"Could not update students in '{old_name}': {r.text}"}), r.status_code
+
+        halls = [new_name if h == old_name else h for h in halls]
+        try:
+            save_halls(halls)
+        except OSError:
+            logging.exception("Could not save halls")
+            return jsonify({"error": "Could not save halls."}), 500
+        return jsonify({"halls": halls, "old_name": old_name, "new_name": new_name})
+
+    if request.method == "DELETE":
+        name = (data.get("name") or "").strip()
+        if not name or name not in halls:
+            return jsonify({"error": "Hall not found."}), 404
+        if len(halls) <= 1:
+            return jsonify({"error": "Cannot delete the last remaining hall."}), 400
+        remaining = [h for h in halls if h != name]
+        reassign_to = (data.get("reassign_to") or "").strip() or remaining[0]
+        if reassign_to not in remaining:
+            return jsonify({"error": f"Reassign target '{reassign_to}' is not a valid remaining hall."}), 400
+
+        r = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/students",
+            headers=get_headers(),
+            params={"hall_name": f"eq.{name}"},
+            json={"hall_name": reassign_to},
+        )
+        if not r.ok:
+            return jsonify({"error": f"Could not reassign students from '{name}': {r.text}"}), r.status_code
+
+        try:
+            save_halls(remaining)
+        except OSError:
+            logging.exception("Could not save halls")
+            return jsonify({"error": "Could not save halls."}), 500
+        return jsonify({"halls": remaining, "deleted": name, "reassigned_to": reassign_to})
+
+
+@app.route("/api/halls/assign", methods=["POST"])
+def assign_students_to_hall():
+    data = request.json or {}
+    student_ids = data.get("student_ids") or []
+    hall_name = (data.get("hall_name") or "").strip()
+
+    if not hall_name or len(hall_name) > 50:
+        return jsonify({"error": "Valid hall_name is required."}), 400
+    if not isinstance(student_ids, list) or not student_ids:
+        return jsonify({"error": "Select at least one student to move."}), 400
+
+    cleaned_ids = [str(sid).strip() for sid in student_ids if str(sid).strip()]
+    if not cleaned_ids:
+        return jsonify({"error": "Select at least one valid student."}), 400
+
+    # Ensure hall exists in halls.json as well
+    try:
+        halls = load_halls()
+        if not any(h.lower() == hall_name.lower() for h in halls):
+            halls.append(hall_name)
+            save_halls(halls)
+    except (OSError, ValueError):
+        pass
+
+    id_filter = ",".join(cleaned_ids)
+    r = requests.patch(
+        f"{SUPABASE_URL}/rest/v1/students",
+        headers=get_headers(),
+        params={"id": f"in.({id_filter})"},
+        json={"hall_name": hall_name},
+    )
+    if not r.ok:
+        return jsonify({"error": r.text}), r.status_code
+    return jsonify({"updated": len(cleaned_ids), "hall_name": hall_name})
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
