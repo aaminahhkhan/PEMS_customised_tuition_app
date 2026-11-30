@@ -30,9 +30,16 @@
         </div>
       </div>
 
-      <a href="/" class="text-xs text-blue-600 font-bold hover:underline flex items-center space-x-1">
-        <i class="fa-solid fa-laptop text-[10px]"></i> <span>Admin View</span>
-      </a>
+      <div class="flex items-center space-x-3">
+        {% if user_role == 'admin' %}
+        <a href="/" class="text-xs text-blue-600 font-bold hover:underline flex items-center space-x-1">
+          <i class="fa-solid fa-laptop text-[10px]"></i> <span>Admin</span>
+        </a>
+        {% endif %}
+        <a href="/logout" title="Sign Out" class="text-xs text-slate-500 hover:text-rose-600 font-bold flex items-center space-x-1">
+          <i class="fa-solid fa-right-from-bracket text-[10px]"></i> <span>Logout</span>
+        </a>
+      </div>
     </header>
 
     <!-- NAVIGATION TABS -->
@@ -69,12 +76,12 @@
             </select>
           </div>
           <div>
-            <label class="block text-[10px] font-bold text-slate-600 mb-1">Teacher:</label>
-            <select id="teacher-name-input" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500">
-              <option value="Amina">👩‍🏫 Amina</option>
-              <option value="Khadija">👩‍🏫 Khadija</option>
-              <option value="Abdullah">👨‍🏫 Abdullah</option>
-            </select>
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Signed In As:</label>
+            <input type="hidden" id="teacher-name-input" value="{{ teacher_name or 'Teacher' }}">
+            <div class="w-full border border-slate-200 bg-slate-50 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-user-check text-emerald-600"></i>
+              <span>{{ teacher_name or 'Teacher' }}</span>
+            </div>
           </div>
         </div>
 

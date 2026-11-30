@@ -611,6 +611,54 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(cls9["students"][0]["sunday_absent"], 1)
         self.assertEqual(cls10["students"][0]["sunday_present"], 1)
 
+    def test_staff_auth_protects_admin_and_teacher_routes_and_keeps_parent_public(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with patch.object(app, "ADMIN_PASSWORD", "ADM-PASS1"), \
+                 patch.object(app, "TEACHER_ACCOUNTS", {"Amina": "AMN-1111", "Khadija": "KHD-2222"}):
+                # Unauthenticated Admin & Teacher redirect to /login; APIs return 401
+                self.assertEqual(self.client.get("/").status_code, 302)
+                self.assertEqual(self.client.get("/teacher").status_code, 302)
+                self.assertEqual(self.client.get("/api/families").status_code, 401)
+                # Parent portal remains public
+                self.assertEqual(self.client.get("/parent").status_code, 200)
+
+                # Amina cannot log in with Khadija's password
+                bad = self.client.post("/login", data={"role": "teacher", "teacher_name": "Amina", "password": "KHD-2222"})
+                self.assertEqual(bad.status_code, 401)
+
+                # Amina logs in with her own password -> sees /teacher (all halls) and cannot access Admin /api/families
+                res = self.client.post("/login", data={"role": "teacher", "teacher_name": "Amina", "password": "AMN-1111"})
+                self.assertEqual(res.status_code, 302)
+                teacher_page = self.client.get("/teacher")
+                self.assertEqual(teacher_page.status_code, 200)
+                self.assertIn(b"Amina", teacher_page.data)
+                self.assertEqual(self.client.get("/api/families").status_code, 401)
+
+                # Attendance marked by Amina is stamped as Amina regardless of client body
+                with patch.object(app.requests, "post", return_value=response([])) as post_req:
+                    mark = self.client.post(
+                        "/api/attendance?date=2026-11-30",
+                        json={"records": [{"student_id": "s1", "status": "PRESENT"}], "marked_by": "SomeoneElse"},
+                    )
+                self.assertEqual(mark.status_code, 200)
+                self.assertEqual(post_req.call_args.kwargs["json"][0]["marked_by"], "Amina")
+
+                # Admin login allows / and Admin APIs
+                res = self.client.post("/login", data={"role": "admin", "password": "ADM-PASS1"})
+                self.assertEqual(res.status_code, 302)
+                self.assertEqual(self.client.get("/").status_code, 200)
+
+                # Logout clears session
+                self.client.get("/logout")
+                self.assertEqual(self.client.get("/").status_code, 302)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_generated_password_is_strong_readable_code(self):
+        pw = app.generate_password()
+        self.assertRegex(pw, r"^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
+
 
 if __name__ == "__main__":
     unittest.main()

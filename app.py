@@ -1,9 +1,11 @@
 import os
 import re
 import math
-from datetime import date, datetime, timezone
+import hmac
+import secrets
+from datetime import date, datetime, timedelta, timezone
 import requests
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 import random, logging, json
 
 # Load local .env values for direct server startup.
@@ -17,9 +19,29 @@ if os.path.exists(_env_path):
                 os.environ.setdefault(_key.strip(), _value.strip())
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "").strip() or secrets.token_hex(32)
+app.permanent_session_lifetime = timedelta(days=180)
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+TEACHER_PASSWORD = os.environ.get("TEACHER_PASSWORD", "").strip()
+
+
+def _parse_teacher_accounts(raw: str) -> dict:
+    accounts = {}
+    for entry in (raw or "").split(","):
+        entry = entry.strip()
+        if ":" in entry:
+            name, pw = entry.split(":", 1)
+            name, pw = name.strip(), pw.strip()
+            if name and pw:
+                accounts[name] = pw
+    return accounts
+
+
+TEACHER_ACCOUNTS = _parse_teacher_accounts(os.environ.get("TEACHER_ACCOUNTS", ""))
+
 
 def get_headers():
     """Return Supabase auth headers with return=representation preference."""
@@ -32,8 +54,54 @@ def get_headers():
 
 
 def generate_password() -> str:
-    """Generate a simple 6‑digit numeric password."""
-    return ''.join(random.choices('0123456789', k=6))
+    """Generate a stronger 8-char readable password (e.g. K7M4-P9X2), easy to type or copy."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    part1 = "".join(secrets.choice(alphabet) for _ in range(4))
+    part2 = "".join(secrets.choice(alphabet) for _ in range(4))
+    return f"{part1}-{part2}"
+
+
+def _auth_enabled():
+    if app.config.get("TESTING") and not app.config.get("ENFORCE_AUTH_IN_TESTS"):
+        return False
+    return bool(ADMIN_PASSWORD or TEACHER_PASSWORD or TEACHER_ACCOUNTS)
+
+
+@app.before_request
+def enforce_staff_auth():
+    if not _auth_enabled():
+        return None
+    path = request.path
+    # Public routes (parent/student portal, auth endpoints, static assets)
+    if (
+        path in ("/login", "/logout", "/parent", "/portal")
+        or path.startswith("/static/")
+        or path.startswith("/api/parent/")
+        or path.startswith("/api/student/")
+    ):
+        return None
+
+    role = session.get("role")
+    if role == "admin":
+        return None
+
+    # Teacher-accessible routes
+    teacher_allowed = (
+        path == "/teacher"
+        or (path == "/api/attendance" and request.method in ("GET", "POST"))
+        or (path == "/api/halls" and request.method == "GET")
+        or (path == "/api/students" and request.method == "GET")
+        or path == "/api/quizzes"
+        or (path.startswith("/api/quizzes/") and path.endswith("/scores") and request.method == "POST")
+    )
+    if role == "teacher" and teacher_allowed:
+        return None
+
+    if path.startswith("/api/"):
+        return jsonify({"error": "Authentication required."}), 401
+
+    desired_role = "teacher" if path == "/teacher" else "admin"
+    return redirect(url_for("staff_login", next=path, role=desired_role))
 
 
 CLASS_LEVELS = (
@@ -248,7 +316,68 @@ def send_whatsapp(phone: str, password: str):
     logging.info(f"[WhatsApp] Sent password to {phone}")
 
 
-# ----------------- PAGES -----------------
+# ----------------- PAGES & STAFF AUTH -----------------
+@app.route("/login", methods=["GET", "POST"])
+def staff_login():
+    next_url = (request.values.get("next") or "").strip()
+    role = (request.values.get("role") or "admin").strip().lower()
+    if role not in ("admin", "teacher"):
+        role = "admin"
+    teacher_names = list(TEACHER_ACCOUNTS.keys())
+    selected_teacher = (request.values.get("teacher_name") or (teacher_names[0] if teacher_names else "")).strip()
+
+    if request.method == "POST":
+        provided = (request.form.get("password") or "").strip()
+        if role == "admin":
+            ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(provided, ADMIN_PASSWORD)
+            if ok:
+                session.clear()
+                session.permanent = True
+                session["role"] = "admin"
+                session["teacher_name"] = "Admin"
+                target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/"
+                return redirect(target)
+        else:
+            # Check individual teacher account first, then fallback shared teacher password
+            if TEACHER_ACCOUNTS:
+                expected = TEACHER_ACCOUNTS.get(selected_teacher, "")
+                ok = bool(expected) and hmac.compare_digest(provided, expected)
+            else:
+                ok = bool(TEACHER_PASSWORD) and hmac.compare_digest(provided, TEACHER_PASSWORD)
+
+            if ok:
+                session.clear()
+                session.permanent = True
+                session["role"] = "teacher"
+                session["teacher_name"] = selected_teacher or "Teacher"
+                target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
+                return redirect(target)
+
+        return render_template(
+            "login.html",
+            error="Incorrect password. Please try again.",
+            next_url=next_url,
+            role=role,
+            teacher_names=teacher_names,
+            selected_teacher=selected_teacher,
+        ), 401
+
+    return render_template(
+        "login.html",
+        error=None,
+        next_url=next_url,
+        role=role,
+        teacher_names=teacher_names,
+        selected_teacher=selected_teacher,
+    )
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def staff_logout():
+    session.clear()
+    return redirect(url_for("staff_login"))
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -260,7 +389,11 @@ def parent_portal():
 
 @app.route("/teacher")
 def teacher_portal():
-    return render_template("teacher_portal.html")
+    return render_template(
+        "teacher_portal.html",
+        teacher_name=session.get("teacher_name") or "Admin",
+        user_role=session.get("role") or "admin",
+    )
 
 # ----------------- STATS OVERVIEW -----------------
 @app.route("/api/stats")
@@ -480,7 +613,10 @@ def handle_attendance():
 
     if request.method == "POST":
         records = request.json.get("records", []) # list of {student_id, status}
-        marked_by = request.json.get("marked_by", "Teacher")
+        if session.get("role") == "teacher" and session.get("teacher_name"):
+            marked_by = session["teacher_name"]
+        else:
+            marked_by = request.json.get("marked_by", "Teacher")
         if not records:
             return jsonify({"message": "No records provided"}), 400
         
@@ -1087,8 +1223,8 @@ def parent_login():
     provided_password = (request.json.get("password") or "").strip()
     stored_password = (family.get("password") or "123456").strip()
 
-    # Password check
-    if provided_password and provided_password != stored_password:
+    # Password check (case-insensitive so mobile typing is effortless)
+    if provided_password and provided_password.upper() != stored_password.upper():
         return jsonify({"error": "Ghalat Password! Baraye meharbani durust password darj karein (Incorrect Password)."}), 401
 
     f_id = family["id"]
