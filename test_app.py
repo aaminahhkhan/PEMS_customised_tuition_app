@@ -1,0 +1,616 @@
+import json
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import app
+
+
+def response(payload, ok=True, status_code=200):
+    return Mock(ok=ok, status_code=status_code, json=lambda: payload, text="upstream error")
+
+
+class AcademyApiTests(unittest.TestCase):
+    def setUp(self):
+        app.app.config["TESTING"] = True
+        self.client = app.app.test_client()
+
+    def test_sunday_schedule_rejects_non_sunday_and_persists_removal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "SUNDAY_SCHEDULE_FILE", str(Path(directory) / "schedule.json")):
+                invalid = self.client.post(
+                    "/api/sunday-schedule",
+                    json={"date": "2026-11-30", "classes": ["Class 7"]},
+                )
+                self.assertEqual(invalid.status_code, 400)
+
+                created = self.client.post(
+                    "/api/sunday-schedule",
+                    json={"date": "2026-12-06", "classes": ["Class 7", "Nursery"], "note": "Exam"},
+                )
+                self.assertEqual(created.status_code, 201)
+                self.assertEqual(created.get_json()["classes"], ["Class 7", "Nursery"])
+                self.assertEqual(
+                    self.client.get("/api/sunday-schedule?date=2026-12-06").get_json(),
+                    [created.get_json()],
+                )
+
+                removed = self.client.delete("/api/sunday-schedule", json={"id": "2026-12-06"})
+                self.assertEqual(removed.status_code, 200)
+                self.assertEqual(self.client.get("/api/sunday-schedule").get_json(), [])
+                Path(app.SUNDAY_SCHEDULE_FILE).write_text("{invalid", encoding="utf-8")
+                with self.assertLogs(level="ERROR"):
+                    unreadable = self.client.get("/api/sunday-schedule")
+                self.assertEqual(unreadable.status_code, 500)
+                self.assertIn("could not be read", unreadable.get_json()["error"])
+
+    def test_attendance_includes_all_students_on_weekdays_and_only_scheduled_sunday_classes(self):
+        students = [
+            {"id": "n", "name": "Student N", "class_level": "Nursery", "hall_name": "Hall 1", "families": {}},
+            {"id": "s7", "name": "Student 7", "class_level": "Class 7", "hall_name": "Hall 2", "families": {}},
+            {"id": "s8", "name": "Student 8", "class_level": "Class 8", "hall_name": "Hall 1", "families": {}},
+        ]
+
+        def supabase_get(url, **kwargs):
+            self.assertIn("headers", kwargs)
+            return response(students if "/students?" in url else [])
+
+        with tempfile.TemporaryDirectory() as directory:
+            schedule_path = Path(directory) / "schedule.json"
+            with patch.object(app, "SUNDAY_SCHEDULE_FILE", str(schedule_path)):
+                with patch.object(app.requests, "get", side_effect=supabase_get):
+                    weekday = self.client.get("/api/attendance?date=2026-11-30").get_json()
+                    self.assertEqual({student["student_id"] for student in weekday}, {"n", "s7", "s8"})
+                    self.assertEqual(self.client.get("/api/attendance?date=2026-12-06").get_json(), [])
+
+                    schedule_path.write_text(
+                        json.dumps([{"id": "2026-12-06", "date": "2026-12-06", "classes": ["Class 7"]}]),
+                        encoding="utf-8",
+                    )
+                    sunday = self.client.get("/api/attendance?date=2026-12-06").get_json()
+                    self.assertEqual([student["student_id"] for student in sunday], ["s7"])
+
+    def test_overdue_mode_is_disabled_and_enabled_mode_uses_current_month(self):
+        family = {"custom_monthly_fee": 1000, "custom_due_day": 10}
+        invoice = {"month_year": "January 2026", "status": "PENDING"}
+        today = date(2026, 1, 11)
+        self.assertFalse(app.is_fee_overdue(family, invoice, today))
+
+        with patch.object(app, "OVERDUE_MODE_ENABLED", True):
+            self.assertTrue(app.is_fee_overdue(family, invoice, today))
+            self.assertFalse(app.is_fee_overdue(family, {**invoice, "status": "PAID"}, today))
+            self.assertFalse(app.is_fee_overdue({"custom_monthly_fee": 0, "custom_due_day": 1}, invoice, today))
+            self.assertFalse(app.is_fee_overdue(family, invoice, date(2026, 2, 1)))
+
+    def test_fee_ledger_never_reports_overdue_while_mode_is_disabled(self):
+        current_month = date.today().strftime("%B %Y")
+
+        def supabase_get(url, **kwargs):
+            self.assertIn("headers", kwargs)
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            if "fee_invoices" in url:
+                return response([{"family_id": "family-1", "month_year": current_month, "status": "PENDING"}])
+            return response([{
+                "id": "family-1",
+                "guardian_name": "Test family",
+                "guardian_phone": "03000000000",
+                "custom_monthly_fee": 1000,
+                "custom_due_day": 1,
+                "students": [],
+            }])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            result = self.client.get("/api/fees").get_json()
+        self.assertEqual(result["defaulters"], [])
+        self.assertFalse(result["fees"][0]["is_overdue"])
+
+    def test_parent_billing_reports_no_overdue_and_hides_inactive_students(self):
+        family = {
+            "id": "family-1",
+            "guardian_phone": "03000000000",
+            "guardian_name": "Test family",
+            "password": "654321",
+            "custom_monthly_fee": 1000,
+            "custom_due_day": 1,
+            "students": [
+                {"id": "active", "is_active": True},
+                {"id": "inactive", "is_active": False},
+            ],
+        }
+
+        def supabase_get(url, **kwargs):
+            self.assertIn("headers", kwargs)
+            if "/families?" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            result = self.client.post(
+                "/api/parent/login",
+                json={"phone": "03000000000", "password": "654321"},
+            )
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.get_json()["fee_info"]["is_overdue"])
+        self.assertEqual([student["id"] for student in result.get_json()["students"]], ["active"])
+
+    def test_new_family_and_student_are_created_with_shared_password(self):
+        with patch.object(app.requests, "get", return_value=response([])), patch.object(
+            app.requests,
+            "post",
+            side_effect=[
+                response([{"id": "family-1", "guardian_name": "Test family"}]),
+                response([{"id": "student-1"}]),
+            ],
+        ) as post_request:
+            result = self.client.post(
+                "/api/families",
+                json={
+                    "guardian_name": "Test family",
+                    "guardian_phone": "03000000001",
+                    "custom_monthly_fee": 1000,
+                    "custom_due_day": 31,
+                    "student_name": "Test student",
+                    "class_level": "Nursery",
+                },
+            )
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(post_request.call_count, 2)
+        family_payload = post_request.call_args_list[0].kwargs["json"]
+        student_payload = post_request.call_args_list[1].kwargs["json"]
+        self.assertEqual(family_payload["password"], student_payload["password"])
+        self.assertEqual(student_payload["class_level"], "Nursery")
+
+    def test_new_sibling_inherits_family_password(self):
+        with patch.object(
+            app.requests,
+            "get",
+            return_value=response([{"password": "654321"}]),
+        ), patch.object(app.requests, "post", return_value=response([{"id": "student-2"}])) as post_request:
+            result = self.client.post(
+                "/api/students",
+                json={
+                    "family_id": "family-1",
+                    "name": "New sibling",
+                    "class_level": "Class 1",
+                },
+            )
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(post_request.call_args.kwargs["json"]["password"], "654321")
+
+    def test_dashboard_write_endpoints_validate_and_forward_payloads(self):
+        created_response = response([{"id": "created"}])
+        post_results = [
+            response([]),
+            created_response,
+            created_response,
+            response([]),
+        ]
+        with patch.object(app.requests, "post", side_effect=post_results) as post_request, patch.object(
+            app.requests, "patch", return_value=response([])
+        ) as patch_request:
+            attendance = self.client.post(
+                "/api/attendance?date=2026-11-30",
+                json={"records": [{"student_id": "student-1", "status": "PRESENT"}]},
+            )
+            announcement = self.client.post(
+                "/api/announcements",
+                json={"title": "Notice", "message": "Test message", "target_class": "Nursery"},
+            )
+            quiz = self.client.post(
+                "/api/quizzes",
+                json={
+                    "title": "Test quiz",
+                    "class_level": "Nursery",
+                    "subject": "Math",
+                    "total_marks": 20,
+                    "quiz_date": "2026-11-30",
+                },
+            )
+            scores = self.client.post(
+                "/api/quizzes/quiz-1/scores",
+                json={"scores": [{"student_id": "student-1", "marks_obtained": 10}]},
+            )
+            settings = self.client.post(
+                "/api/settings",
+                json={
+                    "online_extra_fee": 200,
+                    "jazzcash_title": "Academy",
+                    "jazzcash_number": "03000000000",
+                    "easypaisa_title": "Academy",
+                    "easypaisa_number": "03000000001",
+                },
+            )
+
+        self.assertEqual([attendance.status_code, announcement.status_code, quiz.status_code, scores.status_code, settings.status_code], [200, 201, 201, 200, 200])
+        self.assertEqual(post_request.call_count, 4)
+        self.assertEqual(patch_request.call_count, 1)
+
+    def test_custom_online_fee_is_saved_and_added_to_parent_payment_total(self):
+        family = {
+            "id": "family-1",
+            "guardian_name": "Test family",
+            "guardian_phone": "03000000000",
+            "password": "654321",
+            "custom_monthly_fee": 1200,
+            "custom_due_day": 10,
+            "students": [{"id": "student-1", "name": "Student", "class_level": "Nursery", "is_active": True}],
+        }
+        settings = {"online_extra_fee": 675}
+
+        with patch.object(app.requests, "patch", return_value=response([settings])) as save_request:
+            negative = self.client.post("/api/settings", json={"online_extra_fee": -1})
+            invalid = self.client.post("/api/settings", json={"online_extra_fee": "not a number"})
+            saved = self.client.post("/api/settings", json={"online_extra_fee": 675})
+
+        self.assertEqual(negative.status_code, 400)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(save_request.call_args.kwargs["json"]["online_extra_fee"], 675)
+
+        def supabase_get(url, **kwargs):
+            self.assertIn("headers", kwargs)
+            if "academy_settings" in url:
+                return response([settings])
+            if "fee_invoices" in url:
+                return response([])
+            if "announcements" in url:
+                return response([])
+            if "families" in url:
+                return response([family])
+            self.fail(f"Unexpected Supabase request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            ledger = self.client.get("/api/fees").get_json()
+            parent = self.client.post(
+                "/api/parent/login",
+                json={"phone": family["guardian_phone"], "password": family["password"]},
+            ).get_json()
+
+        self.assertEqual(ledger["online_extra_fee"], 675)
+        self.assertEqual(ledger["fees"][0]["online_fee"], 1875)
+        self.assertEqual(parent["fee_info"]["online_surcharge"], 675)
+        self.assertEqual(parent["fee_info"]["online_fee"], 1875)
+
+    def test_individual_fee_status_rolls_up_to_family_balance(self):
+        family = {
+            "id": "family-1",
+            "custom_monthly_fee": 1000,
+            "students": [
+                {"id": "student-1", "name": "One", "custom_monthly_fee": 400, "is_active": True},
+                {"id": "student-2", "name": "Two", "custom_monthly_fee": 600, "is_active": True},
+            ],
+        }
+        partial = app.summarize_family_fee(
+            family,
+            None,
+            {"student-1": {"status": "PAID", "base_fee": 400, "payment_method": "CASH"}},
+        )
+        self.assertEqual(partial["billing_mode"], "STUDENT")
+        self.assertEqual(partial["status"], "PARTIALLY_PAID")
+        self.assertEqual(partial["amount_paid"], 400)
+        self.assertEqual(partial["balance_due"], 600)
+
+        family_paid = app.summarize_family_fee(
+            family,
+            {"id": "family-invoice", "status": "PAID", "payment_method": "JAZZCASH"},
+            {},
+        )
+        self.assertEqual(family_paid["status"], "PAID")
+        self.assertTrue(all(payment["covered_by_family"] for payment in family_paid["student_payments"]))
+
+    def test_manual_fee_ticks_record_family_and_student_payments(self):
+        family = {
+            "id": "family-1",
+            "custom_monthly_fee": 1000,
+            "students": [
+                {"id": "student-1", "name": "One", "custom_monthly_fee": 400, "is_active": True},
+                {"id": "student-2", "name": "Two", "custom_monthly_fee": 600, "is_active": True},
+            ],
+        }
+
+        def supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 175}])
+            if "fee_invoices" in url:
+                return response([])
+            self.fail(f"Unexpected Supabase request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=supabase_get), patch.object(
+            app.requests, "post", return_value=response([{"id": "paid-invoice"}])
+        ) as post_request:
+            family_result = self.client.post(
+                "/api/fees/mark-paid",
+                json={
+                    "family_id": "family-1",
+                    "is_paid": True,
+                    "payment_method": "CASH",
+                },
+            )
+        self.assertEqual(family_result.status_code, 200)
+        family_invoice = post_request.call_args.kwargs["json"]
+        self.assertEqual(family_invoice["base_fee"], 1000)
+        self.assertEqual(family_invoice["online_surcharge"], 0)
+        self.assertNotIn("student_id", family_invoice)
+
+        def individual_supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 175}])
+            if "fee_invoices" in url:
+                return response([])
+            self.fail(f"Unexpected Supabase request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=individual_supabase_get), patch.object(
+            app.requests, "post", return_value=response([{"id": "student-invoice"}])
+        ) as post_request:
+            student_result = self.client.post(
+                "/api/fees/mark-paid",
+                json={
+                    "family_id": "family-1",
+                    "student_id": "student-1",
+                    "is_paid": True,
+                    "payment_method": "EASYPAISA",
+                },
+            )
+        self.assertEqual(student_result.status_code, 200)
+        student_invoice = post_request.call_args.kwargs["json"]
+        self.assertEqual(student_invoice["student_id"], "student-1")
+        self.assertEqual(student_invoice["base_fee"], 400)
+        self.assertEqual(student_invoice["online_surcharge"], 175)
+        self.assertEqual(student_invoice["payment_method"], "EASYPAISA")
+
+    def test_individual_tick_is_blocked_when_fee_breakdown_is_incomplete(self):
+        family = {
+            "id": "family-1",
+            "custom_monthly_fee": 1000,
+            "students": [
+                {"id": "student-1", "custom_monthly_fee": 400, "is_active": True},
+                {"id": "student-2", "custom_monthly_fee": 0, "is_active": True},
+            ],
+        }
+        with patch.object(app.requests, "get", side_effect=[
+            response([family]),
+            response([]),
+        ]), patch.object(app.requests, "post") as post_request:
+            result = self.client.post(
+                "/api/fees/mark-paid",
+                json={
+                    "family_id": "family-1",
+                    "student_id": "student-1",
+                    "is_paid": True,
+                    "payment_method": "CASH",
+                },
+            )
+        self.assertEqual(result.status_code, 409)
+        self.assertIn("individual fee", result.get_json()["error"])
+        post_request.assert_not_called()
+
+    def test_individual_payment_tick_requires_the_student_invoice_migration(self):
+        family = {
+            "id": "family-1",
+            "custom_monthly_fee": 1000,
+            "students": [
+                {"id": "student-1", "custom_monthly_fee": 1000, "is_active": True},
+            ],
+        }
+
+        def supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "fee_invoices" in url and kwargs.get("params", {}).get("student_id"):
+                return Mock(
+                    ok=False,
+                    status_code=400,
+                    json=lambda: {"message": "column fee_invoices.student_id does not exist"},
+                    text="column fee_invoices.student_id does not exist",
+                )
+            if "fee_invoices" in url:
+                return response([])
+            self.fail(f"Unexpected Supabase request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=supabase_get), patch.object(
+            app.requests, "post"
+        ) as post_request:
+            result = self.client.post(
+                "/api/fees/mark-paid",
+                json={
+                    "family_id": "family-1",
+                    "student_id": "student-1",
+                    "is_paid": True,
+                    "payment_method": "CASH",
+                },
+            )
+
+        self.assertEqual(result.status_code, 503)
+        self.assertIn("migration.sql", result.get_json()["error"])
+        post_request.assert_not_called()
+
+    def test_parent_online_payment_requests_only_the_remaining_student_balance(self):
+        family = {
+            "id": "family-1",
+            "custom_monthly_fee": 1000,
+            "students": [
+                {"id": "student-1", "custom_monthly_fee": 400, "is_active": True},
+                {"id": "student-2", "custom_monthly_fee": 600, "is_active": True},
+            ],
+        }
+        invoices = [
+            {"student_id": "student-1", "status": "PAID", "payment_method": "CASH"},
+            {"student_id": "student-2", "status": "PENDING"},
+        ]
+
+        def supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 175}])
+            if "fee_invoices" in url and kwargs.get("params", {}).get("student_id") == "is.null":
+                return response([])
+            if "fee_invoices" in url:
+                return response(invoices)
+            self.fail(f"Unexpected Supabase request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=supabase_get), patch.object(
+            app.requests, "post", return_value=response([{"id": "family-invoice"}])
+        ) as post_request:
+            result = self.client.post(
+                "/api/parent/submit-payment",
+                json={
+                    "family_id": "family-1",
+                    "payment_method": "JAZZCASH",
+                    "transaction_ref": "test-reference",
+                },
+            )
+
+        self.assertEqual(result.status_code, 200, result.get_json())
+        saved_invoice = post_request.call_args.kwargs["json"]
+        self.assertEqual(saved_invoice["base_fee"], 600)
+        self.assertEqual(saved_invoice["online_surcharge"], 175)
+
+    def test_family_phone_conflict_is_clear_and_prevents_update(self):
+        with patch.object(app.requests, "get", return_value=response([
+            {"id": "other-family", "guardian_phone": "+92 300 1234567"},
+        ])) as get_request:
+            result = self.client.patch(
+                "/api/families/current-family",
+                json={"guardian_phone": "03001234567"},
+            )
+        self.assertEqual(result.status_code, 409)
+        self.assertIn("already used", result.get_json()["error"])
+        get_request.assert_called_once()
+
+    def test_family_password_update_synchronizes_linked_students(self):
+        with patch.object(app.requests, "get", return_value=response([
+            {"id": "family-1", "guardian_phone": "03000000000"},
+        ])), patch.object(app.requests, "patch", return_value=response([])) as patch_request:
+            result = self.client.patch(
+                "/api/families/family-1",
+                json={"guardian_phone": "03000000000", "password": "654321"},
+            )
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(patch_request.call_count, 2)
+        self.assertEqual(patch_request.call_args_list[1].kwargs["json"], {"password": "654321"})
+
+    def test_student_edit_accepts_all_requested_fields_and_rejects_old_class_labels(self):
+        invalid = self.client.patch(
+            "/api/students/student-1",
+            json={"class_level": "Grade 7"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+        with patch.object(app.requests, "patch", return_value=response([])) as patch_request:
+            result = self.client.patch(
+                "/api/students/student-1",
+                json={
+                    "name": "Student",
+                    "class_level": "Class 7",
+                    "school_name": "School",
+                    "hall_name": "Hall 2",
+                    "subjects_mode": "SPECIFIC",
+                    "selected_subjects": ["Math"],
+                    "custom_monthly_fee": 500,
+                    "is_active": False,
+                },
+            )
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(patch_request.call_args.kwargs["json"]["is_active"])
+        self.assertEqual(patch_request.call_args.kwargs["json"]["selected_subjects"], ["Math"])
+
+    def test_halls_management_and_bulk_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_halls_file = str(Path(tmp_dir) / "halls.json")
+            with patch.object(app, "HALLS_FILE", temp_halls_file):
+                with patch.object(app.requests, "get", return_value=response([])):
+                    initial = self.client.get("/api/halls")
+                self.assertEqual(initial.status_code, 200)
+                self.assertEqual(initial.get_json()["halls"], ["Hall 1", "Hall 2"])
+
+                added = self.client.post("/api/halls", json={"name": "Girls Hall"})
+                self.assertEqual(added.status_code, 201)
+                self.assertIn("Girls Hall", added.get_json()["halls"])
+
+                duplicate = self.client.post("/api/halls", json={"name": "girls hall"})
+                self.assertEqual(duplicate.status_code, 409)
+
+                with patch.object(app.requests, "patch", return_value=response([])) as patch_req:
+                    renamed = self.client.patch(
+                        "/api/halls",
+                        json={"old_name": "Girls Hall", "new_name": "Senior Hall"},
+                    )
+                self.assertEqual(renamed.status_code, 200)
+                self.assertIn("Senior Hall", renamed.get_json()["halls"])
+                self.assertNotIn("Girls Hall", renamed.get_json()["halls"])
+                self.assertEqual(patch_req.call_args.kwargs["json"], {"hall_name": "Senior Hall"})
+
+                with patch.object(app.requests, "patch", return_value=response([])) as assign_req:
+                    assigned = self.client.post(
+                        "/api/halls/assign",
+                        json={"student_ids": ["s1", "s2"], "hall_name": "Senior Hall"},
+                    )
+                self.assertEqual(assigned.status_code, 200)
+                self.assertEqual(assigned.get_json()["updated"], 2)
+                self.assertEqual(assign_req.call_args.kwargs["params"], {"id": "in.(s1,s2)"})
+
+                with patch.object(app.requests, "patch", return_value=response([])) as del_req:
+                    deleted = self.client.delete(
+                        "/api/halls",
+                        json={"name": "Senior Hall", "reassign_to": "Hall 1"},
+                    )
+                self.assertEqual(deleted.status_code, 200)
+                self.assertEqual(deleted.get_json()["halls"], ["Hall 1", "Hall 2"])
+                self.assertEqual(del_req.call_args.kwargs["json"], {"hall_name": "Hall 1"})
+
+    def test_attendance_history_groups_separately_by_class_and_includes_custom_sundays(self):
+        bad = self.client.get("/api/attendance/history?start_date=2026-11-30&end_date=2026-11-01")
+        self.assertEqual(bad.status_code, 400)
+
+        students_data = [
+            {"id": "s1", "name": "Ali", "class_level": "Class 9", "hall_name": "Hall 1", "families": {"guardian_name": "Khan"}},
+            {"id": "s2", "name": "Sara", "class_level": "Class 10", "hall_name": "Hall 2", "families": {"guardian_name": "Malik"}},
+        ]
+        attendance_data = [
+            {"attendance_date": "2026-11-28", "student_id": "s1", "status": "PRESENT", "marked_by": "Admin"},
+            {"attendance_date": "2026-11-29", "student_id": "s1", "status": "ABSENT", "marked_by": "Admin"},
+            {"attendance_date": "2026-11-29", "student_id": "s2", "status": "PRESENT", "marked_by": "Admin"},
+        ]
+        sunday_data = [
+            {"id": "2026-11-29", "date": "2026-11-29", "classes": ["Class 9", "Class 10"], "note": "Mock test"},
+        ]
+
+        def fake_get(url, headers=None, params=None):
+            if url.endswith("/students"):
+                return response(students_data)
+            if url.endswith("/attendance"):
+                return response(attendance_data)
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch.object(app.requests, "get", side_effect=fake_get), \
+             patch.object(app, "load_sunday_schedule", return_value=sunday_data):
+            res = self.client.get("/api/attendance/history?start_date=2026-11-25&end_date=2026-11-30")
+
+        self.assertEqual(res.status_code, 200)
+        body = res.get_json()
+        self.assertEqual(body["totals"]["total_classes"], 2)
+        self.assertEqual(body["totals"]["custom_sundays_count"], 1)
+
+        cls9, cls10 = body["classes"][0], body["classes"][1]
+        self.assertEqual(cls9["class_level"], "Class 9")
+        self.assertEqual(cls10["class_level"], "Class 10")
+        self.assertEqual([d["date"] for d in cls9["dates"]], ["2026-11-28", "2026-11-29"])
+        self.assertTrue(cls9["dates"][1]["is_custom_sunday"])
+        self.assertEqual(cls9["students"][0]["present_days"], 1)
+        self.assertEqual(cls9["students"][0]["absent_days"], 1)
+        self.assertEqual(cls9["students"][0]["sunday_absent"], 1)
+        self.assertEqual(cls10["students"][0]["sunday_present"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

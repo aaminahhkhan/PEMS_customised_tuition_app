@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>PEMS ACADEMY — Teacher Portal</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
+    .mobile-frame { max-width: 520px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
+    .t-tab.active { color: #059669; border-bottom: 2px solid #059669; font-weight: 700; }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <div class="mobile-frame shadow-2xl relative flex flex-col min-h-screen">
+
+    <!-- TOP HEADER -->
+    <header class="bg-white border-b border-slate-200 px-5 py-3 sticky top-0 z-20 flex justify-between items-center shadow-sm">
+      <div class="flex items-center space-x-2.5">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-600 flex items-center justify-center text-white font-bold text-sm shadow">
+          T
+        </div>
+        <div>
+          <h1 class="text-sm font-black text-slate-900 tracking-tight">PEMS ACADEMY</h1>
+          <p class="text-[10px] text-slate-400 font-semibold uppercase">Teacher Multi-Hall Portal</p>
+        </div>
+      </div>
+
+      <a href="/" class="text-xs text-blue-600 font-bold hover:underline flex items-center space-x-1">
+        <i class="fa-solid fa-laptop text-[10px]"></i> <span>Admin View</span>
+      </a>
+    </header>
+
+    <!-- NAVIGATION TABS -->
+    <div class="flex border-b border-slate-200 bg-white px-4 text-xs font-semibold">
+      <button onclick="switchTeacherTab('attendance')" id="tab-btn-att" class="t-tab active py-3 px-3 transition flex items-center space-x-1.5">
+        <i class="fa-solid fa-clipboard-user"></i> <span>Hall Attendance (Live)</span>
+      </button>
+      <button onclick="switchTeacherTab('quizzes')" id="tab-btn-quiz" class="t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5">
+        <i class="fa-solid fa-file-pen"></i> <span>Quizzes & Marks</span>
+      </button>
+    </div>
+
+    <!-- ==================== TAB 1: HALL ATTENDANCE (LIVE SYNC) ==================== -->
+    <main id="section-attendance" class="flex-1 p-5 space-y-4 overflow-y-auto pb-10">
+
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+        <div class="flex justify-between items-center">
+          <div>
+            <h2 class="text-sm font-black text-slate-900">Live Hall Attendance</h2>
+            <p class="text-[11px] text-slate-500">Multiple teachers can mark in the same hall simultaneously.</p>
+          </div>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1 animate-ping"></span> Live Sync
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Select Hall:</label>
+            <select id="teacher-hall-select" onchange="loadTeacherAttendance()" class="w-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-black rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="Hall 1">🏛️ Hall 1</option>
+              <option value="Hall 2">🏛️ Hall 2</option>
+              <option value="ALL">🏛️ Both Halls</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Teacher:</label>
+            <select id="teacher-name-input" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="Amina">👩‍🏫 Amina</option>
+              <option value="Khadija">👩‍🏫 Khadija</option>
+              <option value="Abdullah">👨‍🏫 Abdullah</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex justify-between items-center text-xs pt-1">
+          <button onclick="teacherMarkAllPresent()" class="text-xs text-emerald-700 font-bold hover:underline">
+            <i class="fa-solid fa-check-double mr-1"></i> Mark Hall Present
+          </button>
+          <button onclick="saveTeacherAttendance()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition">
+            Save Hall Attendance
+          </button>
+        </div>
+      </div>
+
+      <!-- Students Attendance Cards -->
+      <div id="teacher-attendance-list" class="space-y-2">
+        <p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>
+      </div>
+
+    </main>
+
+    <!-- ==================== TAB 2: QUIZZES & MARKS ==================== -->
+    <main id="section-quizzes" class="flex-1 p-5 space-y-5 overflow-y-auto pb-10 hidden">
+
+      <!-- QUICK CREATE QUIZ CARD -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <h2 class="text-sm font-black text-slate-900 mb-1">Create New Class Quiz</h2>
+        <p class="text-xs text-slate-500 mb-4">Set up a quiz and enter student marks in minutes.</p>
+
+        <form id="teacher-quiz-form" onsubmit="handleCreateQuiz(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Class Level</label>
+              <select id="t-quiz-class" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="Class 10">Class 10 (10th)</option>
+                <option value="Class 9">Class 9 (9th)</option>
+                <option value="1st Year">1st Year (11th)</option>
+                <option value="2nd Year">2nd Year (12th)</option>
+                <option value="Class 8">Class 8</option>
+              <option value="Pre-9th">Pre-9th</option>
+                <option value="Class 7">Class 7</option>
+                <option value="Class 6">Class 6</option>
+                <option value="Class 5">Class 5</option>
+                <option value="Class 4">Class 4</option>
+                <option value="Class 3">Class 3</option>
+                <option value="Class 2">Class 2</option>
+                <option value="Class 1">Class 1</option>
+                <option value="Nursery">Nursery</option>
+                <option value="Prep">Prep</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Subject</label>
+              <input type="text" id="t-quiz-subject" required placeholder="e.g. Physics / Math" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Quiz / Test Title</label>
+            <input type="text" id="t-quiz-title" required placeholder="e.g. Chapter 3 Electricity Test" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Total Marks</label>
+              <input type="number" id="t-quiz-total" required min="5" value="20" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">Test Date</label>
+              <input type="date" id="t-quiz-date" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+          </div>
+
+          <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition flex items-center justify-center space-x-1.5">
+            <i class="fa-solid fa-plus text-xs"></i> <span>Create Quiz & Open Marks Sheet</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- ACTIVE MARKS ENTRY SHEET -->
+      <div id="marks-sheet-container" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm hidden">
+        <div class="flex justify-between items-start mb-3 pb-2 border-b border-slate-100">
+          <div>
+            <span class="text-[10px] font-bold text-emerald-700 uppercase" id="sheet-meta">Class 10 • Physics</span>
+            <h3 class="text-base font-extrabold text-slate-900" id="sheet-title">Quiz Title</h3>
+          </div>
+          <span class="text-xs font-black bg-slate-100 px-2.5 py-1 rounded-lg text-slate-700" id="sheet-total-badge">Total: 20</span>
+        </div>
+
+        <p class="text-xs text-slate-500 mb-3">Enter marks for each student enrolled in this class:</p>
+
+        <div id="marks-students-list" class="space-y-2 mb-4">
+          <!-- Student inputs injected by JS -->
+        </div>
+
+        <button onclick="saveAllMarks()" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center space-x-1.5">
+          <i class="fa-solid fa-floppy-disk"></i> <span>Publish Marks to Parents & Students</span>
+        </button>
+      </div>
+
+      <!-- PREVIOUS QUIZZES FEED -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <h3 class="text-xs font-extrabold uppercase text-slate-400 tracking-wider mb-3">Recent Academy Quizzes</h3>
+        <div id="teacher-quizzes-feed" class="space-y-2.5">
+          <p class="text-xs text-slate-400">Loading quizzes...</p>
+        </div>
+      </div>
+
+    </main>
+
+  </div>
+
+  <script>
+    let teacherAttendanceData = [];
+    let activeQuizId = null;
+    let activeQuizTotal = 20;
+    let studentsInClass = [];
+
+    document.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("t-quiz-date").value = new Date().toISOString().split("T")[0];
+      loadTeacherHalls().then(() => loadTeacherAttendance());
+      loadRecentQuizzes();
+
+      // Live Sync every 3 seconds for attendance!
+      setInterval(() => {
+        const attSec = document.getElementById("section-attendance");
+        if (attSec && !attSec.classList.contains("hidden")) {
+          loadTeacherAttendance(true);
+        }
+      }, 3000);
+    });
+
+    async function loadTeacherHalls() {
+      try {
+        const res = await fetch("/api/halls");
+        if (!res.ok) return;
+        const data = await res.json();
+        const halls = Array.isArray(data.halls) && data.halls.length ? data.halls : ["Hall 1", "Hall 2"];
+        const sel = document.getElementById("teacher-hall-select");
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = halls.map(h => `<option value="${h.replace(/"/g, '&quot;')}">🏛️ ${h}</option>`).join("") +
+          `<option value="ALL">🏛️ All Halls</option>`;
+        sel.value = (prev === "ALL" || halls.includes(prev)) ? prev : halls[0];
+      } catch (e) {
+        console.error("Error loading halls", e);
+      }
+    }
+
+    function switchTeacherTab(tab) {
+      if (tab === 'attendance') {
+        document.getElementById("section-attendance").classList.remove("hidden");
+        document.getElementById("section-quizzes").classList.add("hidden");
+        document.getElementById("tab-btn-att").className = "t-tab active py-3 px-3 transition flex items-center space-x-1.5";
+        document.getElementById("tab-btn-quiz").className = "t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5";
+        loadTeacherAttendance();
+      } else {
+        document.getElementById("section-attendance").classList.add("hidden");
+        document.getElementById("section-quizzes").classList.remove("hidden");
+        document.getElementById("tab-btn-quiz").className = "t-tab active py-3 px-3 transition flex items-center space-x-1.5";
+        document.getElementById("tab-btn-att").className = "t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5";
+        loadRecentQuizzes();
+      }
+    }
+
+    // LIVE ATTENDANCE LOGIC
+    async function loadTeacherAttendance(isSilent = false) {
+      const hall = document.getElementById("teacher-hall-select").value;
+      const today = new Date().toISOString().split("T")[0];
+      const listEl = document.getElementById("teacher-attendance-list");
+
+      if (!isSilent && teacherAttendanceData.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>`;
+      }
+
+      try {
+        const res = await fetch(`/api/attendance?date=${today}&hall=${encodeURIComponent(hall)}`);
+        teacherAttendanceData = await res.json();
+        renderTeacherAttendanceList(teacherAttendanceData);
+      } catch (err) {
+        if (!isSilent) listEl.innerHTML = `<p class="text-xs text-rose-500 py-6 text-center">Error loading attendance</p>`;
+      }
+    }
+
+    function renderTeacherAttendanceList(list) {
+      const listEl = document.getElementById("teacher-attendance-list");
+      if (list.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">No students assigned to this hall.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = list.map(s => {
+        const isPresent = s.status === 'PRESENT';
+        return `
+          <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-sm flex items-center justify-between">
+            <div>
+              <p class="text-xs font-bold text-slate-900">${s.name}</p>
+              <p class="text-[10px] text-slate-500">${s.class_level} • <span class="text-indigo-600 font-bold">${s.hall_name || 'Hall 1'}</span></p>
+              ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic">Marked by: ${s.marked_by}</p>` : ''}
+            </div>
+            <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2.5 py-1 rounded-md text-xs font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
+                Present
+              </button>
+              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'ABSENT')" class="px-2.5 py-1 rounded-md text-xs font-bold transition ${!isPresent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">
+                Absent
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function toggleTeacherStudentAtt(studentId, newStatus) {
+      const s = teacherAttendanceData.find(item => item.student_id === studentId);
+      if (s) {
+        s.status = newStatus;
+        const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+        s.marked_by = teacherName;
+        renderTeacherAttendanceList(teacherAttendanceData);
+
+        // Immediate instant save to cloud so other teacher sees it in 1 second!
+        const today = new Date().toISOString().split("T")[0];
+        fetch(`/api/attendance?date=${today}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            records: [{ student_id: studentId, status: newStatus }],
+            marked_by: teacherName
+          })
+        });
+      }
+    }
+
+    function teacherMarkAllPresent() {
+      const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+      teacherAttendanceData.forEach(s => {
+        s.status = 'PRESENT';
+        s.marked_by = teacherName;
+      });
+      renderTeacherAttendanceList(teacherAttendanceData);
+      saveTeacherAttendance();
+    }
+
+    async function saveTeacherAttendance() {
+      const today = new Date().toISOString().split("T")[0];
+      const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+      const payload = {
+        records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
+        marked_by: teacherName
+      };
+
+      try {
+        const res = await fetch(`/api/attendance?date=${today}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          alert(`Attendance saved for Hall! Marked by: ${teacherName}`);
+        }
+      } catch (err) { alert("Error saving attendance"); }
+    }
+
+    // QUIZZES LOGIC
+    async function loadRecentQuizzes() {
+      const feed = document.getElementById("teacher-quizzes-feed");
+      try {
+        const res = await fetch("/api/quizzes");
+        const list = await res.json();
+        if (list.length === 0) {
+          feed.innerHTML = `<p class="text-xs text-slate-400">No quizzes created yet.</p>`;
+          return;
+        }
+        feed.innerHTML = list.map(q => `
+          <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center text-xs">
+            <div>
+              <div class="flex items-center space-x-1.5 mb-0.5">
+                <span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-bold rounded">${q.class_level}</span>
+                <span class="text-slate-400 text-[10px]">${q.quiz_date}</span>
+              </div>
+              <p class="font-bold text-slate-800">${q.title}</p>
+              <p class="text-[10px] text-slate-500">${q.subject} • Total Marks: ${q.total_marks}</p>
+            </div>
+            <button onclick="openExistingQuizMarks('${q.id}', '${q.title}', '${q.class_level}', '${q.subject}', ${q.total_marks})" class="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg transition">
+              Marks Sheet
+            </button>
+          </div>
+        `).join("");
+      } catch (err) { feed.innerHTML = `<p class="text-xs text-rose-500">Error loading quizzes</p>`; }
+    }
+
+    async function handleCreateQuiz(e) {
+      e.preventDefault();
+      const payload = {
+        class_level: document.getElementById("t-quiz-class").value,
+        subject: document.getElementById("t-quiz-subject").value,
+        title: document.getElementById("t-quiz-title").value,
+        total_marks: document.getElementById("t-quiz-total").value,
+        quiz_date: document.getElementById("t-quiz-date").value
+      };
+
+      try {
+        const res = await fetch("/api/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const created = await res.json();
+        if (res.ok) {
+          alert("Quiz created! Now enter student marks below.");
+          loadRecentQuizzes();
+          openExistingQuizMarks(created.id, created.title, created.class_level, created.subject, created.total_marks);
+        }
+      } catch (err) { alert("Error creating quiz"); }
+    }
+
+    async function openExistingQuizMarks(id, title, classLevel, subject, totalMarks) {
+      activeQuizId = id;
+      activeQuizTotal = totalMarks;
+
+      document.getElementById("sheet-meta").innerText = `${classLevel} • ${subject}`;
+      document.getElementById("sheet-title").innerText = title;
+      document.getElementById("sheet-total-badge").innerText = `Total: ${totalMarks}`;
+      document.getElementById("marks-sheet-container").classList.remove("hidden");
+
+      try {
+        const res = await fetch("/api/students");
+        const allStudents = await res.json();
+        studentsInClass = allStudents.filter(s => s.is_active !== false && s.class_level === classLevel);
+
+        const listContainer = document.getElementById("marks-students-list");
+        if (studentsInClass.length === 0) {
+          listContainer.innerHTML = `<p class="text-xs text-amber-600">No students enrolled in ${classLevel} yet.</p>`;
+          return;
+        }
+
+        listContainer.innerHTML = studentsInClass.map(s => `
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+            <div class="flex-1 truncate">
+              <p class="text-xs font-bold text-slate-800">${s.name}</p>
+              <p class="text-[10px] text-slate-400">${s.hall_name || 'Hall 1'}</p>
+            </div>
+            <div class="flex items-center space-x-2">
+              <input type="number" id="marks-${s.id}" min="0" max="${totalMarks}" placeholder="Marks" class="w-16 border border-slate-300 rounded-lg px-2 py-1 text-xs font-black text-center outline-none focus:ring-2 focus:ring-emerald-500">
+              <span class="text-xs text-slate-400 font-bold">/ ${totalMarks}</span>
+            </div>
+          </div>
+        `).join("");
+
+        document.getElementById("marks-sheet-container").scrollIntoView({ behavior: 'smooth' });
+      } catch (err) { console.error("Error loading students for class", err); }
+    }
+
+    async function saveAllMarks() {
+      if (!activeQuizId) return;
+      const scores = [];
+
+      for (const s of studentsInClass) {
+        const input = document.getElementById(`marks-${s.id}`);
+        if (input && input.value !== "") {
+          scores.push({
+            student_id: s.id,
+            marks_obtained: parseFloat(input.value),
+            teacher_remark: ""
+          });
+        }
+      }
+
+      if (scores.length === 0) {
+        alert("Please enter marks for at least one student.");
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/quizzes/${activeQuizId}/scores`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scores })
+        });
+        if (res.ok) {
+          alert(`Success! Published marks for ${scores.length} student(s). Parents and students can now see them!`);
+        }
+      } catch (err) { alert("Error saving quiz marks"); }
+    }
+  </script>
+</body>
+</html>

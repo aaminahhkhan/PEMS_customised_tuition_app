@@ -1,0 +1,2295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PEMS ACADEMY — Management Dashboard</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .tab-btn.active { border-bottom: 3px solid #2563eb; color: #1d4ed8; font-weight: 600; }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <!-- TOP APP BAR -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center h-16">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-md">
+          P
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-slate-900 tracking-tight">PEMS ACADEMY</h1>
+          <p class="text-xs text-slate-500">Tuition & Family Management Portal</p>
+        </div>
+      </div>
+
+      <div class="flex items-center space-x-3">
+        <a href="/parent" target="_blank" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center space-x-1.5 shadow-sm">
+          <i class="fa-solid fa-mobile-screen"></i> <span>Parent & Kid App</span>
+        </a>
+        <a href="/teacher" target="_blank" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center space-x-1.5 shadow-sm">
+          <i class="fa-solid fa-chalkboard-user"></i> <span>Teacher Portal</span>
+        </a>
+        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
+          Supabase Live
+        </span>
+      </div>
+    </div>
+
+    <!-- QUICK STATS BAR -->
+    <div class="bg-slate-50 border-t border-slate-200 py-2.5 px-4 sm:px-8">
+      <div class="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-4 text-center sm:text-left">
+        <div class="flex items-center justify-center sm:justify-start space-x-2">
+          <i class="fa-solid fa-user-graduate text-blue-500"></i>
+          <span class="text-xs text-slate-500">Students:</span>
+          <span class="text-sm font-bold text-slate-800" id="stat-students">0</span>
+        </div>
+        <div class="flex items-center justify-center sm:justify-start space-x-2">
+          <i class="fa-solid fa-users text-indigo-500"></i>
+          <span class="text-xs text-slate-500">Families:</span>
+          <span class="text-sm font-bold text-slate-800" id="stat-families">0</span>
+        </div>
+        <div class="flex items-center justify-center sm:justify-start space-x-2">
+          <i class="fa-solid fa-clipboard-check text-emerald-500"></i>
+          <span class="text-xs text-slate-500">Today Hall:</span>
+          <span class="text-sm font-bold text-emerald-700" id="stat-present">0 Present</span>
+          <span class="text-xs text-red-500" id="stat-absent">(0 Absent)</span>
+        </div>
+        <div class="flex items-center justify-center sm:justify-start space-x-2">
+          <i class="fa-solid fa-triangle-exclamation text-rose-500"></i>
+          <span class="text-xs text-slate-500">Fee Defaulters:</span>
+          <span class="text-sm font-bold text-rose-600" id="stat-defaulters">0 Overdue</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- NAVIGATION TABS -->
+    <nav class="max-w-7xl mx-auto px-4 sm:px-8 flex space-x-6 overflow-x-auto text-sm border-t border-slate-200">
+      <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-clipboard-user"></i> <span>Hall Attendance</span>
+      </button>
+      <button onclick="switchTab('halls')" id="tab-btn-halls" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-building-columns"></i> <span>Halls &amp; Seating</span>
+      </button>
+      <button onclick="switchTab('families')" id="tab-btn-families" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-people-roof"></i> <span>Students & Siblings</span>
+      </button>
+      <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-receipt"></i> <span>Fee Ledger & Defaulters</span>
+      </button>
+      <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-bullhorn"></i> <span>Class Announcements</span>
+      </button>
+      <button onclick="switchTab('quizzes')" id="tab-btn-quizzes" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-file-pen"></i> <span>Quizzes & Tests</span>
+      </button>
+      <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
+        <i class="fa-solid fa-gear"></i> <span>Settings (+200 Online)</span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- MAIN CONTENT CONTAINER -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ==================== TAB 1: HALL ATTENDANCE ==================== -->
+    <section id="tab-attendance" class="tab-content space-y-4">
+      <!-- Sub-view Switcher -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="inline-flex rounded-xl bg-white p-1 border border-slate-200 shadow-sm">
+          <button type="button" id="att-subtab-daily" onclick="switchAttendanceView('daily')" class="px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition">
+            <i class="fa-solid fa-clipboard-check mr-1.5"></i> Daily Roll Call
+          </button>
+          <button type="button" id="att-subtab-history" onclick="switchAttendanceView('history')" class="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition">
+            <i class="fa-solid fa-calendar-days mr-1.5"></i> Class-Wise History &amp; Custom Sundays
+          </button>
+        </div>
+      </div>
+
+      <!-- SUBVIEW A: DAILY ROLL CALL -->
+      <div id="att-view-daily" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 pb-4 border-b border-slate-100">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Single-Hall Attendance Roll Call</h2>
+            <p class="text-xs text-slate-500">All students sit together. Mark Present or Absent in 1 tap.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <input type="date" id="att-date-picker" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <button onclick="markAllPresent()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition">
+              <i class="fa-solid fa-check-double mr-1 text-emerald-600"></i> Mark All Present
+            </button>
+            <button onclick="saveAttendance()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center space-x-1.5">
+              <i class="fa-solid fa-floppy-disk"></i> <span>Save Attendance</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter bar -->
+        <div class="flex flex-wrap gap-3 mb-4">
+          <select id="att-hall-filter" onchange="loadAttendance()" class="border border-indigo-300 bg-indigo-50 text-indigo-900 font-extrabold rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="ALL">🏛️ All Halls (Hall 1 & 2)</option>
+            <option value="Hall 1">🏛️ Hall 1 Only</option>
+            <option value="Hall 2">🏛️ Hall 2 Only</option>
+          </select>
+          <input type="text" id="att-search" oninput="filterAttendanceList()" placeholder="Search student name..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-48 sm:w-64 outline-none focus:ring-2 focus:ring-blue-500">
+          <select id="att-class-filter" onchange="filterAttendanceList()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">All Classes</option>
+            <option value="Nursery">Nursery</option>
+            <option value="Prep">Prep</option>
+            <option value="Class 1">Class 1</option>
+            <option value="Class 2">Class 2</option>
+            <option value="Class 3">Class 3</option>
+            <option value="Class 4">Class 4</option>
+            <option value="Class 5">Class 5</option>
+            <option value="Class 6">Class 6</option>
+            <option value="Class 7">Class 7</option>
+            <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+            <option value="Class 9">Class 9 (9th)</option>
+            <option value="Class 10">Class 10 (10th)</option>
+            <option value="1st Year">1st Year (11th)</option>
+            <option value="2nd Year">2nd Year (12th)</option>
+          </select>
+          <select id="att-sort" onchange="filterAttendanceList()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="name-asc">Sort: Name A-Z</option>
+            <option value="name-desc">Sort: Name Z-A</option>
+            <option value="class-asc">Sort: Class Low-High</option>
+            <option value="class-desc">Sort: Class High-Low</option>
+          </select>
+        </div>
+
+        <!-- Attendance List -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm border-collapse">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold border-y border-slate-200">
+                <th class="py-3 px-4">Student Name</th>
+                <th class="py-3 px-4">Class</th>
+                <th class="py-3 px-4">Guardian / Phone</th>
+                <th class="py-3 px-4 text-center">Attendance</th>
+                <th class="py-3 px-4 text-right">Instant Alert</th>
+              </tr>
+            </thead>
+            <tbody id="attendance-tbody" class="divide-y divide-slate-100">
+              <tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Loading students...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SUBVIEW B: CLASS-WISE ATTENDANCE HISTORY (SEPARATE PER CLASS) -->
+      <div id="att-view-history" class="hidden space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Class-Wise Attendance History</h2>
+              <p class="text-xs text-slate-500">Every class has its own separate attendance register below, including Custom Sunday classes. Click any date column to open it in Roll Call.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1.5">
+                <label for="att-hist-month" class="text-[11px] font-semibold text-slate-500">Month:</label>
+                <input type="month" id="att-hist-month" onchange="applyHistoryMonth()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+              </div>
+              <input type="date" id="att-hist-start" onchange="loadAttendanceHistory()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" title="Start Date">
+              <span class="text-xs text-slate-400">to</span>
+              <input type="date" id="att-hist-end" onchange="loadAttendanceHistory()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" title="End Date">
+              <select id="att-hist-hall" onchange="loadAttendanceHistory()" class="border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2.5 py-1.5 text-xs outline-none">
+                <option value="ALL">All Halls</option>
+              </select>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold cursor-pointer">
+                <input type="checkbox" id="att-hist-sundays-only" onchange="renderAttendanceHistory()" class="accent-amber-600">
+                <span>Custom Sundays Only</span>
+              </label>
+              <button type="button" onclick="loadAttendanceHistory()" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                <i class="fa-solid fa-rotate mr-1"></i> Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Summary Strip & Quick Class Jump -->
+          <div id="att-hist-summary" class="flex flex-wrap items-center gap-3 text-xs text-slate-600"></div>
+          <div id="att-hist-class-jumps" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Separate Register Card for Each Class -->
+        <div id="att-hist-classes-container" class="space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">
+            Loading class-wise attendance history...
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: STUDENTS & SIBLINGS ==================== -->
+    <section id="tab-families" class="tab-content hidden">
+      <div class="flex justify-between items-center mb-6">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Students & Sibling Directory</h2>
+          <p class="text-xs text-slate-500">Manage family packages, linked siblings, and admissions.</p>
+        </div>
+        <button onclick="openNewFamilyModal()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow transition flex items-center space-x-1.5">
+          <i class="fa-solid fa-user-plus"></i> <span>+ New Family Admission</span>
+        </button>
+      </div>
+
+      <!-- Search and Sort Controls -->
+      <div class="bg-white border border-slate-200 rounded-xl p-3 mb-4 flex flex-wrap gap-3 items-center">
+        <input type="text" id="family-search" oninput="renderFamilyDirectory()" placeholder="Search family, guardian, phone, or student..." class="flex-1 min-w-[220px] border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+        <select id="family-sort" onchange="renderFamilyDirectory()" class="border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          <option value="name-asc">Sort: Family A-Z</option>
+          <option value="name-desc">Sort: Family Z-A</option>
+          <option value="children-desc">Sort: Most Children</option>
+          <option value="children-asc">Sort: Fewest Children</option>
+          <option value="fee-desc">Sort: Fee High-Low</option>
+          <option value="fee-asc">Sort: Fee Low-High</option>
+          <option value="due-asc">Sort: Due Day</option>
+          <option value="due-desc">Sort: Due Day High-Low</option>
+        </select>
+      </div>
+
+      <div id="families-container" class="space-y-2">
+        <!-- Compact Family Directory Loaded via JS -->
+      </div>
+
+      <!-- Family Details Drawer (Hidden by default) -->
+      <div id="family-details-drawer" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+          <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h3 class="text-base font-bold text-slate-900" id="drawer-family-name">Family Details</h3>
+            <button onclick="closeModal('family-details-drawer')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+          </div>
+
+          <div id="drawer-family-content" class="space-y-4">
+            <!-- Family details will be populated by JavaScript -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: FEE LEDGER & DEFAULTERS ==================== -->
+    <section id="tab-fees" class="tab-content hidden">
+      <!-- Defaulters Banner if any -->
+      <div id="defaulters-alert-box" class="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center space-x-3">
+            <span class="w-8 h-8 rounded-full bg-rose-200 flex items-center justify-center text-rose-700 font-bold">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+            </span>
+            <div>
+              <h3 class="text-sm font-bold text-rose-900">Fee Defaulters Alert</h3>
+              <p class="text-xs text-rose-600">The following families have passed their custom monthly due date without payment.</p>
+            </div>
+          </div>
+          <span id="defaulter-badge" class="px-3 py-1 bg-rose-600 text-white text-xs font-bold rounded-full">0 Families</span>
+        </div>
+
+        <div class="mt-4 overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead>
+              <tr class="text-rose-500 uppercase font-semibold border-b border-rose-200">
+                <th class="py-2 px-2">Family / Guardian</th>
+                <th class="py-2 px-2">Children</th>
+                <th class="py-2 px-2">Due Day</th>
+                <th class="py-2 px-2">Overdue By</th>
+                <th class="py-2 px-2">Cash Fee</th>
+                <th class="py-2 px-2">Online (+200)</th>
+                <th class="py-2 px-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="defaulters-tbody" class="divide-y divide-rose-100">
+              <!-- Defaulter Rows -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Main Fee Table -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-base font-bold text-slate-900">All Families Monthly Fee Ledger (<span id="ledger-month-title"></span>)</h3>
+          <span class="text-xs bg-blue-50 text-blue-700 px-3 py-1 rounded-full font-semibold">
+            Online Surcharge: +Rs. <span id="surcharge-tag">200</span>
+          </span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead>
+              <tr class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold border-y border-slate-200">
+                <th class="py-3 px-4">Guardian / Family</th>
+                <th class="py-3 px-4">Enrolled Siblings</th>
+                <th class="py-3 px-4">Custom Due Date</th>
+                <th class="py-3 px-4">Cash in Hand</th>
+                <th class="py-3 px-4">Online Fee</th>
+                <th class="py-3 px-4">Status</th>
+                <th class="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="fees-tbody" class="divide-y divide-slate-100">
+              <!-- All Fees Rows -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: CLASS ANNOUNCEMENTS ==================== -->
+    <section id="tab-announcements" class="tab-content hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- New Announcement Card -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 h-fit">
+          <h2 class="text-base font-bold text-slate-900 mb-1">Create Announcement</h2>
+          <p class="text-xs text-slate-500 mb-4">Send notices to all classes or target specific classes.</p>
+
+          <form id="announcement-form" onsubmit="submitAnnouncement(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Target Audience</label>
+              <select id="ann-target-class" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="ALL">🌐 All Classes (Entire Academy)</option>
+                <option value="Nursery">Nursery</option>
+                <option value="Prep">Prep</option>
+                <option value="Class 1">Class 1</option>
+                <option value="Class 2">Class 2</option>
+                <option value="Class 3">Class 3</option>
+                <option value="Class 4">Class 4</option>
+                <option value="Class 5">Class 5</option>
+                <option value="Class 6">Class 6</option>
+                <option value="Class 7">Class 7</option>
+                <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+                <option value="Class 9">Class 9 (9th)</option>
+                <option value="Class 10">Class 10 (10th)</option>
+                <option value="1st Year">1st Year (11th)</option>
+                <option value="2nd Year">2nd Year (12th)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Notice Headline</label>
+              <input type="text" id="ann-title" required placeholder="e.g. Rain Holiday / Mock Exam Schedule" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Notice Message</label>
+              <textarea id="ann-message" required rows="4" placeholder="Write announcement details here..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+            </div>
+
+            <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center space-x-1.5">
+              <i class="fa-solid fa-paper-plane"></i> <span>Broadcast Announcement</span>
+            </button>
+          </form>
+        </div>
+
+        <!-- Announcements Feed -->
+        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+          <h2 class="text-base font-bold text-slate-900 mb-4">Published Notice Board</h2>
+          <div id="announcements-feed" class="space-y-4">
+            <p class="text-xs text-slate-400">Loading notices...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: QUIZZES & TESTS ==================== -->
+    <section id="tab-quizzes" class="tab-content hidden">
+      <div class="flex justify-between items-center mb-6">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Quizzes & Test Marks</h2>
+          <p class="text-xs text-slate-500">Create class tests and record student marks.</p>
+        </div>
+        <button onclick="openNewQuizModal()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow transition flex items-center space-x-1.5">
+          <i class="fa-solid fa-plus"></i> <span>+ Create New Quiz</span>
+        </button>
+      </div>
+
+      <div id="quizzes-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <!-- Quiz Cards Loaded via JS -->
+      </div>
+    </section>
+
+    <!-- ==================== TAB 6: SETTINGS ==================== -->
+    <section id="tab-settings" class="tab-content hidden">
+      <div class="max-w-2xl bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <h2 class="text-lg font-bold text-slate-900 mb-1">Academy & Online Payment Settings</h2>
+        <p class="text-xs text-slate-500 mb-6">Configure the online surcharge and mobile payment account numbers.</p>
+
+        <form id="settings-form" onsubmit="saveSettings(event)" class="space-y-5">
+          <div class="p-4 rounded-xl bg-blue-50 border border-blue-200">
+            <label class="block text-xs font-bold text-blue-900 mb-1">Online Payment Extra Fee (Surcharge)</label>
+            <p class="text-xs text-blue-700 mb-2">Set any whole-rupee amount. It is added to the family fee for JazzCash and EasyPaisa payments.</p>
+            <div class="flex items-center space-x-2">
+              <span class="text-sm font-bold text-slate-700">Rs.</span>
+              <input type="number" id="set-online-fee" required min="0" step="1" class="w-32 border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Account Title</label>
+              <input type="text" id="set-jazzcash-title" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Mobile Number</label>
+              <input type="text" id="set-jazzcash-number" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">EasyPaisa Account Title</label>
+              <input type="text" id="set-easypaisa-title" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">EasyPaisa Mobile Number</label>
+              <input type="text" id="set-easypaisa-number" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+          </div>
+
+          <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center space-x-2">
+            <i class="fa-solid fa-floppy-disk"></i> <span>Save Settings</span>
+          </button>
+        </form>
+
+        <!-- Custom Sunday Classes Settings -->
+        <div class="mt-8">
+          <div class="p-4 rounded-xl bg-amber-50 border border-amber-200">
+            <label class="block text-xs font-bold text-amber-900 mb-1">Custom Sunday Classes</label>
+            <p class="text-xs text-amber-700 mb-3">Normally all classes are off on Sunday. Select a Sunday and choose only the classes that should attend.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Sunday Date</label>
+                <input type="date" id="sunday-date" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Note (optional)</label>
+                <input type="text" id="sunday-note" placeholder="e.g. Paper preparation" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+              </div>
+            </div>
+            <div id="sunday-class-options" class="mt-3 flex flex-wrap gap-2 text-xs">
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Nursery"><span>Nursery</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Prep"><span>Prep</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 1"><span>Class 1</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 2"><span>Class 2</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 3"><span>Class 3</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 4"><span>Class 4</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 5"><span>Class 5</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 6"><span>Class 6</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 7"><span>Class 7</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 8"><span>Class 8</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Pre-9th"><span>Pre-9th</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 9"><span>Class 9</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 10"><span>Class 10</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="1st Year"><span>1st Year</span></label>
+              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="2nd Year"><span>2nd Year</span></label>
+            </div>
+            <button type="button" onclick="saveSundaySchedule()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg">Save Custom Sunday</button>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <h3 class="text-xs font-bold text-slate-800 mb-2">Configured Sundays</h3>
+            <div id="sunday-schedule-list" class="space-y-2 text-xs text-slate-600">Loading...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 7: HALLS & SEATING DISTRIBUTION ==================== -->
+    <section id="tab-halls" class="tab-content hidden space-y-6">
+      <!-- Hall Setup & Summary Cards -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-5 pb-4 border-b border-slate-100">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Halls &amp; Seating Management</h2>
+            <p class="text-xs text-slate-500">Create or rename halls and distribute students individually or in bulk. Only Admin can edit halls.</p>
+          </div>
+          <form onsubmit="addNewHall(event)" class="flex items-center gap-2 w-full sm:w-auto">
+            <input type="text" id="new-hall-name" required maxlength="50" placeholder="New hall name (e.g. Hall 3, Girls Hall)" class="flex-1 sm:w-64 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="submit" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition whitespace-nowrap">
+              <i class="fa-solid fa-plus mr-1"></i> Add Hall
+            </button>
+          </form>
+        </div>
+
+        <div id="halls-summary-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-400">Loading halls...</div>
+        </div>
+      </div>
+
+      <!-- Student Distribution Table -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4 pb-4 border-b border-slate-100">
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="halls-search" oninput="renderHallDistributionTable()" placeholder="Search student or family..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-48 sm:w-56 outline-none focus:ring-2 focus:ring-indigo-500">
+            <select id="halls-filter-hall" onchange="renderHallDistributionTable()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="ALL">All Halls</option>
+            </select>
+            <select id="halls-filter-class" onchange="renderHallDistributionTable()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="ALL">All Classes</option>
+              <option value="Nursery">Nursery</option>
+              <option value="Prep">Prep</option>
+              <option value="Class 1">Class 1</option>
+              <option value="Class 2">Class 2</option>
+              <option value="Class 3">Class 3</option>
+              <option value="Class 4">Class 4</option>
+              <option value="Class 5">Class 5</option>
+              <option value="Class 6">Class 6</option>
+              <option value="Class 7">Class 7</option>
+              <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+              <option value="Class 9">Class 9</option>
+              <option value="Class 10">Class 10</option>
+              <option value="1st Year">1st Year</option>
+              <option value="2nd Year">2nd Year</option>
+            </select>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 w-full lg:w-auto">
+            <span id="halls-selected-count" class="text-xs font-bold text-indigo-800">0 selected</span>
+            <select id="halls-bulk-target" class="border border-indigo-300 bg-white rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 outline-none"></select>
+            <button type="button" onclick="moveSelectedStudentsHall()" class="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition">
+              Move Selected
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50">
+                <th class="py-2.5 px-3 w-10">
+                  <input type="checkbox" id="halls-select-all" onchange="toggleSelectAllHallStudents(this.checked)" class="w-4 h-4 accent-indigo-600 rounded">
+                </th>
+                <th class="py-2.5 px-3">Student</th>
+                <th class="py-2.5 px-3">Class</th>
+                <th class="py-2.5 px-3">Family / Guardian</th>
+                <th class="py-2.5 px-3 text-right">Assigned Hall (Instant Change)</th>
+              </tr>
+            </thead>
+            <tbody id="halls-distribution-tbody" class="divide-y divide-slate-100 text-xs">
+              <tr><td colspan="5" class="py-8 text-center text-slate-400">Loading students...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL: NEW FAMILY ADMISSION -->
+  <div id="modal-new-family" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 class="text-base font-bold text-slate-900">New Family & Student Admission</h3>
+        <button onclick="closeModal('modal-new-family')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <form id="form-new-family" onsubmit="submitNewFamily(event)" class="space-y-4">
+        <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100 mb-2">
+          <p class="text-xs font-bold text-indigo-900 mb-2"><i class="fa-solid fa-house-chimney mr-1"></i> Family / Guardian Info</p>
+          <div class="space-y-2">
+            <input type="text" id="new-guardian-name" required placeholder="Father / Mother Full Name" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+            <input type="tel" id="new-guardian-phone" required placeholder="Mobile / WhatsApp Number (e.g. 03001234567)" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+            <input type="text" id="new-guardian-address" placeholder="Home Address (optional)" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+            
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <div>
+                <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Family Fee (Rs.)</label>
+                <input type="number" id="new-custom-fee" required min="0" step="1" placeholder="e.g. 8000" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold outline-none">
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Due Day</label>
+                <input type="number" id="new-due-day" min="1" max="31" value="10" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-blue-50 p-3 rounded-xl border border-blue-100">
+          <p class="text-xs font-bold text-blue-900 mb-2"><i class="fa-solid fa-graduation-cap mr-1"></i> First Child Enrolled</p>
+          <div class="space-y-2">
+            <input type="text" id="new-student-name" required placeholder="Student Name" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+            <div class="grid grid-cols-2 gap-2">
+              <select id="new-student-class" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                <option value="Nursery">Nursery</option>
+                <option value="Prep">Prep</option>
+                <option value="Class 1">Class 1</option>
+                <option value="Class 2">Class 2</option>
+                <option value="Class 3">Class 3</option>
+                <option value="Class 4">Class 4</option>
+                <option value="Class 5">Class 5</option>
+                <option value="Class 6">Class 6</option>
+                <option value="Class 7">Class 7</option>
+                <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+                <option value="Class 9" selected>Class 9 (9th)</option>
+                <option value="Class 10">Class 10 (10th)</option>
+                <option value="1st Year">1st Year (11th)</option>
+                <option value="2nd Year">2nd Year (12th)</option>
+              </select>
+              <input type="text" id="new-student-school" placeholder="School Name" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+            </div>
+
+            <div>
+              <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Assigned Hall</label>
+              <select id="new-student-hall" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none bg-white">
+                <option value="Hall 1">Hall 1</option>
+                <option value="Hall 2">Hall 2</option>
+              </select>
+            </div>
+
+            <div class="pt-1">
+              <label class="block text-[10px] text-slate-600 font-semibold mb-1">Subjects Mode:</label>
+              <div class="flex space-x-4 text-xs">
+                <label class="flex items-center space-x-1 cursor-pointer">
+                  <input type="radio" name="subjects_mode" value="ALL" checked onchange="toggleSubjectInputs(this.value)">
+                  <span>All Subjects</span>
+                </label>
+                <label class="flex items-center space-x-1 cursor-pointer">
+                  <input type="radio" name="subjects_mode" value="SPECIFIC" onchange="toggleSubjectInputs(this.value)">
+                  <span>Specific Subjects Only</span>
+                </label>
+              </div>
+              <input type="text" id="new-selected-subjects" placeholder="Comma separated, e.g. Math, Physics" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none mt-2 hidden">
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow transition">
+          Confirm Admission & Save
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD SIBLING TO EXISTING FAMILY -->
+  <div id="modal-add-sibling" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Add Sibling</h3>
+          <p class="text-xs text-slate-500" id="sibling-family-title">Family: </p>
+        </div>
+        <button onclick="closeModal('modal-add-sibling')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <form id="form-add-sibling" onsubmit="submitAddSibling(event)" class="space-y-4">
+        <input type="hidden" id="sibling-family-id">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Sibling Full Name</label>
+          <input type="text" id="sibling-name" required placeholder="Student Name" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Class</label>
+            <select id="sibling-class" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+              <option value="Nursery">Nursery</option>
+              <option value="Prep">Prep</option>
+              <option value="Class 1">Class 1</option>
+              <option value="Class 2">Class 2</option>
+              <option value="Class 3">Class 3</option>
+              <option value="Class 4">Class 4</option>
+              <option value="Class 5">Class 5</option>
+              <option value="Class 6">Class 6</option>
+              <option value="Class 7">Class 7</option>
+              <option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option>
+              <option value="Class 9">Class 9 (9th)</option>
+              <option value="Class 10">Class 10 (10th)</option>
+              <option value="1st Year">1st Year (11th)</option>
+              <option value="2nd Year">2nd Year (12th)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">School</label>
+            <input type="text" id="sibling-school" placeholder="School Name" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Assigned Hall</label>
+          <select id="sibling-hall" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none bg-white">
+            <option value="Hall 1">Hall 1</option>
+            <option value="Hall 2">Hall 2</option>
+          </select>
+        </div>
+
+        <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition">
+          Add Sibling to Family
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT FAMILY -->
+  <div id="modal-edit-family" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 class="text-base font-bold text-slate-900">Edit Family</h3>
+        <button onclick="closeModal('modal-edit-family')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="form-edit-family" onsubmit="submitEditFamily(event)" class="space-y-3">
+        <input type="hidden" id="edit-family-id">
+        <input type="text" id="edit-family-name" required placeholder="Family / Guardian Name" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <input type="tel" id="edit-family-phone" required placeholder="Mobile / WhatsApp Number" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <input type="text" id="edit-family-address" placeholder="Address" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] text-slate-600 font-semibold mb-1">Monthly Fee</label>
+            <input type="number" id="edit-family-fee" required min="0" step="1" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-600 font-semibold mb-1">Due Day</label>
+            <input type="number" id="edit-family-due-day" min="1" max="31" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] text-slate-600 font-semibold mb-1">Family Login Password</label>
+            <input type="text" id="edit-family-password" required minlength="4" maxlength="20" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-600 font-semibold mb-1">Parent PIN</label>
+            <input type="text" id="edit-family-pin" required minlength="4" maxlength="6" inputmode="numeric" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl">Save Family Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT STUDENT -->
+  <div id="modal-edit-student" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 class="text-base font-bold text-slate-900">Edit Student</h3>
+        <button onclick="closeModal('modal-edit-student')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="form-edit-student" onsubmit="submitEditStudent(event)" class="space-y-3">
+        <input type="hidden" id="edit-student-id">
+        <input type="text" id="edit-student-name" required placeholder="Student Name" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <div class="grid grid-cols-2 gap-2">
+          <select id="edit-student-class" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <option value="Nursery">Nursery</option><option value="Prep">Prep</option><option value="Class 1">Class 1</option><option value="Class 2">Class 2</option><option value="Class 3">Class 3</option><option value="Class 4">Class 4</option><option value="Class 5">Class 5</option><option value="Class 6">Class 6</option><option value="Class 7">Class 7</option><option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option><option value="Class 9">Class 9</option><option value="Class 10">Class 10</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option>
+          </select>
+          <input type="text" id="edit-student-school" placeholder="School Name" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <select id="edit-student-hall" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <option value="Hall 1">Hall 1</option><option value="Hall 2">Hall 2</option>
+          </select>
+          <select id="edit-student-active" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <option value="true">Active</option><option value="false">Inactive</option>
+          </select>
+        </div>
+        <select id="edit-student-subject-mode" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          <option value="ALL">All Subjects</option><option value="SPECIFIC">Specific Subjects</option>
+        </select>
+        <input type="text" id="edit-student-subjects" placeholder="Selected subjects, comma separated" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <input type="number" id="edit-student-fee" min="0" step="1" placeholder="Individual Fee (usually 0 for family)" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl">Save Student Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE QUIZ -->
+  <div id="modal-new-quiz" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 class="text-base font-bold text-slate-900">Create Quiz</h3>
+        <button type="button" onclick="closeModal('modal-new-quiz')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="form-new-quiz" onsubmit="submitNewQuiz(event)" class="space-y-3">
+        <input id="new-quiz-title" required placeholder="Quiz title" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        <div class="grid grid-cols-2 gap-2">
+          <select id="new-quiz-class" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <option value="Nursery">Nursery</option><option value="Prep">Prep</option><option value="Class 1">Class 1</option><option value="Class 2">Class 2</option><option value="Class 3">Class 3</option><option value="Class 4">Class 4</option><option value="Class 5">Class 5</option><option value="Class 6">Class 6</option><option value="Class 7">Class 7</option><option value="Class 8">Class 8</option>
+            <option value="Pre-9th">Pre-9th</option><option value="Class 9">Class 9</option><option value="Class 10">Class 10</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option>
+          </select>
+          <input id="new-quiz-subject" required placeholder="Subject" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="new-quiz-total" type="number" required min="1" value="20" placeholder="Total marks" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          <input id="new-quiz-date" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl">Create Quiz</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- FAMILY DETAIL DRAWER -->
+  <div id="family-detail-backdrop" class="fixed inset-0 bg-slate-900/30 z-40 hidden" onclick="closeFamilyDrawer()"></div>
+  <aside id="family-detail-drawer" class="fixed right-0 top-0 h-full w-full sm:w-[460px] bg-white z-50 shadow-2xl transform translate-x-full transition-transform duration-300 overflow-y-auto">
+    <div class="sticky top-0 bg-white border-b border-slate-200 p-5 flex justify-between items-center z-10">
+      <div>
+        <h3 id="drawer-family-name" class="text-lg font-bold text-slate-900">Family Details</h3>
+        <p id="drawer-family-count" class="text-xs text-slate-500"></p>
+      </div>
+      <button onclick="closeFamilyDrawer()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div id="family-detail-content" class="p-5"></div>
+  </aside>
+
+  <!-- JAVASCRIPT LOGIC -->
+  <script>
+    let currentAttendanceList = [];
+    let currentFamiliesList = [];
+    let currentFeesList = [];
+    let currentHallsList = ["Hall 1", "Hall 2"];
+    let selectedHallStudentIds = new Set();
+    let studentInvoiceSchemaReady = false;
+    let openFamilyDrawerId = null;
+    let pendingAttendanceStatuses = new Map();
+    let attendanceStatusDate = "";
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      // Set current date
+      const today = new Date().toISOString().split("T")[0];
+      document.getElementById("att-date-picker").value = today;
+      document.getElementById("att-date-picker").addEventListener("change", () => {
+        loadAttendance(document.getElementById("att-date-picker").value);
+      });
+      document.getElementById("new-quiz-date").value = today;
+
+      loadHalls();
+      loadStats();
+      loadAttendance(today);
+      loadFamilies();
+      loadFees();
+      loadAnnouncements();
+      loadQuizzes();
+      loadSettings();
+    });
+
+    // Tab Switching
+    function switchTab(tabId) {
+      document.querySelectorAll(".tab-content").forEach(el => el.classList.add("hidden"));
+      document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+      
+      document.getElementById("tab-" + tabId).classList.remove("hidden");
+      document.getElementById("tab-btn-" + tabId).classList.add("active");
+
+      if (tabId === "attendance") loadAttendance(document.getElementById("att-date-picker").value);
+      if (tabId === "halls") loadHallsTab();
+      if (tabId === "families") loadFamilies();
+      if (tabId === "fees") loadFees();
+      if (tabId === "announcements") loadAnnouncements();
+      if (tabId === "quizzes") loadQuizzes();
+      if (tabId === "settings") loadSettings();
+    }
+
+    // Modal Helpers
+    function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
+    function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+    // Toggle subjects input
+    function toggleSubjectInputs(val) {
+      const el = document.getElementById("new-selected-subjects");
+      if (val === "SPECIFIC") el.classList.remove("hidden");
+      else el.classList.add("hidden");
+    }
+
+    // 1. STATS
+    async function loadStats() {
+      try {
+        const res = await fetch("/api/stats");
+        if (!res.ok) throw new Error(`Stats request failed (${res.status})`);
+        const data = await res.json();
+        document.getElementById("stat-students").innerText = data.total_students;
+        document.getElementById("stat-families").innerText = data.total_families;
+        document.getElementById("stat-present").innerText = data.present_today + " Present";
+        document.getElementById("stat-absent").innerText = "(" + data.absent_today + " Absent)";
+        document.getElementById("stat-defaulters").innerText = data.defaulters_count + " Overdue";
+      } catch (e) { console.error("Error loading stats", e); }
+    }
+
+    // 2. ATTENDANCE (LIVE 2-HALL SYNC)
+    async function loadAttendance(dateStr, isSilent = false) {
+      const tbody = document.getElementById("attendance-tbody");
+      const d = dateStr || document.getElementById("att-date-picker").value;
+      const hallEl = document.getElementById("att-hall-filter");
+      const hall = hallEl ? hallEl.value : "ALL";
+      if (attendanceStatusDate && attendanceStatusDate !== d) {
+        pendingAttendanceStatuses.clear();
+      }
+      attendanceStatusDate = d;
+
+      if (!isSilent) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Loading students...</td></tr>`;
+      }
+      try {
+        const res = await fetch(`/api/attendance?date=${d}&hall=${encodeURIComponent(hall)}`);
+        if (!res.ok) throw new Error(`Attendance request failed (${res.status})`);
+        currentAttendanceList = await res.json();
+        currentAttendanceList.forEach(item => {
+          if (pendingAttendanceStatuses.has(item.student_id)) {
+            item.status = pendingAttendanceStatuses.get(item.student_id);
+          }
+        });
+        filterAttendanceList();
+      } catch (e) {
+        if (!isSilent) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500 text-xs">Error loading attendance</td></tr>`;
+      }
+    }
+
+    // Auto-sync polling every 4 seconds so multiple teachers see live updates in the same hall!
+    setInterval(() => {
+      const attTab = document.getElementById("tab-attendance");
+      if (attTab && !attTab.classList.contains("hidden")) {
+        loadAttendance(document.getElementById("att-date-picker").value, true);
+      }
+    }, 4000);
+
+    function renderAttendanceTable(list) {
+      const tbody = document.getElementById("attendance-tbody");
+      if (list.length === 0) {
+        const selectedDate = document.getElementById("att-date-picker").value;
+        const isSunday = selectedDate && new Date(`${selectedDate}T00:00:00`).getDay() === 0;
+        const message = isSunday
+          ? "No students are scheduled for this Sunday. Configure an opening in Settings if needed."
+          : "No active students match this attendance view.";
+        tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">${message}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(item => {
+        const isPresent = item.status === "PRESENT";
+        const waPhones = parsePhoneNumbers(item.guardian_phone);
+        const waText = encodeURIComponent(`Dear Parent, your child ${item.name} (${item.class_level}) was marked ABSENT today from PEMS Academy.`);
+        const waButtonsHtml = waPhones.map((ph, idx) => {
+          const waNum = formatWhatsAppPhone(ph);
+          if (!waNum) return "";
+          const label = waPhones.length > 1 ? `Alert #${idx + 1}` : "Send Alert";
+          return `<a href="https://wa.me/${waNum}?text=${waText}" target="_blank" rel="noopener" title="WhatsApp ${escapeHtml(ph)}" class="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg shadow-sm transition"><i class="fa-brands fa-whatsapp"></i> <span>${label}</span></a>`;
+        }).filter(Boolean).join(" ");
+
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-3 px-4 font-semibold text-slate-800">${item.name}</td>
+            <td class="py-3 px-4"><span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">${item.class_level}</span></td>
+            <td class="py-3 px-4 text-xs text-slate-500">${item.guardian_name || "N/A"} <br><span class="text-slate-400">${item.guardian_phone || ""}</span></td>
+            <td class="py-3 px-4 text-center">
+              <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+                <button onclick="toggleAttendanceStatus('${item.student_id}', 'PRESENT')" class="px-3 py-1 rounded-md text-xs font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500 hover:text-slate-800'}">Present</button>
+                <button onclick="toggleAttendanceStatus('${item.student_id}', 'ABSENT')" class="px-3 py-1 rounded-md text-xs font-bold transition ${!isPresent ? 'bg-rose-600 text-white shadow' : 'text-slate-500 hover:text-slate-800'}">Absent</button>
+              </div>
+            </td>
+            <td class="py-3 px-4 text-right">
+              ${!isPresent && waButtonsHtml ? `<div class="inline-flex flex-wrap justify-end gap-1">${waButtonsHtml}</div>` : `<span class="text-xs text-slate-300">-</span>`}
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function toggleAttendanceStatus(studentId, newStatus) {
+      const item = currentAttendanceList.find(s => s.student_id === studentId);
+      if (item) {
+        item.status = newStatus;
+        pendingAttendanceStatuses.set(studentId, newStatus);
+        filterAttendanceList();
+      }
+    }
+
+    function markAllPresent() {
+      currentAttendanceList.forEach(s => {
+        s.status = "PRESENT";
+        pendingAttendanceStatuses.set(s.student_id, "PRESENT");
+      });
+      filterAttendanceList();
+    }
+
+    function filterAttendanceList() {
+      const searchEl = document.getElementById("att-search");
+      const classEl = document.getElementById("att-class-filter");
+      const sortEl = document.getElementById("att-sort");
+      const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
+      const cls = classEl ? classEl.value : "ALL";
+      const sortMode = sortEl ? sortEl.value : "name-asc";
+
+      const classRank = (value) => {
+        if (value === "Nursery") return 0;
+        if (value === "Prep") return 1;
+        if (value === "Pre-9th") return 9.5;
+        const match = String(value).match(/(?:Class|Grade)\s*(\d+)/i);
+        if (match) return 1 + Number(match[1]);
+        if (value === "1st Year") return 12;
+        if (value === "2nd Year") return 13;
+        return 99;
+      };
+
+      const filtered = currentAttendanceList
+        .filter(s => {
+          const matchesName = !q || `${s.name || ""} ${s.guardian_name || ""}`.toLowerCase().includes(q);
+          const matchesClass = cls === "ALL" || s.class_level === cls;
+          return matchesName && matchesClass;
+        })
+        .sort((a, b) => {
+          if (sortMode === "name-desc") return (b.name || "").localeCompare(a.name || "");
+          if (sortMode === "class-asc") return classRank(a.class_level) - classRank(b.class_level) || (a.name || "").localeCompare(b.name || "");
+          if (sortMode === "class-desc") return classRank(b.class_level) - classRank(a.class_level) || (a.name || "").localeCompare(b.name || "");
+          return (a.name || "").localeCompare(b.name || "");
+        });
+
+      renderAttendanceTable(filtered);
+    }
+
+    async function saveAttendance() {
+      const dateStr = document.getElementById("att-date-picker").value;
+      const payload = {
+        records: currentAttendanceList.map(s => ({ student_id: s.student_id, status: s.status }))
+      };
+      try {
+        const res = await fetch(`/api/attendance?date=${dateStr}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          pendingAttendanceStatuses.clear();
+          alert("Attendance saved successfully!");
+          await Promise.all([
+            loadStats(),
+            loadAttendance(dateStr)
+          ]);
+        } else {
+          const error = await res.json().catch(() => ({}));
+          alert(error.error || "Failed to save attendance.");
+        }
+      } catch (e) {
+        console.error("Error saving attendance", e);
+        alert("Error saving attendance.");
+      }
+    }
+
+    // 3. FAMILIES & SIBLINGS
+    async function loadFamilies() {
+      const container = document.getElementById("families-container");
+      container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">Loading directory...</p>`;
+      try {
+        const res = await fetch("/api/families");
+        if (!res.ok) throw new Error(`Family request failed (${res.status})`);
+        currentFamiliesList = await res.json();
+        renderFamilyDirectory();
+      } catch (e) {
+        console.error("Error loading families", e);
+        container.innerHTML = `<p class="text-center text-rose-500 py-8 text-xs">Error loading families</p>`;
+      }
+    }
+
+    function renderFamilyDirectory() {
+      const container = document.getElementById("families-container");
+      if (!currentFamiliesList.length) {
+        container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">No families added yet.</p>`;
+        return;
+      }
+
+      const query = (document.getElementById("family-search")?.value || "").trim().toLowerCase();
+      const sortMode = document.getElementById("family-sort")?.value || "name-asc";
+      let families = currentFamiliesList.filter(fam => {
+        const haystack = `${fam.guardian_name || ""} ${fam.guardian_phone || ""} ${fam.address || ""} ${(fam.students || []).map(s => s.name).join(" ")}`.toLowerCase();
+        return !query || haystack.includes(query);
+      });
+
+      families.sort((a, b) => {
+        if (sortMode === "name-desc") return (b.guardian_name || "").localeCompare(a.guardian_name || "");
+        if (sortMode === "children-desc") return (b.students || []).length - (a.students || []).length;
+        if (sortMode === "children-asc") return (a.students || []).length - (b.students || []).length;
+        if (sortMode === "fee-desc") return (Number(b.custom_monthly_fee) || 0) - (Number(a.custom_monthly_fee) || 0);
+        if (sortMode === "fee-asc") return (Number(a.custom_monthly_fee) || 0) - (Number(b.custom_monthly_fee) || 0);
+        if (sortMode === "due-asc") return (Number(a.custom_due_day) || 10) - (Number(b.custom_due_day) || 10);
+        if (sortMode === "due-desc") return (Number(b.custom_due_day) || 10) - (Number(a.custom_due_day) || 10);
+        return (a.guardian_name || "").localeCompare(b.guardian_name || "");
+      });
+
+      if (!families.length) {
+        container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">No matching families found.</p>`;
+        return;
+      }
+
+      container.innerHTML = families.map(fam => {
+        const kids = fam.students || [];
+        return `
+          <div class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap md:flex-nowrap items-center gap-3 shadow-sm">
+            <div class="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">${escapeHtml((fam.guardian_name || "F").charAt(0).toUpperCase())}</div>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-sm font-bold text-slate-900 truncate">${escapeHtml(fam.guardian_name)}</h3>
+              <p class="text-xs text-slate-500 truncate">${escapeHtml(fam.guardian_phone || "No phone")}</p>
+            </div>
+            <span class="min-w-20 text-xs text-slate-600"><b>${kids.length}</b> ${kids.length === 1 ? "student" : "students"}</span>
+            <span class="min-w-24 text-xs font-bold text-indigo-700">Rs. ${Number(fam.custom_monthly_fee) || 0} / month</span>
+            <span class="min-w-16 text-xs font-semibold text-amber-700">Due ${Number(fam.custom_due_day) || 10}</span>
+            <div class="flex gap-2">
+              ${fam.guardian_phone ? `<a href="${buildFamilyLoginWhatsAppUrl(fam)}" target="_blank" rel="noopener" title="Send Parent Portal Login on WhatsApp" class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span class="hidden sm:inline">Send Login</span></a>` : ""}
+              <button type="button" onclick="openFamilyDetailsDrawer('${fam.id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-xs font-bold rounded-lg">View</button>
+              <button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function openNewFamilyModal() { openModal("modal-new-family"); }
+
+    async function submitNewFamily(event) {
+      event.preventDefault();
+      const selectedSubjects = document.getElementById("new-selected-subjects").value
+        .split(",").map(subject => subject.trim()).filter(Boolean);
+      const payload = {
+        guardian_name: document.getElementById("new-guardian-name").value.trim(),
+        guardian_phone: document.getElementById("new-guardian-phone").value.trim(),
+        address: document.getElementById("new-guardian-address").value.trim(),
+        custom_monthly_fee: document.getElementById("new-custom-fee").value,
+        custom_due_day: document.getElementById("new-due-day").value,
+        student_name: document.getElementById("new-student-name").value.trim(),
+        class_level: document.getElementById("new-student-class").value,
+        school_name: document.getElementById("new-student-school").value.trim(),
+        subjects_mode: document.querySelector('input[name="subjects_mode"]:checked').value,
+        selected_subjects: selectedSubjects,
+        hall_name: document.getElementById("new-student-hall")?.value || currentHallsList[0] || "Hall 1",
+        student_fee: 0
+      };
+      try {
+        const response = await fetch("/api/families", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not create family.");
+        closeModal("modal-new-family");
+        document.getElementById("form-new-family").reset();
+        await Promise.all([loadFamilies(), loadFees(), loadStats(), loadAttendance()]);
+        if (data.id || data.family_id) {
+          openFamilyDetailsDrawer(data.id || data.family_id);
+        } else {
+          alert("Family and student added.");
+        }
+      } catch (error) {
+        alert(error.message || "Could not create family.");
+      }
+    }
+
+    function openAddSiblingModal(famId) {
+      document.getElementById("sibling-family-id").value = famId;
+      const family = currentFamiliesList.find(f => f.id === famId);
+      document.getElementById("sibling-family-title").innerText = `Family of ${family?.guardian_name || ""}`;
+      openModal("modal-add-sibling");
+    }
+
+    async function submitAddSibling(event) {
+      event.preventDefault();
+      const familyId = document.getElementById("sibling-family-id").value;
+      try {
+        const response = await fetch("/api/students", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            family_id: familyId,
+            name: document.getElementById("sibling-name").value.trim(),
+            class_level: document.getElementById("sibling-class").value,
+            school_name: document.getElementById("sibling-school").value.trim(),
+            hall_name: document.getElementById("sibling-hall")?.value || currentHallsList[0] || "Hall 1",
+            subjects_mode: "ALL",
+            selected_subjects: [],
+            custom_monthly_fee: 0
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not add student.");
+        closeModal("modal-add-sibling");
+        document.getElementById("form-add-sibling").reset();
+        await Promise.all([loadFamilies(), loadFees(), loadStats(), loadAttendance()]);
+        openFamilyDetailsDrawer(familyId);
+      } catch (error) {
+        alert(error.message || "Could not add student.");
+      }
+    }
+    function openEditFamilyModal(familyId) {
+      const fam = currentFamiliesList.find(f => f.id === familyId);
+      if (!fam) return;
+      document.getElementById("edit-family-id").value = fam.id;
+      document.getElementById("edit-family-name").value = fam.guardian_name || "";
+      document.getElementById("edit-family-phone").value = fam.guardian_phone || "";
+      document.getElementById("edit-family-address").value = fam.address || "";
+      document.getElementById("edit-family-fee").value = fam.custom_monthly_fee || 0;
+      document.getElementById("edit-family-due-day").value = String(fam.custom_due_day || 10);
+      document.getElementById("edit-family-password").value = fam.password || "";
+      document.getElementById("edit-family-pin").value = fam.parent_pin || "";
+      openModal("modal-edit-family");
+    }
+
+    async function submitEditFamily(e) {
+      e.preventDefault();
+      const familyId = document.getElementById("edit-family-id").value;
+      const payload = {
+        guardian_name: document.getElementById("edit-family-name").value,
+        guardian_phone: document.getElementById("edit-family-phone").value,
+        address: document.getElementById("edit-family-address").value,
+        custom_monthly_fee: document.getElementById("edit-family-fee").value,
+        custom_due_day: document.getElementById("edit-family-due-day").value,
+        password: document.getElementById("edit-family-password").value,
+        parent_pin: document.getElementById("edit-family-pin").value
+      };
+      try {
+        const res = await fetch(`/api/families/${familyId}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to update family.");
+        closeModal("modal-edit-family");
+        await Promise.all([loadFamilies(), loadFees(), loadStats()]);
+        openFamilyDetailsDrawer(familyId);
+        alert("Family updated successfully.");
+      } catch (error) {
+        alert(error.message || "Failed to update family.");
+      }
+    }
+
+    function openEditStudentModal(studentId) {
+      const fam = currentFamiliesList.find(f => (f.students || []).some(s => s.id === studentId));
+      const student = fam ? fam.students.find(s => s.id === studentId) : null;
+      if (!student) return;
+      document.getElementById("edit-student-id").value = student.id;
+      document.getElementById("edit-student-name").value = student.name || "";
+      document.getElementById("edit-student-class").value = student.class_level || "Prep";
+      document.getElementById("edit-student-school").value = student.school_name || "";
+      document.getElementById("edit-student-hall").value = student.hall_name || "Hall 1";
+      document.getElementById("edit-student-active").value = String(student.is_active !== false);
+      document.getElementById("edit-student-subject-mode").value = student.subjects_mode || "ALL";
+      document.getElementById("edit-student-subjects").value = (student.selected_subjects || []).join(", ");
+      document.getElementById("edit-student-fee").value = student.custom_monthly_fee || 0;
+      openModal("modal-edit-student");
+    }
+
+    async function submitEditStudent(e) {
+      e.preventDefault();
+      const studentId = document.getElementById("edit-student-id").value;
+      const payload = {
+        name: document.getElementById("edit-student-name").value,
+        class_level: document.getElementById("edit-student-class").value,
+        school_name: document.getElementById("edit-student-school").value,
+        hall_name: document.getElementById("edit-student-hall").value,
+        is_active: document.getElementById("edit-student-active").value === "true",
+        subjects_mode: document.getElementById("edit-student-subject-mode").value,
+        selected_subjects: document.getElementById("edit-student-subjects").value.split(",").map(subject => subject.trim()).filter(Boolean),
+        custom_monthly_fee: document.getElementById("edit-student-fee").value
+      };
+      try {
+        const res = await fetch(`/api/students/${studentId}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to update student.");
+        closeModal("modal-edit-student");
+        const fam = currentFamiliesList.find(f => (f.students || []).some(s => s.id === studentId));
+        const familyId = fam?.id;
+        await Promise.all([
+          loadFamilies(), loadFees(), loadStats(),
+          loadAttendance(document.getElementById("att-date-picker").value),
+          loadQuizzes()
+        ]);
+        if (familyId) openFamilyDetailsDrawer(familyId);
+        alert("Student updated successfully.");
+      } catch (error) {
+        alert(error.message || "Failed to update student.");
+      }
+    }
+
+    async function setStudentActive(studentId, isActive) {
+      try {
+        const response = await fetch(`/api/students/${studentId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: isActive })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not update student status.");
+        const family = currentFamiliesList.find(f => (f.students || []).some(s => s.id === studentId));
+        await Promise.all([
+          loadFamilies(), loadFees(), loadStats(),
+          loadAttendance(document.getElementById("att-date-picker").value),
+          loadQuizzes()
+        ]);
+        if (family) openFamilyDetailsDrawer(family.id);
+      } catch (error) {
+        alert(error.message || "Could not update student status.");
+      }
+    }
+
+    // SETTINGS
+    async function loadSettings() {
+      try {
+        const res = await fetch("/api/settings");
+        if (!res.ok) throw new Error(`Settings request failed (${res.status})`);
+        const data = await res.json();
+        document.getElementById("set-online-fee").value = data.online_extra_fee ?? 200;
+        document.getElementById("set-jazzcash-title").value = data.jazzcash_title || "PEMS ACADEMY";
+        document.getElementById("set-jazzcash-number").value = data.jazzcash_number || "";
+        document.getElementById("set-easypaisa-title").value = data.easypaisa_title || "PEMS ACADEMY";
+        document.getElementById("set-easypaisa-number").value = data.easypaisa_number || "";
+      } catch (e) {
+        console.error("Error loading settings", e);
+      }
+      loadSundaySchedule();
+    }
+
+    async function saveSettings(event) {
+      event.preventDefault();
+      const payload = {
+        online_extra_fee: document.getElementById("set-online-fee").value,
+        jazzcash_title: document.getElementById("set-jazzcash-title").value,
+        jazzcash_number: document.getElementById("set-jazzcash-number").value,
+        easypaisa_title: document.getElementById("set-easypaisa-title").value,
+        easypaisa_number: document.getElementById("set-easypaisa-number").value
+      };
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        alert("Settings saved successfully!");
+        loadStats();
+        loadFees();
+      } else {
+        alert("Failed to save settings.");
+      }
+    }
+
+    async function loadSundaySchedule() {
+      const list = document.getElementById("sunday-schedule-list");
+      try {
+        const res = await fetch("/api/sunday-schedule");
+        const records = await res.json();
+        if (!records.length) {
+          list.innerHTML = '<span class="text-slate-400">No custom Sunday openings configured.</span>';
+          return;
+        }
+        list.innerHTML = records.map(r => `
+          <div class="flex items-center justify-between p-2 bg-white border border-slate-200 rounded-lg">
+            <div><b>${escapeHtml(r.date)}</b> — ${r.classes.map(escapeHtml).join(", ")}${r.note ? ` <span class="text-slate-400">(${escapeHtml(r.note)})</span>` : ""}</div>
+            <button type="button" onclick="deleteSundaySchedule('${r.id}')" class="px-2 py-1 text-rose-600 hover:bg-rose-50 rounded font-bold">Remove</button>
+          </div>
+        `).join("");
+      } catch (e) {
+        list.innerHTML = '<span class="text-rose-500">Could not load Sunday schedules.</span>';
+      }
+    }
+
+    async function saveSundaySchedule() {
+      const scheduleDate = document.getElementById("sunday-date").value;
+      const classes = Array.from(document.querySelectorAll('input[name="sunday-class"]:checked')).map(el => el.value);
+      const note = document.getElementById("sunday-note").value;
+      if (!scheduleDate) {
+        alert("Please select a Sunday date.");
+        return;
+      }
+      if (!classes.length) {
+        alert("Please select at least one class.");
+        return;
+      }
+      const res = await fetch("/api/sunday-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: scheduleDate, classes, note })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("Custom Sunday saved!");
+        document.getElementById("sunday-note").value = "";
+        document.querySelectorAll('input[name="sunday-class"]').forEach(el => el.checked = false);
+        loadSundaySchedule();
+      } else {
+        alert(data.error || "Failed to save custom Sunday.");
+      }
+    }
+
+    async function deleteSundaySchedule(scheduleId) {
+      const res = await fetch("/api/sunday-schedule", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: scheduleId })
+      });
+      if (res.ok) loadSundaySchedule();
+      else alert("Failed to remove custom Sunday.");
+    }
+
+    // 4. FEE LEDGER
+    async function loadFees() {
+      try {
+        const res = await fetch("/api/fees");
+        if (!res.ok) throw new Error(`Fee ledger request failed (${res.status})`);
+        const data = await res.json();
+        currentFeesList = data.fees || [];
+        studentInvoiceSchemaReady = data.student_invoice_schema_ready === true;
+        document.getElementById("ledger-month-title").innerText = data.month_year;
+        document.getElementById("surcharge-tag").innerText = data.online_extra_fee;
+
+        const defaulters = data.defaulters || [];
+        const fees = currentFeesList;
+        const defTbody = document.getElementById("defaulters-tbody");
+        document.getElementById("defaulter-badge").innerText = `${defaulters.length} Families`;
+        defTbody.innerHTML = defaulters.length
+          ? defaulters.map(d => `
+            <tr class="hover:bg-rose-100/50">
+              <td class="py-2.5 px-2 font-bold">${escapeHtml(d.guardian_name)}<br><span class="text-slate-500 font-normal">${escapeHtml(d.guardian_phone || "")}</span></td>
+              <td class="py-2.5 px-2">${(d.kids || []).map(escapeHtml).join("<br>")}</td>
+              <td class="py-2.5 px-2 font-semibold">${d.due_day}th</td>
+              <td class="py-2.5 px-2 font-bold text-rose-700">${d.days_overdue} days late</td>
+              <td class="py-2.5 px-2 font-bold">Rs. ${d.base_fee}</td>
+              <td class="py-2.5 px-2 font-bold text-indigo-700">Rs. ${d.online_fee}</td>
+              <td class="py-2.5 px-2 text-right">-</td>
+            </tr>`).join("")
+          : `<tr><td colspan="7" class="py-4 text-center text-emerald-600 font-semibold">No overdue families.</td></tr>`;
+
+        const feeTbody = document.getElementById("fees-tbody");
+        feeTbody.innerHTML = fees.length
+          ? fees.map(f => {
+              const statusClass = f.status === "PAID"
+                ? "bg-emerald-100 text-emerald-700"
+                : f.status === "PARTIALLY_PAID"
+                  ? "bg-indigo-100 text-indigo-700"
+                  : f.is_overdue ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700";
+              return `
+                <tr class="hover:bg-slate-50">
+                  <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(f.guardian_name)}<br><span class="text-xs text-slate-400 font-normal">${escapeHtml(f.guardian_phone || "")}</span></td>
+                  <td class="py-3 px-4 text-xs">${(f.kids || []).map(escapeHtml).join("<br>")}</td>
+                  <td class="py-3 px-4 font-semibold">${f.due_day}th</td>
+                  <td class="py-3 px-4 font-bold">Rs. ${f.base_fee}</td>
+                  <td class="py-3 px-4 font-bold text-indigo-700">Rs. ${f.online_fee}</td>
+                  <td class="py-3 px-4"><span class="px-2 py-1 rounded text-xs font-bold ${statusClass}">${escapeHtml(f.status.replaceAll("_", " "))}</span>${f.payment_method ? `<div class="text-[10px] text-slate-400 mt-1">${escapeHtml(f.payment_method)}</div>` : ""}</td>
+                  <td class="py-3 px-4">
+                    <div class="flex flex-col items-end gap-2">
+                      <div class="flex items-center justify-end gap-2">
+                        <select id="fee-family-method-${f.family_id}" aria-label="Payment method for ${escapeHtml(f.guardian_name)}" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                          <option value="CASH" ${f.payment_method === "CASH" ? "selected" : ""}>Cash</option><option value="JAZZCASH" ${f.payment_method === "JAZZCASH" ? "selected" : ""}>JazzCash</option><option value="EASYPAISA" ${f.payment_method === "EASYPAISA" ? "selected" : ""}>EasyPaisa</option>
+                        </select>
+                        <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                          <input type="checkbox" ${f.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${f.family_id}', '', this, 'fee-family-method-${f.family_id}')" class="w-4 h-4 accent-emerald-600">
+                          Family paid
+                        </label>
+                      </div>
+                      <button onclick="openEditFamilyModal('${f.family_id}')" class="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Edit family</button>
+                    </div>
+                  </td>
+                </tr>`;
+            }).join("")
+          : `<tr><td colspan="7" class="py-6 text-center text-slate-400">No families found.</td></tr>`;
+      } catch (e) {
+        console.error("Error loading fees", e);
+        const message = escapeHtml(e.message || "Could not load fee ledger.");
+        document.getElementById("fees-tbody").innerHTML = `<tr><td colspan="7" class="py-6 text-center text-rose-500">${message}</td></tr>`;
+        document.getElementById("defaulters-tbody").innerHTML = `<tr><td colspan="7" class="py-4 text-center text-rose-500">${message}</td></tr>`;
+      }
+    }
+
+    async function toggleFeePaid(familyId, studentId, checkbox, methodSelectId) {
+      const desiredPaid = checkbox.checked;
+      checkbox.disabled = true;
+      try {
+        const response = await fetch("/api/fees/mark-paid", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            family_id: familyId,
+            student_id: studentId || null,
+            is_paid: desiredPaid,
+            payment_method: document.getElementById(methodSelectId).value
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not update fee payment.");
+        await loadFees();
+        if (openFamilyDrawerId === familyId) openFamilyDetailsDrawer(familyId);
+      } catch (error) {
+        checkbox.checked = !desiredPaid;
+        alert(error.message || "Could not update fee payment.");
+      } finally {
+        checkbox.disabled = false;
+      }
+    }
+
+    async function loadAnnouncements() {
+      try {
+        const res = await fetch("/api/announcements");
+        if (!res.ok) throw new Error(`Announcements request failed (${res.status})`);
+        const data = await res.json();
+        const container = document.getElementById("announcements-feed");
+        container.innerHTML = data.length ? data.map(a => `
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50">
+            <div class="flex justify-between gap-2"><b>${escapeHtml(a.title)}</b><span class="text-[10px] text-slate-400">${escapeHtml(a.target_class || "ALL")}</span></div>
+            <div class="text-xs text-slate-500 mt-1">${escapeHtml(a.message)}</div>
+          </div>`).join("") : '<p class="text-xs text-slate-400">No announcements.</p>';
+      } catch (e) {
+        console.error("Error loading announcements", e);
+      }
+    }
+
+    async function submitAnnouncement(event) {
+      event.preventDefault();
+      const payload = {
+       
+        title: document.getElementById("ann-title")?.value || "Announcement",
+        message: document.getElementById("ann-message")?.value || "",
+        target_class: document.getElementById("ann-target-class")?.value || "ALL"
+      };
+      const res = await fetch("/api/announcements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        alert("Announcement published!");
+        document.getElementById("announcement-form")?.reset();
+        loadAnnouncements();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Failed to publish announcement.");
+      }
+    }
+
+    async function loadQuizzes() {
+      try {
+        const response = await fetch("/api/quizzes");
+        if (!response.ok) throw new Error(`Quizzes request failed (${response.status})`);
+        const quizzes = await response.json();
+        const container = document.getElementById("quizzes-container");
+        container.innerHTML = quizzes.length ? quizzes.map(quiz => `
+          <article class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <div class="flex justify-between items-start gap-2">
+              <h3 class="font-bold text-slate-900">${escapeHtml(quiz.title)}</h3>
+              <span class="text-[10px] bg-indigo-50 text-indigo-700 rounded px-2 py-1">${escapeHtml(quiz.class_level)}</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-2">${escapeHtml(quiz.subject)} · ${escapeHtml(quiz.quiz_date)}</p>
+            <p class="text-xs text-slate-500 mt-1">Total marks: ${escapeHtml(quiz.total_marks)}</p>
+          </article>`).join("") : '<p class="text-xs text-slate-400">No quizzes created yet.</p>';
+      } catch (e) {
+        console.error("Error loading quizzes", e);
+      }
+    }
+
+    function openNewQuizModal() {
+      openModal("modal-new-quiz");
+    }
+
+    async function submitNewQuiz(event) {
+      event.preventDefault();
+      const payload = {
+        title: document.getElementById("new-quiz-title").value.trim(),
+        class_level: document.getElementById("new-quiz-class").value,
+        subject: document.getElementById("new-quiz-subject").value.trim(),
+        total_marks: document.getElementById("new-quiz-total").value,
+        quiz_date: document.getElementById("new-quiz-date").value
+      };
+      try {
+        const response = await fetch("/api/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not create quiz.");
+        closeModal("modal-new-quiz");
+        document.getElementById("form-new-quiz").reset();
+        document.getElementById("new-quiz-date").value = new Date().toISOString().split("T")[0];
+        await loadQuizzes();
+      } catch (error) {
+        alert(error.message || "Could not create quiz.");
+      }
+    }
+
+    // Family Details Drawer Functions
+    function openFamilyDetailsDrawer(familyId) {
+      const fam = currentFamiliesList.find(f => f.id === familyId);
+      if (!fam) return;
+      openFamilyDrawerId = familyId;
+      const kids = fam.students || [];
+      const familyFee = currentFeesList.find(fee => fee.family_id === familyId);
+      document.getElementById("drawer-family-name").innerText = fam.guardian_name || "Family Details";
+      document.getElementById("drawer-family-count").innerText = `${kids.length} ${kids.length === 1 ? "student" : "students"} enrolled`;
+      document.getElementById("family-detail-content").innerHTML = `
+        <div class="space-y-5">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div class="flex justify-between items-center mb-3"><h4 class="text-sm font-bold text-slate-900">Family Information</h4><button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen mr-1"></i>Edit Family</button></div>
+            <dl class="grid grid-cols-2 gap-3 text-xs">
+              <div><dt class="text-slate-400">Phone</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.guardian_phone || "-")}</dd></div>
+              <div><dt class="text-slate-400">Address</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.address || "-")}</dd></div>
+              <div><dt class="text-slate-400">Monthly Fee</dt><dd class="font-bold text-indigo-700">Rs. ${fam.custom_monthly_fee || 0}</dd></div>
+              <div><dt class="text-slate-400">Due Day</dt><dd class="font-bold text-slate-800">${fam.custom_due_day || 10}th</dd></div>
+              <div><dt class="text-slate-400">Family Password</dt><dd class="font-bold text-emerald-700">${escapeHtml(fam.password || "123456")}</dd></div>
+              <div><dt class="text-slate-400">Parent PIN</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.parent_pin || "1234")}</dd></div>
+            </dl>
+            ${parsePhoneNumbers(fam.guardian_phone).length ? `
+              <div class="mt-4 pt-3 border-t border-slate-200 flex flex-wrap gap-2">
+                ${parsePhoneNumbers(fam.guardian_phone).map((ph, idx, arr) => `
+                  <a href="${buildFamilyLoginWhatsAppUrl(fam, ph)}" target="_blank" rel="noopener" class="flex-1 min-w-[140px] py-2 px-3 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 shadow-sm transition">
+                    <i class="fa-brands fa-whatsapp text-sm"></i>
+                    <span>${arr.length > 1 ? `WhatsApp #${idx + 1} (${escapeHtml(ph)})` : "Send Login on WhatsApp"}</span>
+                  </a>
+                `).join("")}
+                <button type="button" onclick="copyFamilyLoginMessage('${fam.id}')" class="py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 transition">
+                  <i class="fa-regular fa-copy"></i>
+                  <span>Copy</span>
+                </button>
+              </div>
+            ` : ""}
+          </div>
+
+          ${!studentInvoiceSchemaReady ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">Individual payment ticks require the Supabase student-invoice migration. Family payment marking remains available.</p>` : ""}
+          ${familyFee && familyFee.billing_mode !== "STUDENT" ? `<p class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">This family uses one shared fee invoice because individual student fees do not currently add up to the family fee. Mark payment in the Fee Ledger.</p>` : ""}
+
+          <div>
+            <div class="flex justify-between items-center mb-3"><h4 class="text-sm font-bold text-slate-900">Siblings & Students</h4><button type="button" onclick="openAddSiblingModal('${fam.id}')" class="px-3 py-1.5 bg-indigo-50 text-indigo-700 text-xs font-bold rounded-lg"><i class="fa-solid fa-plus mr-1"></i>Add Student</button></div>
+            <div class="space-y-2">
+              ${kids.length ? kids.map(k => {
+                const payment = (familyFee?.student_payments || []).find(item => item.student_id === k.id);
+                return `
+                <div class="border border-slate-200 rounded-xl p-3">
+                  <div class="flex items-start gap-3">
+                    <div class="w-9 h-9 shrink-0 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold">${escapeHtml((k.name || "S").charAt(0).toUpperCase())}</div>
+                    <div class="flex-1 min-w-0">
+                      <p class="text-sm font-bold text-slate-900">${escapeHtml(k.name)}</p>
+                      <p class="text-xs text-slate-600 mt-1">Class: ${escapeHtml(k.class_level || "Class not set")} · School: ${escapeHtml(k.school_name || "-")}</p>
+                      <p class="text-xs text-slate-600">Hall: ${escapeHtml(k.hall_name || "Hall 1")} · Subjects: ${escapeHtml(k.subjects_mode || "ALL")}${k.subjects_mode === "SPECIFIC" ? ` (${(k.selected_subjects || []).map(escapeHtml).join(", ")})` : ""}</p>
+                      <p class="text-xs text-slate-600">Individual fee: Rs. ${Number(k.custom_monthly_fee) || 0} · <span class="${k.is_active === false ? "text-rose-600" : "text-emerald-700"} font-bold">${k.is_active === false ? "Inactive" : "Active"}</span></p>
+                    </div>
+                  </div>
+                  ${studentInvoiceSchemaReady && familyFee?.billing_mode === "STUDENT" && k.is_active !== false ? `
+                    <div class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2">
+                      <span class="text-xs font-semibold text-slate-700">This month: Rs. ${Number(k.custom_monthly_fee) || 0} · ${escapeHtml((payment?.status || "PENDING").replace(/_/g, " "))}</span>
+                      <div class="flex items-center gap-2">
+                        <select id="fee-student-method-${k.id}" aria-label="Payment method for ${escapeHtml(k.name)}" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                          <option value="CASH" ${payment?.payment_method === "CASH" ? "selected" : ""}>Cash</option><option value="JAZZCASH" ${payment?.payment_method === "JAZZCASH" ? "selected" : ""}>JazzCash</option><option value="EASYPAISA" ${payment?.payment_method === "EASYPAISA" ? "selected" : ""}>EasyPaisa</option>
+                        </select>
+                        <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                          <input type="checkbox" ${payment?.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${fam.id}', '${k.id}', this, 'fee-student-method-${k.id}')" class="w-4 h-4 accent-emerald-600">
+                          Paid
+                        </label>
+                      </div>
+                    </div>` : ""}
+                  <div class="flex justify-end gap-2 mt-3">
+                    <button type="button" onclick="openEditStudentModal('${k.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
+                    <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="px-3 py-1.5 ${k.is_active === false ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-rose-50 text-rose-700 hover:bg-rose-100"} text-xs font-bold rounded-lg">${k.is_active === false ? "Reactivate" : "Archive"}</button>
+                  </div>
+                </div>`;
+              }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg">No students linked.</p>'}
+            </div>
+          </div>
+        </div>`;
+      document.getElementById("family-detail-backdrop").classList.remove("hidden");
+      document.getElementById("family-detail-drawer").classList.remove("translate-x-full");
+    }
+
+    function closeFamilyDrawer() {
+      openFamilyDrawerId = null;
+      document.getElementById("family-detail-backdrop").classList.add("hidden");
+      document.getElementById("family-detail-drawer").classList.add("translate-x-full");
+    }
+
+    function parsePhoneNumbers(phoneStr) {
+      return String(phoneStr || "")
+        .split(/[,;/]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    function formatWhatsAppPhone(phone) {
+      const digits = String(phone || "").replace(/[^0-9]/g, "");
+      if (!digits) return "";
+      if (digits.startsWith("00")) return digits.slice(2);
+      if (digits.startsWith("0")) return "92" + digits.slice(1);
+      return digits;
+    }
+
+    function buildFamilyLoginMessage(fam, specificPhone = null) {
+      const portalUrl = `${window.location.origin}/parent`;
+      const guardian = fam.guardian_name || "Parent";
+      const phones = parsePhoneNumbers(fam.guardian_phone);
+      const phone = specificPhone || phones[0] || fam.guardian_phone || "";
+      const password = fam.password || "123456";
+      const pin = fam.parent_pin || "1234";
+      return [
+        `Assalam-o-Alaikum ${guardian},`,
+        ``,
+        `Welcome to *PEMS Academy Parent Portal*!`,
+        `Use these details to check daily attendance, quiz results, and fee updates:`,
+        ``,
+        `Portal Link: ${portalUrl}`,
+        `Phone Number: ${phone}`,
+        `Password: ${password}`,
+        `Parent PIN (Kid Mode): ${pin}`,
+        ``,
+        `Thank you,`,
+        `PEMS Academy`,
+      ].join("\n");
+    }
+
+    function buildFamilyLoginWhatsAppUrl(fam, specificPhone = null) {
+      const phones = parsePhoneNumbers(fam.guardian_phone);
+      const targetPhone = specificPhone || phones[0] || "";
+      const waPhone = formatWhatsAppPhone(targetPhone);
+      if (!waPhone) return "#";
+      return `https://wa.me/${waPhone}?text=${encodeURIComponent(buildFamilyLoginMessage(fam, targetPhone))}`;
+    }
+
+    async function copyFamilyLoginMessage(familyId) {
+      const fam = currentFamiliesList.find(f => f.id === familyId);
+      if (!fam) return;
+      const text = buildFamilyLoginMessage(fam);
+      try {
+        await navigator.clipboard.writeText(text);
+        alert("Login message copied!");
+      } catch (e) {
+        prompt("Copy login message:", text);
+      }
+    }
+
+    // ==================== HALLS & SEATING DISTRIBUTION ====================
+    async function loadHalls() {
+      try {
+        const res = await fetch("/api/halls");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.halls) && data.halls.length) {
+          currentHallsList = data.halls;
+        }
+      } catch (e) {
+        console.error("Error loading halls", e);
+      }
+      syncHallDropdowns();
+    }
+
+    function syncHallDropdowns() {
+      const halls = currentHallsList.length ? currentHallsList : ["Hall 1", "Hall 2"];
+
+      const fillSelect = (id, includeAllLabel = null) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const prev = el.value;
+        let html = includeAllLabel ? `<option value="ALL">${escapeHtml(includeAllLabel)}</option>` : "";
+        html += halls.map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join("");
+        el.innerHTML = html;
+        if (prev && (prev === "ALL" && includeAllLabel || halls.includes(prev))) {
+          el.value = prev;
+        } else {
+          el.value = includeAllLabel ? "ALL" : halls[0];
+        }
+      };
+
+      const attEl = document.getElementById("att-hall-filter");
+      if (attEl) {
+        const prev = attEl.value || "ALL";
+        attEl.innerHTML = `<option value="ALL">🏛️ All Halls (${halls.length})</option>` +
+          halls.map(h => `<option value="${escapeHtml(h)}">🏛️ ${escapeHtml(h)} Only</option>`).join("");
+        attEl.value = (prev === "ALL" || halls.includes(prev)) ? prev : "ALL";
+      }
+
+      fillSelect("new-student-hall");
+      fillSelect("sibling-hall");
+      fillSelect("edit-student-hall");
+      fillSelect("halls-filter-hall", "All Halls");
+      fillSelect("halls-bulk-target");
+      fillSelect("att-hist-hall", "All Halls");
+    }
+
+    function getActiveStudentsFlat() {
+      const list = [];
+      for (const fam of currentFamiliesList) {
+        for (const s of (fam.students || [])) {
+          if (s.is_active === false) continue;
+          list.push({
+            id: s.id,
+            name: s.name || "",
+            class_level: s.class_level || "",
+            hall_name: s.hall_name || currentHallsList[0] || "Hall 1",
+            guardian_name: fam.guardian_name || "",
+            family_id: fam.id,
+          });
+        }
+      }
+      return list;
+    }
+
+    async function loadHallsTab() {
+      await Promise.all([loadHalls(), loadFamilies()]);
+      renderHallsSummary();
+      renderHallDistributionTable();
+    }
+
+    function renderHallsSummary() {
+      const grid = document.getElementById("halls-summary-grid");
+      if (!grid) return;
+      const students = getActiveStudentsFlat();
+      const activeFilter = document.getElementById("halls-filter-hall")?.value || "ALL";
+
+      const counts = {};
+      for (const h of currentHallsList) counts[h] = 0;
+      for (const s of students) {
+        counts[s.hall_name] = (counts[s.hall_name] || 0) + 1;
+      }
+
+      const cards = currentHallsList.map(h => {
+        const count = counts[h] || 0;
+        const isSelected = activeFilter === h;
+        const safeName = escapeHtml(h);
+        const jsName = h.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        return `
+          <div class="p-4 rounded-xl border transition ${isSelected ? "bg-indigo-50 border-indigo-400 ring-2 ring-indigo-200" : "bg-slate-50 border-slate-200 hover:border-indigo-300"}">
+            <div class="flex items-start justify-between gap-2">
+              <button type="button" onclick="selectHallFilter('${jsName}')" class="text-left flex-1">
+                <p class="text-sm font-bold text-slate-900"><i class="fa-solid fa-building-columns text-indigo-500 mr-1.5"></i>${safeName}</p>
+                <p class="text-xs font-semibold text-indigo-700 mt-1">${count} student${count === 1 ? "" : "s"}</p>
+              </button>
+              <div class="flex items-center gap-1">
+                <button type="button" onclick="renameHall('${jsName}')" title="Rename Hall" class="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-white rounded-lg transition">
+                  <i class="fa-solid fa-pen text-[11px]"></i>
+                </button>
+                ${currentHallsList.length > 1 ? `
+                <button type="button" onclick="deleteHall('${jsName}')" title="Delete Hall" class="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-white rounded-lg transition">
+                  <i class="fa-solid fa-trash text-[11px]"></i>
+                </button>` : ""}
+              </div>
+            </div>
+          </div>`;
+      }).join("");
+
+      grid.innerHTML = cards;
+    }
+
+    function selectHallFilter(hallName) {
+      const filterEl = document.getElementById("halls-filter-hall");
+      if (!filterEl) return;
+      filterEl.value = filterEl.value === hallName ? "ALL" : hallName;
+      renderHallsSummary();
+      renderHallDistributionTable();
+    }
+
+    function getFilteredHallStudents() {
+      const q = (document.getElementById("halls-search")?.value || "").trim().toLowerCase();
+      const hallFilter = document.getElementById("halls-filter-hall")?.value || "ALL";
+      const classFilter = document.getElementById("halls-filter-class")?.value || "ALL";
+      return getActiveStudentsFlat().filter(s => {
+        if (hallFilter !== "ALL" && s.hall_name !== hallFilter) return false;
+        if (classFilter !== "ALL" && s.class_level !== classFilter) return false;
+        if (q && !s.name.toLowerCase().includes(q) && !s.guardian_name.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function updateHallSelectionUI() {
+      const countEl = document.getElementById("halls-selected-count");
+      if (countEl) countEl.innerText = `${selectedHallStudentIds.size} selected`;
+      const selectAllEl = document.getElementById("halls-select-all");
+      if (selectAllEl) {
+        const filtered = getFilteredHallStudents();
+        selectAllEl.checked = filtered.length > 0 && filtered.every(s => selectedHallStudentIds.has(s.id));
+      }
+    }
+
+    function toggleHallStudentSelect(studentId, checked) {
+      if (checked) selectedHallStudentIds.add(studentId);
+      else selectedHallStudentIds.delete(studentId);
+      updateHallSelectionUI();
+    }
+
+    function toggleSelectAllHallStudents(checked) {
+      const filtered = getFilteredHallStudents();
+      filtered.forEach(s => {
+        if (checked) selectedHallStudentIds.add(s.id);
+        else selectedHallStudentIds.delete(s.id);
+      });
+      renderHallDistributionTable();
+    }
+
+    function renderHallDistributionTable() {
+      const tbody = document.getElementById("halls-distribution-tbody");
+      if (!tbody) return;
+      const filtered = getFilteredHallStudents();
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">No active students match the current filter.</td></tr>`;
+        updateHallSelectionUI();
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(s => {
+        const checked = selectedHallStudentIds.has(s.id) ? "checked" : "";
+        const options = currentHallsList.map(h =>
+          `<option value="${escapeHtml(h)}" ${h === s.hall_name ? "selected" : ""}>${escapeHtml(h)}</option>`
+        ).join("");
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-2.5 px-3">
+              <input type="checkbox" ${checked} onchange="toggleHallStudentSelect('${s.id}', this.checked)" class="w-4 h-4 accent-indigo-600 rounded">
+            </td>
+            <td class="py-2.5 px-3 font-bold text-slate-900">${escapeHtml(s.name)}</td>
+            <td class="py-2.5 px-3">
+              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">${escapeHtml(s.class_level)}</span>
+            </td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtml(s.guardian_name)}</td>
+            <td class="py-2.5 px-3 text-right">
+              <select onchange="moveSingleStudentHall('${s.id}', this.value)" class="border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2.5 py-1 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+                ${options}
+              </select>
+            </td>
+          </tr>`;
+      }).join("");
+      updateHallSelectionUI();
+    }
+
+    async function moveSingleStudentHall(studentId, targetHall) {
+      try {
+        const res = await fetch("/api/halls/assign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_ids: [studentId], hall_name: targetHall })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not move student.");
+        // Update local state immediately
+        for (const fam of currentFamiliesList) {
+          const st = (fam.students || []).find(item => item.id === studentId);
+          if (st) st.hall_name = targetHall;
+        }
+        renderHallsSummary();
+        renderHallDistributionTable();
+        loadAttendance(document.getElementById("att-date-picker").value, true);
+      } catch (err) {
+        alert(err.message || "Could not move student.");
+        await loadHallsTab();
+      }
+    }
+
+    async function moveSelectedStudentsHall() {
+      const ids = Array.from(selectedHallStudentIds);
+      const targetHall = document.getElementById("halls-bulk-target")?.value;
+      if (!ids.length) {
+        alert("Select at least one student first.");
+        return;
+      }
+      if (!targetHall) return;
+      try {
+        const res = await fetch("/api/halls/assign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_ids: ids, hall_name: targetHall })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not move selected students.");
+        selectedHallStudentIds.clear();
+        await loadHallsTab();
+        loadAttendance(document.getElementById("att-date-picker").value, true);
+      } catch (err) {
+        alert(err.message || "Could not move selected students.");
+      }
+    }
+
+    async function addNewHall(event) {
+      event.preventDefault();
+      const input = document.getElementById("new-hall-name");
+      const name = (input.value || "").trim();
+      if (!name) return;
+      try {
+        const res = await fetch("/api/halls", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not add hall.");
+        input.value = "";
+        currentHallsList = data.halls;
+        syncHallDropdowns();
+        renderHallsSummary();
+        renderHallDistributionTable();
+      } catch (err) {
+        alert(err.message || "Could not add hall.");
+      }
+    }
+
+    async function renameHall(oldName) {
+      const newName = prompt(`Rename "${oldName}" to:`, oldName);
+      if (!newName || !newName.trim() || newName.trim() === oldName) return;
+      try {
+        const res = await fetch("/api/halls", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ old_name: oldName, new_name: newName.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not rename hall.");
+        currentHallsList = data.halls;
+        syncHallDropdowns();
+        await loadHallsTab();
+        loadAttendance(document.getElementById("att-date-picker").value, true);
+      } catch (err) {
+        alert(err.message || "Could not rename hall.");
+      }
+    }
+
+    async function deleteHall(name) {
+      const remaining = currentHallsList.filter(h => h !== name);
+      if (!remaining.length) {
+        alert("Cannot delete the last remaining hall.");
+        return;
+      }
+      const fallback = remaining[0];
+      if (!confirm(`Delete "${name}"? Any students currently in "${name}" will be moved to "${fallback}".`)) return;
+      try {
+        const res = await fetch("/api/halls", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, reassign_to: fallback })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not delete hall.");
+        currentHallsList = data.halls;
+        syncHallDropdowns();
+        await loadHallsTab();
+        loadAttendance(document.getElementById("att-date-picker").value, true);
+      } catch (err) {
+        alert(err.message || "Could not delete hall.");
+      }
+    }
+
+    // ==================== CLASS-WISE ATTENDANCE HISTORY ====================
+    let currentAttendanceHistoryData = null;
+
+    function initAttendanceHistoryDates() {
+      const monthEl = document.getElementById("att-hist-month");
+      const startEl = document.getElementById("att-hist-start");
+      const endEl = document.getElementById("att-hist-end");
+      if (!startEl || !endEl) return;
+      if (!startEl.value || !endEl.value) {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        if (monthEl) monthEl.value = `${yyyy}-${mm}`;
+        startEl.value = `${yyyy}-${mm}-01`;
+        endEl.value = `${yyyy}-${mm}-${dd}`;
+      }
+    }
+
+    function applyHistoryMonth() {
+      const monthVal = document.getElementById("att-hist-month")?.value;
+      if (!monthVal || !monthVal.includes("-")) return;
+      const [yStr, mStr] = monthVal.split("-");
+      const year = Number(yStr);
+      const month = Number(mStr);
+      const lastDay = new Date(year, month, 0).getDate();
+      document.getElementById("att-hist-start").value = `${yStr}-${mStr}-01`;
+      document.getElementById("att-hist-end").value = `${yStr}-${mStr}-${String(lastDay).padStart(2, "0")}`;
+      loadAttendanceHistory();
+    }
+
+    function switchAttendanceView(mode) {
+      const dailyView = document.getElementById("att-view-daily");
+      const histView = document.getElementById("att-view-history");
+      const dailyBtn = document.getElementById("att-subtab-daily");
+      const histBtn = document.getElementById("att-subtab-history");
+      if (mode === "history") {
+        dailyView.classList.add("hidden");
+        histView.classList.remove("hidden");
+        dailyBtn.className = "px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition";
+        histBtn.className = "px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition";
+        initAttendanceHistoryDates();
+        loadAttendanceHistory();
+      } else {
+        histView.classList.add("hidden");
+        dailyView.classList.remove("hidden");
+        dailyBtn.className = "px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition";
+        histBtn.className = "px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition";
+      }
+    }
+
+    function openDateInRollCall(dateStr) {
+      document.getElementById("att-date-picker").value = dateStr;
+      switchAttendanceView("daily");
+      loadAttendance(dateStr);
+    }
+
+    function formatShortHistoryDate(dateStr) {
+      const parts = dateStr.split("-").map(Number);
+      const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+      const dayName = dt.toLocaleDateString("en-US", { weekday: "short" });
+      const monthShort = dt.toLocaleDateString("en-US", { month: "short" });
+      return { dayName, dayNum: parts[2], monthShort };
+    }
+
+    async function loadAttendanceHistory() {
+      initAttendanceHistoryDates();
+      const start = document.getElementById("att-hist-start").value;
+      const end = document.getElementById("att-hist-end").value;
+      const hall = document.getElementById("att-hist-hall")?.value || "ALL";
+      const container = document.getElementById("att-hist-classes-container");
+      container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">Loading class-wise attendance history...</div>`;
+
+      try {
+        const res = await fetch(`/api/attendance/history?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&hall=${encodeURIComponent(hall)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load attendance history.");
+        currentAttendanceHistoryData = data;
+        renderAttendanceHistory();
+      } catch (err) {
+        container.innerHTML = `<div class="bg-white rounded-2xl border border-rose-200 p-6 text-center text-xs text-rose-600 font-semibold">${escapeHtml(err.message || "Error loading attendance history.")}</div>`;
+      }
+    }
+
+    function renderAttendanceHistory() {
+      const data = currentAttendanceHistoryData;
+      const container = document.getElementById("att-hist-classes-container");
+      const summaryEl = document.getElementById("att-hist-summary");
+      const jumpsEl = document.getElementById("att-hist-class-jumps");
+      const sundaysOnly = Boolean(document.getElementById("att-hist-sundays-only")?.checked);
+      if (!data) return;
+
+      const t = data.totals || {};
+      const rateBadge = t.attendance_rate === null || t.attendance_rate === undefined
+        ? `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 font-bold">No marks in range</span>`
+        : `<span class="px-2.5 py-1 rounded-lg ${t.attendance_rate >= 80 ? "bg-emerald-100 text-emerald-800" : t.attendance_rate >= 60 ? "bg-amber-100 text-amber-800" : "bg-rose-100 text-rose-800"} font-bold">Overall: ${t.attendance_rate}%</span>`;
+
+      summaryEl.innerHTML = `
+        <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">${t.total_classes || 0} Classes</span>
+        <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">${t.total_students || 0} Students</span>
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">${t.total_present || 0} Present</span>
+        <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">${t.total_absent || 0} Absent</span>
+        ${rateBadge}
+        <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold"><i class="fa-solid fa-sun mr-1"></i>${t.custom_sundays_count || 0} Custom Sunday${(t.custom_sundays_count || 0) === 1 ? "" : "s"}</span>
+      `;
+
+      const classes = data.classes || [];
+      if (!classes.length) {
+        jumpsEl.innerHTML = "";
+        container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">No active students found for this filter.</div>`;
+        return;
+      }
+
+      jumpsEl.innerHTML = classes.map((cls, idx) => {
+        const sunTag = cls.custom_sundays_count > 0 ? ` · <span class="text-amber-700">${cls.custom_sundays_count} Sun</span>` : "";
+        return `
+          <a href="#hist-class-card-${idx}" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 text-xs font-bold transition border border-slate-200">
+            ${escapeHtml(cls.class_level)} (${cls.student_count})${sunTag}
+          </a>`;
+      }).join("");
+
+      container.innerHTML = classes.map((cls, idx) => {
+        const visibleDates = sundaysOnly
+          ? (cls.dates || []).filter(d => d.is_custom_sunday)
+          : (cls.dates || []);
+
+        const rateText = cls.attendance_rate === null || cls.attendance_rate === undefined
+          ? "No records yet"
+          : `${cls.attendance_rate}% Present`;
+        const rateClass = cls.attendance_rate === null || cls.attendance_rate === undefined
+          ? "bg-slate-100 text-slate-500"
+          : cls.attendance_rate >= 80
+            ? "bg-emerald-100 text-emerald-800"
+            : cls.attendance_rate >= 60
+              ? "bg-amber-100 text-amber-800"
+              : "bg-rose-100 text-rose-800";
+
+        const dateHeaders = visibleDates.map(d => {
+          const fmt = formatShortHistoryDate(d.date);
+          const sunTitle = d.is_custom_sunday
+            ? `Custom Sunday${d.sunday_note ? " — " + d.sunday_note : ""} (click to open in Roll Call)`
+            : `${d.date} (click to open in Roll Call)`;
+          return `
+            <th class="py-2 px-2 text-center min-w-[54px] border-l border-slate-100 ${d.is_custom_sunday ? "bg-amber-50 text-amber-900" : "bg-slate-50 text-slate-600"}">
+              <button type="button" onclick="openDateInRollCall('${d.date}')" title="${escapeHtml(sunTitle)}" class="w-full hover:underline">
+                <div class="text-[10px] font-bold uppercase">${d.is_custom_sunday ? "☀ SUN" : fmt.dayName}</div>
+                <div class="text-[11px] font-extrabold">${fmt.dayNum} ${fmt.monthShort}</div>
+              </button>
+            </th>`;
+        }).join("");
+
+        const studentRows = (cls.students || []).map(st => {
+          const stRateClass = st.attendance_rate === null || st.attendance_rate === undefined
+            ? "bg-slate-100 text-slate-500"
+            : st.attendance_rate >= 80
+              ? "bg-emerald-100 text-emerald-800"
+              : st.attendance_rate >= 60
+                ? "bg-amber-100 text-amber-800"
+                : "bg-rose-100 text-rose-800";
+          const sunBadge = (cls.custom_sundays_count > 0 && (st.sunday_present + st.sunday_absent) > 0)
+            ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold" title="Custom Sunday Attendance">Sun ${st.sunday_present}/${st.sunday_present + st.sunday_absent}</span>`
+            : "";
+
+          const cells = visibleDates.map(d => {
+            const val = (st.records || {})[d.date];
+            const cellBg = d.is_custom_sunday ? "bg-amber-50/40" : "";
+            if (val === "PRESENT") {
+              return `<td class="py-2 px-2 text-center border-l border-slate-100 ${cellBg}"><span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-emerald-100 text-emerald-800 font-extrabold text-[11px]">P</span></td>`;
+            }
+            if (val === "ABSENT") {
+              return `<td class="py-2 px-2 text-center border-l border-slate-100 ${cellBg}"><span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-rose-100 text-rose-700 font-extrabold text-[11px]">A</span></td>`;
+            }
+            return `<td class="py-2 px-2 text-center border-l border-slate-100 ${cellBg} text-slate-300 font-bold">–</td>`;
+          }).join("");
+
+          return `
+            <tr class="hover:bg-slate-50/80 transition">
+              <td class="py-2.5 px-4 sticky left-0 bg-white border-r border-slate-100 min-w-[180px]">
+                <div class="font-bold text-slate-900 text-xs">${escapeHtml(st.name)}</div>
+                <div class="text-[10px] text-slate-400">${escapeHtml(st.hall_name)}${st.guardian_name ? " · " + escapeHtml(st.guardian_name) : ""}</div>
+              </td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <span class="text-emerald-700 font-bold text-xs">${st.present_days}P</span>
+                <span class="text-slate-300 mx-0.5">/</span>
+                <span class="text-rose-600 font-bold text-xs">${st.absent_days}A</span>
+                <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${stRateClass}">${st.attendance_rate === null || st.attendance_rate === undefined ? "—" : st.attendance_rate + "%"}</span>
+                ${sunBadge}
+              </td>
+              ${cells}
+            </tr>`;
+        }).join("");
+
+        return `
+          <div id="hist-class-card-${idx}" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-24">
+            <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h3 class="text-sm font-extrabold text-slate-900"><i class="fa-solid fa-graduation-cap text-blue-600 mr-1.5"></i>${escapeHtml(cls.class_level)}</h3>
+                <span class="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-600">${cls.student_count} student${cls.student_count === 1 ? "" : "s"}</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${rateClass}">${rateText}</span>
+                ${cls.custom_sundays_count > 0 ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold"><i class="fa-solid fa-sun mr-1"></i>${cls.custom_sundays_count} Custom Sunday${cls.custom_sundays_count === 1 ? "" : "s"}</span>` : ""}
+              </div>
+              <div class="text-[11px] text-slate-500 font-semibold">
+                ${visibleDates.length} day${visibleDates.length === 1 ? "" : "s"} shown
+              </div>
+            </div>
+            ${visibleDates.length === 0 ? `
+              <div class="p-5 text-xs text-slate-400">
+                ${sundaysOnly ? "No Custom Sunday classes scheduled or marked for this class in the selected range." : "No saved attendance records for this class in the selected date range."}
+              </div>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-slate-200 text-[10px] uppercase tracking-wider">
+                      <th class="py-2 px-4 sticky left-0 bg-slate-50 text-slate-500 border-r border-slate-200">Student</th>
+                      <th class="py-2 px-3 bg-slate-50 text-slate-500">Summary</th>
+                      ${dateHeaders}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${studentRows}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>`;
+      }).join("");
+    }
+  </script>
+</body>
+</html>
