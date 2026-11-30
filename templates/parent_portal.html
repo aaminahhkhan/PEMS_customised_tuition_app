@@ -81,16 +81,10 @@
           <button type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center space-x-2">
             <span data-key="btn_login">Login Karein (Access Portal)</span> <i class="fa-solid fa-arrow-right text-xs"></i>
           </button>
+          <p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-center font-semibold">
+            <i class="fa-solid fa-circle-check mr-1"></i> Sirf 1 baar login karein — phone par hamesha login rahega.
+          </p>
         </form>
-
-        <!-- Quick Demo Login Button -->
-        <div class="mt-6 pt-5 border-t border-slate-200">
-          <p class="text-[11px] text-slate-400 font-semibold uppercase tracking-wider mb-2 text-center" data-key="demo_label">Quick Demo Testing</p>
-          <button onclick="demoLogin()" class="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center justify-center space-x-2 border border-slate-200">
-            <i class="fa-solid fa-user-check text-blue-600"></i>
-            <span>Log in as Tariq Mehmood (Password: 123456)</span>
-          </button>
-        </div>
       </div>
 
       <div class="text-center py-4">
@@ -459,11 +453,13 @@
       inp.type = inp.type === "password" ? "text" : "password";
     }
 
-    // 1. SECURE LOGIN
-    async function handleParentLogin(e) {
+    const PARENT_AUTH_STORAGE_KEY = "pems_parent_auth";
+
+    // 1. SECURE ONE-TIME LOGIN (STAYS SIGNED IN ON DEVICE)
+    async function handleParentLogin(e, savedCreds = null) {
       if (e) e.preventDefault();
-      const phone = document.getElementById("login-phone").value.trim();
-      const password = document.getElementById("login-password").value.trim();
+      const phone = savedCreds ? savedCreds.phone : document.getElementById("login-phone").value.trim();
+      const password = savedCreds ? savedCreds.password : document.getElementById("login-password").value.trim();
       if (!phone) return;
 
       try {
@@ -475,25 +471,44 @@
         const data = await res.json();
         if (res.ok) {
           currentFamilyData = data;
+          try {
+            localStorage.setItem(PARENT_AUTH_STORAGE_KEY, JSON.stringify({ phone, password }));
+          } catch (_) {}
+          document.getElementById("login-phone").value = phone;
+          document.getElementById("login-password").value = password;
           showParentDashboard();
         } else {
-          alert(data.error || "Ghalat details! Baraye meharbani check karein.");
+          if (savedCreds) {
+            localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
+          } else {
+            alert(data.error || "Ghalat details! Baraye meharbani check karein.");
+          }
         }
-      } catch (err) { alert("Server se rabta nahi ho saka."); }
-    }
-
-    function demoLogin() {
-      document.getElementById("login-phone").value = "03009876543";
-      document.getElementById("login-password").value = "123456";
-      handleParentLogin();
+      } catch (err) {
+        if (!savedCreds) alert("Server se rabta nahi ho saka.");
+      }
     }
 
     function logout() {
       currentFamilyData = null;
+      try { localStorage.removeItem(PARENT_AUTH_STORAGE_KEY); } catch (_) {}
       document.getElementById("view-parent-dashboard").classList.add("hidden");
       document.getElementById("view-kid-mode").classList.add("hidden");
       document.getElementById("view-login").classList.remove("hidden");
     }
+
+    // Auto-login immediately if parent already signed in once on this phone
+    document.addEventListener("DOMContentLoaded", () => {
+      try {
+        const raw = localStorage.getItem(PARENT_AUTH_STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved && saved.phone && saved.password) {
+            handleParentLogin(null, saved);
+          }
+        }
+      } catch (_) {}
+    });
 
     // 2. DASHBOARD DISPLAY
     function showParentDashboard() {
