@@ -315,7 +315,10 @@
       <!-- Main Fee Table -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
         <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <h3 class="text-base font-bold text-slate-900">All Families Monthly Fee Ledger (<span id="ledger-month-title"></span>)</h3>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h3 class="text-base font-bold text-slate-900">Monthly Fee Ledger (<span id="ledger-month-title"></span>)</h3>
+            <input type="month" id="fee-month-picker" onchange="loadFees()" title="View Previous or Current Month" class="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="sendFeePushReminder('', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
               <i class="fa-solid fa-bell"></i> <span>Push Fee Reminder (All Unpaid)</span>
@@ -906,6 +909,28 @@
           <i class="fa-solid fa-floppy-disk mr-1.5"></i> Save &amp; Publish Marks
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INDIVIDUAL STUDENT ATTENDANCE CALENDAR -->
+  <div id="modal-student-calendar" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5 space-y-4">
+      <div class="flex justify-between items-start pb-3 border-b border-slate-100">
+        <div>
+          <h3 id="admin-cal-student-name" class="text-base font-extrabold text-slate-900">Student Attendance</h3>
+          <p id="admin-cal-student-meta" class="text-xs text-slate-500">Class • Hall</p>
+        </div>
+        <button type="button" onclick="closeModal('modal-student-calendar')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <div class="flex items-center justify-between">
+        <div id="admin-cal-summary" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+        <div class="inline-flex items-center gap-1 bg-slate-100 rounded-lg p-0.5 shrink-0">
+          <button type="button" onclick="shiftAdminStudentCalMonth(-1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-left text-[10px]"></i></button>
+          <span id="admin-cal-month-label" class="text-[11px] font-extrabold text-slate-800 px-1.5 min-w-[82px] text-center">Month</span>
+          <button type="button" onclick="shiftAdminStudentCalMonth(1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
+        </div>
+      </div>
+      <div id="admin-cal-grid"></div>
     </div>
   </div>
 
@@ -1515,7 +1540,13 @@
     // 4. FEE LEDGER
     async function loadFees() {
       try {
-        const res = await fetch("/api/fees");
+        const picker = document.getElementById("fee-month-picker");
+        if (picker && !picker.value) {
+          const now = new Date();
+          picker.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        }
+        const monthParam = picker && picker.value ? `?month=${encodeURIComponent(picker.value)}` : "";
+        const res = await fetch(`/api/fees${monthParam}`);
         if (!res.ok) throw new Error(`Fee ledger request failed (${res.status})`);
         const data = await res.json();
         currentFeesList = data.fees || [];
@@ -1644,7 +1675,8 @@
             family_id: familyId,
             student_id: studentId || null,
             is_paid: desiredPaid,
-            payment_method: document.getElementById(methodSelectId).value
+            payment_method: document.getElementById(methodSelectId).value,
+            month: document.getElementById("fee-month-picker")?.value || ""
           })
         });
         const data = await response.json();
@@ -2008,6 +2040,7 @@
                       </div>
                     </div>` : ""}
                   <div class="flex justify-end gap-2 mt-3">
+                    <button type="button" onclick="openAdminStudentCalendar('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${escapeHtml(k.class_level || "")}', '${escapeHtml(k.hall_name || "Hall 1")}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg"><i class="fa-regular fa-calendar-check mr-1"></i>Attendance</button>
                     <button type="button" onclick="openEditStudentModal('${k.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
                     <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="px-3 py-1.5 ${k.is_active === false ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-rose-50 text-rose-700 hover:bg-rose-100"} text-xs font-bold rounded-lg">${k.is_active === false ? "Reactivate" : "Archive"}</button>
                   </div>
@@ -2024,6 +2057,91 @@
       openFamilyDrawerId = null;
       document.getElementById("family-detail-backdrop").classList.add("hidden");
       document.getElementById("family-detail-drawer").classList.add("translate-x-full");
+    }
+
+    // ==================== ADMIN INDIVIDUAL STUDENT CALENDAR ====================
+    let adminCalRecords = [];
+    let adminCalYear = new Date().getFullYear();
+    let adminCalMonth = new Date().getMonth();
+
+    async function openAdminStudentCalendar(studentId, name, classLevel, hallName) {
+      document.getElementById("admin-cal-student-name").innerText = name || "Student";
+      document.getElementById("admin-cal-student-meta").innerText = `${classLevel || ""} • ${hallName || "Hall 1"}`;
+      document.getElementById("admin-cal-grid").innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Loading attendance...</p>`;
+      document.getElementById("admin-cal-summary").innerHTML = "";
+      openModal("modal-student-calendar");
+      try {
+        const res = await fetch(`/api/student/${studentId}/details`);
+        const data = await res.json();
+        adminCalRecords = Array.isArray(data.attendance) ? data.attendance : [];
+        const now = new Date();
+        adminCalYear = now.getFullYear();
+        adminCalMonth = now.getMonth();
+        const curPrefix = `${adminCalYear}-${String(adminCalMonth + 1).padStart(2, "0")}`;
+        if (!adminCalRecords.some(a => String(a.attendance_date || "").startsWith(curPrefix)) && adminCalRecords.length > 0) {
+          const latest = String(adminCalRecords[0].attendance_date || "").split("-").map(Number);
+          if (latest.length === 3 && !isNaN(latest[0]) && !isNaN(latest[1])) {
+            adminCalYear = latest[0];
+            adminCalMonth = latest[1] - 1;
+          }
+        }
+        renderAdminStudentCalendar();
+      } catch (e) {
+        document.getElementById("admin-cal-grid").innerHTML = `<p class="text-xs text-rose-500 text-center py-6">Could not load attendance.</p>`;
+      }
+    }
+
+    function shiftAdminStudentCalMonth(delta) {
+      adminCalMonth += delta;
+      if (adminCalMonth < 0) { adminCalMonth = 11; adminCalYear -= 1; }
+      if (adminCalMonth > 11) { adminCalMonth = 0; adminCalYear += 1; }
+      renderAdminStudentCalendar();
+    }
+
+    function renderAdminStudentCalendar() {
+      const gridEl = document.getElementById("admin-cal-grid");
+      const summaryEl = document.getElementById("admin-cal-summary");
+      const labelEl = document.getElementById("admin-cal-month-label");
+      const monthDate = new Date(adminCalYear, adminCalMonth, 1);
+      labelEl.innerText = monthDate.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+
+      const ymPrefix = `${adminCalYear}-${String(adminCalMonth + 1).padStart(2, "0")}`;
+      const recordMap = {};
+      let present = 0, absent = 0;
+      for (const r of adminCalRecords) {
+        const dstr = String(r.attendance_date || "");
+        if (dstr.startsWith(ymPrefix)) {
+          recordMap[dstr] = r.status;
+          if (r.status === "PRESENT") present++;
+          else if (r.status === "ABSENT") absent++;
+        }
+      }
+      const total = present + absent;
+      const pct = total ? Math.round((present / total) * 100) : null;
+      summaryEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">Present: ${present}</span>
+        <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">Absents: ${absent}</span>
+        ${pct !== null ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">${pct}%</span>` : ""}
+      `;
+
+      const daysInMonth = new Date(adminCalYear, adminCalMonth + 1, 0).getDate();
+      const startOffset = (monthDate.getDay() + 6) % 7;
+      let cells = ["M", "T", "W", "T", "F", "S", "S"].map((w, idx) =>
+        `<div class="text-center text-[10px] font-bold pb-1 ${idx === 6 ? "text-amber-600" : "text-slate-400"}">${w}</div>`
+      ).join("");
+      for (let i = 0; i < startOffset; i++) cells += `<div></div>`;
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dstr = `${ymPrefix}-${String(day).padStart(2, "0")}`;
+        const st = recordMap[dstr];
+        const isSun = new Date(adminCalYear, adminCalMonth, day).getDay() === 0;
+        let cls = "bg-slate-50 text-slate-400 border border-slate-100";
+        if (st === "PRESENT") cls = "bg-emerald-500 text-white font-extrabold shadow-sm";
+        else if (st === "ABSENT") cls = "bg-rose-500 text-white font-extrabold shadow-sm";
+        else if (isSun) cls = "bg-amber-50/50 text-amber-400 border border-amber-100/60";
+        const sunDot = (isSun && st) ? `<span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-300"></span>` : "";
+        cells += `<div title="${dstr}: ${st || (isSun ? 'Sunday' : 'Not marked')}" class="relative h-8 rounded-lg flex items-center justify-center text-[11px] ${cls}">${day}${sunDot}</div>`;
+      }
+      gridEl.innerHTML = `<div class="grid grid-cols-7 gap-1.5 p-2.5 rounded-xl bg-slate-50/50 border border-slate-200">${cells}</div>${total === 0 ? `<p class="text-[11px] text-slate-400 text-center mt-2">No attendance marked in this month.</p>` : ""}`;
     }
 
     function parsePhoneNumbers(phoneStr) {

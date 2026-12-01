@@ -874,9 +874,27 @@ def attendance_history():
     })
 
 # ----------------- FEES & DEFAULTERS -----------------
+def resolve_fee_month_name(raw_month):
+    """Accept 'YYYY-MM' or 'Month YYYY'; default to current month."""
+    val = (raw_month or "").strip()
+    if not val:
+        return datetime.now().strftime("%B %Y")
+    try:
+        return datetime.strptime(val, "%Y-%m").strftime("%B %Y")
+    except ValueError:
+        pass
+    try:
+        return datetime.strptime(val, "%B %Y").strftime("%B %Y")
+    except ValueError:
+        return None
+
+
 @app.route("/api/fees")
 def get_fees():
     headers = get_headers()
+    current_month_name = resolve_fee_month_name(request.args.get("month"))
+    if not current_month_name:
+        return jsonify({"error": "Invalid month format. Use YYYY-MM."}), 400
     # Get settings for surcharge
     r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
     if not r_set.ok:
@@ -893,7 +911,6 @@ def get_fees():
         return jsonify({"error": "Could not load fee families."}), 502
     families = r_fam.json()
 
-    current_month_name = datetime.now().strftime("%B %Y")
     # Check fee invoices
     r_inv = requests.get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month_name}&select=*",
@@ -1009,7 +1026,9 @@ def set_fee_paid():
     family = family_response.json()[0]
     students = [student for student in family.get("students", []) if student.get("is_active", True)]
     billing_mode = family_billing_mode(family)
-    month_year = datetime.now().strftime("%B %Y")
+    month_year = resolve_fee_month_name(data.get("month") or data.get("month_year"))
+    if not month_year:
+        return jsonify({"error": "Invalid month format."}), 400
     family_invoice, error, status_code = find_fee_invoice(family_id, month_year)
     if error:
         return jsonify({"error": error}), status_code
@@ -1449,8 +1468,8 @@ def student_details(student_id):
         return jsonify({"error": "Student not found"}), 404
     student = r_std.json()[0]
 
-    # Attendance history
-    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=30", headers=headers)
+    # Attendance history (full year for monthly calendar view)
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=366", headers=headers)
     attendance = r_att.json() if r_att.ok else []
 
     # Quiz scores

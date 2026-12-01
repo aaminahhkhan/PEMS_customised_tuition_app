@@ -226,13 +226,25 @@
               </div>
             </div>
 
-            <!-- Attendance Snapshot -->
+            <!-- Attendance Calendar -->
             <div>
-              <h5 class="text-xs font-bold text-slate-700 mb-2 flex items-center">
-                <i class="fa-solid fa-clipboard-check text-emerald-600 mr-1.5"></i> 
-                <span data-key="attendance_heading">Attendance</span>
-              </h5>
-              <div id="child-attendance-list" class="space-y-1.5">
+              <div class="flex items-center justify-between mb-2">
+                <h5 class="text-xs font-bold text-slate-700 flex items-center">
+                  <i class="fa-solid fa-calendar-check text-emerald-600 mr-1.5"></i>
+                  <span data-key="attendance_heading">Attendance</span>
+                </h5>
+                <div class="inline-flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
+                  <button type="button" onclick="shiftParentAttMonth(-1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Previous Month">
+                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                  </button>
+                  <span id="parent-att-month-label" class="text-[11px] font-extrabold text-slate-800 px-1.5 min-w-[92px] text-center">Month</span>
+                  <button type="button" onclick="shiftParentAttMonth(1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Next Month">
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                  </button>
+                </div>
+              </div>
+              <div id="child-attendance-summary" class="flex flex-wrap items-center gap-1.5 mb-2.5 text-[11px]"></div>
+              <div id="child-attendance-list">
                 <p class="text-xs text-slate-400">Loading attendance...</p>
               </div>
             </div>
@@ -352,7 +364,94 @@
     let currentFamilyData = null;
     let selectedStudentIndex = 0;
     let activeKidModeStudent = null;
+    let currentChildAttendanceRecords = [];
+    let parentAttYear = new Date().getFullYear();
+    let parentAttMonth = new Date().getMonth();
     let currentLang = localStorage.getItem("pems_lang") || "ur"; // default to Roman Urdu for ease of parents!
+
+    function shiftParentAttMonth(delta) {
+      parentAttMonth += delta;
+      if (parentAttMonth < 0) { parentAttMonth = 11; parentAttYear -= 1; }
+      if (parentAttMonth > 11) { parentAttMonth = 0; parentAttYear += 1; }
+      renderParentAttendanceCalendar();
+    }
+
+    function renderParentAttendanceCalendar() {
+      const container = document.getElementById("child-attendance-list");
+      const summaryEl = document.getElementById("child-attendance-summary");
+      const labelEl = document.getElementById("parent-att-month-label");
+      if (!container || !labelEl) return;
+
+      const monthDate = new Date(parentAttYear, parentAttMonth, 1);
+      labelEl.innerText = monthDate.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+
+      const ymPrefix = `${parentAttYear}-${String(parentAttMonth + 1).padStart(2, "0")}`;
+      const recordMap = {};
+      let presentCount = 0;
+      let absentCount = 0;
+      for (const row of currentChildAttendanceRecords) {
+        const dstr = String(row.attendance_date || "");
+        if (dstr.startsWith(ymPrefix)) {
+          recordMap[dstr] = row.status;
+          if (row.status === "PRESENT") presentCount++;
+          else if (row.status === "ABSENT") absentCount++;
+        }
+      }
+      const totalMarked = presentCount + absentCount;
+      const pct = totalMarked ? Math.round((presentCount / totalMarked) * 100) : null;
+
+      if (summaryEl) {
+        summaryEl.innerHTML = `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Present: ${presentCount}
+          </span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
+            <span class="w-2 h-2 rounded-full bg-rose-500"></span> Absents: ${absentCount}
+          </span>
+          ${pct !== null ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">${pct}%</span>` : ""}
+        `;
+      }
+
+      const daysInMonth = new Date(parentAttYear, parentAttMonth + 1, 0).getDate();
+      const firstDayJs = monthDate.getDay();
+      const startOffset = (firstDayJs + 6) % 7;
+
+      const weekdays = ["M", "T", "W", "T", "F", "S", "S"];
+      let cells = weekdays.map((w, idx) =>
+        `<div class="text-center text-[10px] font-bold pb-1 ${idx === 6 ? "text-amber-600" : "text-slate-400"}">${w}</div>`
+      ).join("");
+
+      for (let i = 0; i < startOffset; i++) {
+        cells += `<div></div>`;
+      }
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dstr = `${ymPrefix}-${String(day).padStart(2, "0")}`;
+        const status = recordMap[dstr];
+        const isSun = new Date(parentAttYear, parentAttMonth, day).getDay() === 0;
+        let cls = "bg-slate-50 text-slate-400 border border-slate-100";
+        let title = `${dstr}: Not marked`;
+        if (status === "PRESENT") {
+          cls = "bg-emerald-500 text-white font-extrabold shadow-sm";
+          title = `${dstr}: Present`;
+        } else if (status === "ABSENT") {
+          cls = "bg-rose-500 text-white font-extrabold shadow-sm";
+          title = `${dstr}: Absent`;
+        } else if (isSun) {
+          cls = "bg-amber-50/50 text-amber-400 border border-amber-100/60";
+          title = `${dstr}: Sunday`;
+        }
+        const sunDot = (isSun && status) ? `<span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-300"></span>` : "";
+        cells += `<div title="${title}" class="relative h-8 rounded-lg flex items-center justify-center text-[11px] ${cls}">${day}${sunDot}</div>`;
+      }
+
+      container.innerHTML = `
+        <div class="grid grid-cols-7 gap-1.5 p-2.5 rounded-xl bg-white border border-slate-200">
+          ${cells}
+        </div>
+        ${totalMarked === 0 ? `<p class="text-[11px] text-slate-400 text-center mt-2">No attendance marked in this month yet.</p>` : ""}
+      `;
+    }
 
     const translations = {
       en: {
@@ -673,24 +772,21 @@
         const res = await fetch(`/api/student/${student.id}/details`);
         const data = await res.json();
 
-        // Attendance
-        const attContainer = document.getElementById("child-attendance-list");
-        if (data.attendance.length === 0) {
-          attContainer.innerHTML = `<p class="text-xs text-slate-400">No attendance marked yet.</p>`;
-        } else {
-          attContainer.innerHTML = data.attendance.slice(0, 5).map(a => {
-            const isPresent = a.status === 'PRESENT';
-            const label = isPresent ? 'Present' : 'Absent';
-            return `
-              <div class="flex justify-between items-center text-xs p-2 rounded-lg bg-slate-50 border border-slate-100">
-                <span class="font-semibold text-slate-700">${a.attendance_date}</span>
-                <span class="px-2 py-0.5 rounded text-[11px] font-bold ${isPresent ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
-                  ${label}
-                </span>
-              </div>
-            `;
-          }).join("");
+        // Attendance Monthly Calendar
+        currentChildAttendanceRecords = Array.isArray(data.attendance) ? data.attendance : [];
+        const now = new Date();
+        parentAttYear = now.getFullYear();
+        parentAttMonth = now.getMonth();
+        const currentPrefix = `${parentAttYear}-${String(parentAttMonth + 1).padStart(2, "0")}`;
+        const hasCurrentMonth = currentChildAttendanceRecords.some(a => String(a.attendance_date || "").startsWith(currentPrefix));
+        if (!hasCurrentMonth && currentChildAttendanceRecords.length > 0) {
+          const latest = String(currentChildAttendanceRecords[0].attendance_date || "").split("-").map(Number);
+          if (latest.length === 3 && !isNaN(latest[0]) && !isNaN(latest[1])) {
+            parentAttYear = latest[0];
+            parentAttMonth = latest[1] - 1;
+          }
         }
+        renderParentAttendanceCalendar();
 
         // Quizzes
         const quizContainer = document.getElementById("child-quiz-list");
