@@ -1547,18 +1547,18 @@
                   <td class="py-3 px-4">
                     <div class="flex flex-col items-end gap-2">
                       <div class="flex items-center justify-end gap-2">
-                        <select id="fee-family-method-${f.family_id}" aria-label="Payment method for ${escapeHtml(f.guardian_name)}" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                        <select id="fee-family-method-${f.family_id}" aria-label="Payment method for ${escapeHtml(f.guardian_name)}" class="border border-slate-300 bg-white rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-emerald-500">
                           <option value="CASH" ${f.payment_method === "CASH" ? "selected" : ""}>Cash</option><option value="JAZZCASH" ${f.payment_method === "JAZZCASH" ? "selected" : ""}>JazzCash</option><option value="EASYPAISA" ${f.payment_method === "EASYPAISA" ? "selected" : ""}>EasyPaisa</option>
                         </select>
-                        <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
-                          <input type="checkbox" ${f.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${f.family_id}', '', this, 'fee-family-method-${f.family_id}')" class="w-4 h-4 accent-emerald-600">
-                          Family paid
+                        <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition text-xs font-bold whitespace-nowrap ${f.status === "PAID" ? "bg-emerald-50 border-emerald-300 text-emerald-800" : "bg-white border-slate-300 text-slate-700 hover:border-emerald-400 hover:bg-emerald-50/40"}">
+                          <input type="checkbox" ${f.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${f.family_id}', '', this, 'fee-family-method-${f.family_id}')" class="w-4 h-4 accent-emerald-600 cursor-pointer">
+                          <span>${f.status === "PAID" ? "Paid" : "Mark Paid"}</span>
                         </label>
                       </div>
-                      <div class="flex flex-wrap justify-end gap-1.5">
-                        ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" onclick="sendFeePushReminder('${f.family_id}', false)" title="Send Phone Push Notification" class="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded"><i class="fa-solid fa-bell mr-1"></i>Push</button>` : ""}
-                        ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" title="Send Fee Reminder on WhatsApp" class="px-2 py-1 text-xs font-bold text-white bg-emerald-500 hover:bg-emerald-600 rounded"><i class="fa-brands fa-whatsapp mr-1"></i>Remind</a>` : ""}
-                        <button onclick="openEditFamilyModal('${f.family_id}')" class="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Edit family</button>
+                      <div class="flex items-center justify-end gap-1.5 text-[11px]">
+                        ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" onclick="sendFeePushReminder('${f.family_id}', false)" title="Send Phone Push Notification" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-solid fa-bell"></i><span>Notify</span></button>` : ""}
+                        ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" title="Send Fee Reminder on WhatsApp" class="px-2 py-1 text-emerald-700 hover:bg-emerald-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span>WhatsApp</span></a>` : ""}
+                        <button onclick="openEditFamilyModal('${f.family_id}')" title="Edit Family" class="px-2 py-1 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-solid fa-pen"></i><span>Edit</span></button>
                       </div>
                     </div>
                   </td>
