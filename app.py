@@ -1923,8 +1923,22 @@ def send_fee_push_reminder():
 
     headers = get_headers()
     current_month = datetime.now().strftime("%B %Y")
-    r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=id,guardian_name,custom_monthly_fee,custom_due_day", headers=headers)
-    r_inv = requests.get(f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month}&select=family_id,student_id,status", headers=headers)
+    r_fam = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families",
+        headers=headers,
+        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
+    )
+    r_inv = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices",
+        headers=headers,
+        params={"month_year": f"eq.{current_month}", "select": "family_id,student_id,status"},
+    )
+    if not r_inv.ok and "student_id" in r_inv.text and "does not exist" in r_inv.text:
+        r_inv = requests.get(
+            f"{SUPABASE_URL}/rest/v1/fee_invoices",
+            headers=headers,
+            params={"month_year": f"eq.{current_month}", "select": "family_id,status"},
+        )
     if not r_fam.ok or not r_inv.ok:
         return jsonify({"error": "Could not load fee status for reminders."}), 502
 
