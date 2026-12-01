@@ -1,12 +1,16 @@
-# PEMS ACADEMY - Tuition Management System
+# PEMS ACADEMY — Tuition Management System
 
-Welcome to the project workspace for **PEMS ACADEMY**.
+A full-stack Flask + Supabase web and PWA tuition management system built for Pakistani academies — featuring multi-hall live attendance, visual monthly attendance calendars, family/sibling fee ledgers with JazzCash support, Web Push & WhatsApp alerts, and role-based Admin, Teacher, Parent, and Kid-Mode portals.
+
+## Developers
+- **Amina Khan** ([@aaminahhkhan](https://github.com/aaminahhkhan))
+- **Collaborator** ([@kyoka-aizen-exe](https://github.com/kyoka-aizen-exe))
 
 ## Project Highlights
-- **Family & Sibling Fee System**: Set consolidated tuition packages, apply sibling discounts, and manage family balances under a unified household ledger.
-- **Dedicated Portals**:
-  - **Admin & Management**: Admissions, batch scheduling, fee collection, staff payroll, performance tracking.
-  - **Teacher Portal**: Attendance marking, exam scores, assignments, lesson updates.
-  - **Parent Portal**: Consolidated family billing, payment history, child switcher to monitor all enrolled siblings.
-  - **Student Portal**: Timetable, homework, exam results, and study resources.
-- **Shared Device Mode**: Fast child profile switcher inside the parent's mobile app with pin/lock protection so kids can do schoolwork without financial access.
+- **Family & Sibling Fee System**: Consolidated custom family fees, per-month fee history, Cash vs. JazzCash billing, automatic daily due-date push reminders, and 1-click WhatsApp alerts.
+- **Multi-Hall Attendance & Calendars**: Live hall roll call, custom Sunday class scheduling, separate class-wise attendance registers, and visual monthly green/red calendars.
+- **Dedicated Role-Based Portals**:
+  - **Admin Portal**: Admissions, hall distribution, fee ledger & past-month history, announcements, quizzes, and settings.
+  - **Teacher Portal**: Individual teacher accounts, live multi-hall attendance marking, and quiz marks entry.
+  - **Parent Portal (PWA)**: One-time login, sibling switcher, monthly attendance calendar, quiz results, fee billing, and Web Push notifications.
+  - **Student Kid Mode**: PIN-locked safe mode for timetable, attendance, and quiz results with all financial details hidden.
