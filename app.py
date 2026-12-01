@@ -1964,7 +1964,7 @@ def send_fee_push_reminder():
         fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
         due_day = int(fam.get("custom_due_day") or 10)
         title = "PEMS Academy — Fee Reminder"
-        body = f"Assalam-o-Alaikum {fam.get('guardian_name', 'Parent')}, {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {due_day}th. Tap to view details."
+        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {due_day}th. Please submit it on time."
         res = send_push_to_family(fam["id"], title, body, url="/parent", tag=f"fee-{current_month}")
         total_sent += res["sent"]
         total_failed += res["failed"]
@@ -2054,11 +2054,7 @@ def run_due_date_auto_reminders(today=None):
             continue
 
         title = "PEMS Academy — Fee Reminder"
-        body = (
-            f"Assalam-o-Alaikum {fam.get('guardian_name', 'Parent')}, "
-            f"{current_month} tuition fee (Rs. {int(fee_amt):,}) due date ({due_day}th) aa gai hai. "
-            f"Baraye meharbani fee submit karwayen."
-        )
+        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due ({due_day}th). Please submit it."
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}")
         if res["sent"] > 0:
             log_data[fid] = today_iso
