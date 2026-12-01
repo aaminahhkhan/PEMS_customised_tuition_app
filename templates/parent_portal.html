@@ -107,7 +107,7 @@
             </span>
             <div>
               <p class="text-xs font-extrabold text-indigo-950">Academy Updates &amp; Results</p>
-              <p class="text-[11px] text-indigo-700">Bache ki hazri, test results aur zaroori notices ke liye Allow karein.</p>
+              <p class="text-[11px] text-indigo-700">Attendance, test results aur zaroori notices ke liye Allow karein.</p>
             </div>
           </div>
           <button type="button" onclick="enableParentPushNotifications()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shrink-0 shadow-sm">
@@ -204,7 +204,7 @@
         <!-- 2. SIBLING SWITCHER & ACADEMIC CARD -->
         <div>
           <div class="flex justify-between items-center mb-2.5">
-            <h3 class="text-xs font-extrabold uppercase text-slate-400 tracking-wider" data-key="children_heading">Aap Ke Bache (Enrolled Children)</h3>
+            <h3 class="text-xs font-extrabold uppercase text-slate-400 tracking-wider" data-key="children_heading">Students</h3>
             <span class="text-xs text-slate-500 font-semibold" id="siblings-count-label">2 Siblings</span>
           </div>
 
@@ -230,7 +230,7 @@
             <div>
               <h5 class="text-xs font-bold text-slate-700 mb-2 flex items-center">
                 <i class="fa-solid fa-clipboard-check text-emerald-600 mr-1.5"></i> 
-                <span data-key="attendance_heading">Hazri Ka Record (Recent Attendance)</span>
+                <span data-key="attendance_heading">Attendance</span>
               </h5>
               <div id="child-attendance-list" class="space-y-1.5">
                 <p class="text-xs text-slate-400">Loading attendance...</p>
@@ -397,7 +397,7 @@
         demo_label: "Testing Ke Liye Quick Login",
         link_admin: "Admin Dashboard par jayen",
         family_badge: "Family Account",
-        btn_student_mode: "Student Mode (Bache Ko Dein)",
+        btn_student_mode: "Student Mode",
         fee_title: "Mahana Tuition Fees",
         cash_fee_label: "Cash Fee:",
         online_fee_label: "JazzCash:",
@@ -406,8 +406,8 @@
         copy_btn: "Copy Karein",
         tid_label: "Payment ki Transaction ID (TID) yahan likhein:",
         btn_submit_tid: "Payment Proof Jama Karein",
-        children_heading: "Aap Ke Bache (Enrolled Siblings)",
-        attendance_heading: "Hazri Ka Record (Attendance)",
+        children_heading: "Students",
+        attendance_heading: "Attendance",
         quizzes_heading: "Test Aur Marks Ka Record",
         notices_heading: "Academy Notice Board",
         kid_safe_badge: "Student Portal (Safe Mode)",
@@ -676,11 +676,11 @@
         // Attendance
         const attContainer = document.getElementById("child-attendance-list");
         if (data.attendance.length === 0) {
-          attContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Koi hazri record nahi hai." : "No attendance marked yet."}</p>`;
+          attContainer.innerHTML = `<p class="text-xs text-slate-400">No attendance marked yet.</p>`;
         } else {
           attContainer.innerHTML = data.attendance.slice(0, 5).map(a => {
             const isPresent = a.status === 'PRESENT';
-            const label = currentLang === "ur" ? (isPresent ? 'Hazir (Present)' : 'Ghair Hazir (Absent)') : a.status;
+            const label = isPresent ? 'Present' : 'Absent';
             return `
               <div class="flex justify-between items-center text-xs p-2 rounded-lg bg-slate-50 border border-slate-100">
                 <span class="font-semibold text-slate-700">${a.attendance_date}</span>
