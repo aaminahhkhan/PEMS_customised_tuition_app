@@ -719,6 +719,55 @@ class AcademyApiTests(unittest.TestCase):
                 self.assertEqual(rem.get_json()["sent"], 1)
                 self.assertEqual(mock_push.call_count, 1)
 
+    def test_auto_due_date_reminders_send_once_daily_from_due_day_until_paid(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
+            temp_log = str(Path(tmp_dir) / "fee_reminder_log.json")
+            fams = [
+                {"id": "fam-due15", "guardian_name": "Mahnoor Family", "custom_monthly_fee": 4500, "custom_due_day": 15},
+            ]
+            invoices_state = {"rows": []}
+
+            def fake_get(url, headers=None, params=None, timeout=None):
+                if url.endswith("/families"):
+                    return response(fams)
+                if url.endswith("/fee_invoices"):
+                    return response(invoices_state["rows"])
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            with patch.object(app, "PUSH_SUBS_FILE", temp_subs), \
+                 patch.object(app, "FEE_REMINDER_LOG_FILE", temp_log), \
+                 patch.object(app, "VAPID_PUBLIC_KEY", "pub-test"), \
+                 patch.object(app, "VAPID_PRIVATE_KEY", "priv-test"), \
+                 patch.object(app, "SUPABASE_URL", "https://example.supabase.co"), \
+                 patch.object(app, "SUPABASE_KEY", "test-key"), \
+                 patch.object(app.requests, "get", side_effect=fake_get), \
+                 patch.object(app, "webpush") as mock_push:
+                app.save_push_subscriptions([{"family_id": "fam-due15", "subscription": {"endpoint": "https://push.example/1"}}])
+
+                # Dec 1 (before 15th): should NOT send
+                r1 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 1))
+                self.assertEqual(r1["sent"], 0)
+
+                # Dec 15 (on due day): sends once
+                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 15))
+                self.assertEqual(r2["sent"], 1)
+
+                # Dec 15 again same day: skipped (max 1/day)
+                r3 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 15))
+                self.assertEqual(r3["sent"], 0)
+                self.assertEqual(r3["skipped_already_sent"], 1)
+
+                # Dec 16 (still unpaid): sends again
+                r4 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 16))
+                self.assertEqual(r4["sent"], 1)
+
+                # Mark PAID -> Dec 17: stops sending
+                invoices_state["rows"] = [{"family_id": "fam-due15", "status": "PAID"}]
+                r5 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 17))
+                self.assertEqual(r5["sent"], 0)
+                self.assertEqual(mock_push.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 .env
 .env.*
 push_subscriptions.json
+fee_reminder_log.json
 __pycache__/
 *.py[cod]
 .vscode/
