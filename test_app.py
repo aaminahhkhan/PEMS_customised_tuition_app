@@ -706,9 +706,9 @@ class AcademyApiTests(unittest.TestCase):
                 self.assertEqual(sub_res.status_code, 201)
 
                 def fake_get(url, headers=None, params=None):
-                    if "families?" in url:
+                    if url.endswith("/families"):
                         return response([{"id": "fam-1", "guardian_name": "Ali", "custom_monthly_fee": 5000, "custom_due_day": 10}])
-                    if "fee_invoices?" in url:
+                    if url.endswith("/fee_invoices"):
                         return response([])
                     raise AssertionError(f"Unexpected URL: {url}")
 
