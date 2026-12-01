@@ -106,8 +106,8 @@
               <i class="fa-solid fa-bell text-xs"></i>
             </span>
             <div>
-              <p class="text-xs font-extrabold text-indigo-950">Fee &amp; Attendance Notifications</p>
-              <p class="text-[11px] text-indigo-700">Fee reminder phone par hasil karne ke liye Allow karein.</p>
+              <p class="text-xs font-extrabold text-indigo-950">Academy Updates &amp; Results</p>
+              <p class="text-[11px] text-indigo-700">Bache ki hazri, test results aur zaroori notices ke liye Allow karein.</p>
             </div>
           </div>
           <button type="button" onclick="enableParentPushNotifications()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shrink-0 shadow-sm">
@@ -367,10 +367,10 @@
         family_badge: "Family Account",
         btn_student_mode: "Student Mode",
         fee_title: "Monthly Tuition Fee",
-        cash_fee_label: "Cash in Hand (at desk):",
-        online_fee_label: "Via JazzCash / EasyPaisa:",
+        cash_fee_label: "Cash Fee:",
+        online_fee_label: "JazzCash:",
         due_label: "Due Date:",
-        pay_online_btn: "Pay Online (JazzCash / EasyPaisa)",
+        pay_online_btn: "Pay via JazzCash",
         copy_btn: "Copy",
         tid_label: "Payment Transaction ID (TID):",
         btn_submit_tid: "Submit Payment Verification",
@@ -396,13 +396,13 @@
         btn_login: "Portal Kholein (Login)",
         demo_label: "Testing Ke Liye Quick Login",
         link_admin: "Admin Dashboard par jayen",
-        family_badge: "Khandan Ka Khata (Family Account)",
+        family_badge: "Family Account",
         btn_student_mode: "Student Mode (Bache Ko Dein)",
         fee_title: "Mahana Tuition Fees",
-        cash_fee_label: "Cash Fees (Front Desk par jama karein):",
-        online_fee_label: "Online (JazzCash / EasyPaisa se bhaijen):",
-        due_label: "Aakhri Tareekh:",
-        pay_online_btn: "Online Fees Bhaijen (JazzCash / EasyPaisa)",
+        cash_fee_label: "Cash Fee:",
+        online_fee_label: "JazzCash:",
+        due_label: "Due Date:",
+        pay_online_btn: "JazzCash se Fees Bhejein",
         copy_btn: "Copy Karein",
         tid_label: "Payment ki Transaction ID (TID) yahan likhein:",
         btn_submit_tid: "Payment Proof Jama Karein",
@@ -572,7 +572,7 @@
         const ok = await syncParentPushSubscription();
         document.getElementById("push-optin-banner")?.classList.add("hidden");
         if (ok) {
-          alert("Notifications enabled! You will now receive fee reminders on this phone.");
+          alert("Notifications enabled! Ab aapko zaroori academy updates milenge.");
         }
       } catch (err) {
         alert("Could not enable notifications on this browser/connection (HTTPS required on live phones).");
@@ -631,7 +631,7 @@
         badge.innerText = currentLang === "ur" ? "Tasdeeq Baqi Hai" : "Verification Pending";
       } else {
         badge.className = "px-3 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800";
-        badge.innerText = currentLang === "ur" ? "Fees Jama Karwayen" : "Payment Due";
+        badge.innerText = currentLang === "ur" ? "Fees Submit Karwayen" : "Payment Due";
       }
       const balanceNotice = document.getElementById("fee-balance-notice");
       balanceNotice.classList.toggle("hidden", fee.status !== "PARTIALLY_PAID");
