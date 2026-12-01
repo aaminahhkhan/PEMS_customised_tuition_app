@@ -3,6 +3,8 @@ import re
 import math
 import hmac
 import secrets
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 import requests
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory
@@ -1975,5 +1977,122 @@ def send_fee_push_reminder():
         "no_subscription": total_no_sub,
     })
 
+
+# ----------------- AUTOMATIC DAILY DUE-DATE FEE REMINDERS -----------------
+FEE_REMINDER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fee_reminder_log.json")
+
+
+def load_reminder_log():
+    if not os.path.exists(FEE_REMINDER_LOG_FILE):
+        return {}
+    try:
+        with open(FEE_REMINDER_LOG_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_reminder_log(log_data):
+    with open(FEE_REMINDER_LOG_FILE, "w", encoding="utf-8") as f:
+        json.dump(log_data, f, ensure_ascii=False, indent=2)
+
+
+def run_due_date_auto_reminders(today=None):
+    """Send at most 1 automatic push reminder per day to unpaid families on/after their due day."""
+    today = today or date.today()
+    today_iso = today.isoformat()
+    current_month = today.strftime("%B %Y")
+
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and SUPABASE_URL and SUPABASE_KEY):
+        return {"checked": 0, "sent": 0, "skipped_already_sent": 0}
+
+    headers = get_headers()
+    r_fam = requests.get(
+        f"{SUPABASE_URL}/rest/v1/families",
+        headers=headers,
+        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
+        timeout=15,
+    )
+    r_inv = requests.get(
+        f"{SUPABASE_URL}/rest/v1/fee_invoices",
+        headers=headers,
+        params={"month_year": f"eq.{current_month}", "select": "family_id,student_id,status"},
+        timeout=15,
+    )
+    if not r_inv.ok and "student_id" in r_inv.text and "does not exist" in r_inv.text:
+        r_inv = requests.get(
+            f"{SUPABASE_URL}/rest/v1/fee_invoices",
+            headers=headers,
+            params={"month_year": f"eq.{current_month}", "select": "family_id,status"},
+            timeout=15,
+        )
+    if not r_fam.ok or not r_inv.ok:
+        return {"error": "Could not load fee status."}
+
+    paid_family_ids = {
+        inv["family_id"] for inv in r_inv.json()
+        if not inv.get("student_id") and inv.get("status") == "PAID"
+    }
+
+    log_data = load_reminder_log()
+    sent_today = 0
+    skipped = 0
+    checked = 0
+
+    for fam in r_fam.json():
+        fid = fam.get("id")
+        fee_amt = float(fam.get("custom_monthly_fee") or 0)
+        due_day = int(fam.get("custom_due_day") or 10)
+        if fee_amt <= 0 or fid in paid_family_ids:
+            continue
+        if today.day < due_day:
+            continue
+        checked += 1
+        if log_data.get(fid) == today_iso:
+            skipped += 1
+            continue
+
+        title = "PEMS Academy — Fee Reminder"
+        body = (
+            f"Assalam-o-Alaikum {fam.get('guardian_name', 'Parent')}, "
+            f"{current_month} tuition fee (Rs. {int(fee_amt):,}) due date ({due_day}th) aa gai hai. "
+            f"Baraye meharbani fee submit karwayen."
+        )
+        res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}")
+        if res["sent"] > 0:
+            log_data[fid] = today_iso
+            sent_today += 1
+
+    if sent_today > 0:
+        save_reminder_log(log_data)
+
+    return {"date": today_iso, "checked": checked, "sent": sent_today, "skipped_already_sent": skipped}
+
+
+@app.route("/api/fees/run-auto-reminders", methods=["POST"])
+def trigger_auto_reminders():
+    result = run_due_date_auto_reminders()
+    if "error" in result:
+        return jsonify(result), 502
+    return jsonify(result)
+
+
+def _start_auto_reminder_worker():
+    def _loop():
+        time.sleep(15)
+        while True:
+            try:
+                run_due_date_auto_reminders()
+            except Exception:
+                logging.exception("Auto fee reminder worker failed")
+            time.sleep(3600)  # check every hour; sends max once/day per due family
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+
+
 if __name__ == "__main__":
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+        _start_auto_reminder_worker()
     app.run(host="0.0.0.0", port=5000, debug=True)
