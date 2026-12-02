@@ -434,12 +434,13 @@ def get_stats():
     families = r_fam.json()
     
     # Today's attendance
-    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{today_str}&select=status", headers=headers)
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{today_str}&select=status,marked_by", headers=headers)
     if not r_att.ok:
         return jsonify({"error": "Could not load attendance statistics."}), 502
-    att_list = r_att.json()
+    att_list = [normalize_attendance_row(a) for a in r_att.json()]
     present_today = len([a for a in att_list if a.get("status") == "PRESENT"])
     absent_today = len([a for a in att_list if a.get("status") == "ABSENT"])
+    leave_today = len([a for a in att_list if a.get("status") == "LEAVE"])
     
     # Settings (for online fee)
     r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
@@ -642,6 +643,20 @@ def handle_students():
     return jsonify({"error": "Could not load students."}), 502
 
 # ----------------- SINGLE-SCREEN ATTENDANCE (2-HALL SUPPORT) -----------------
+LEAVE_MARKER_PREFIX = "[LEAVE]"
+
+
+def normalize_attendance_row(row):
+    """Translate fallback [LEAVE]-tagged attendance rows back to LEAVE status seamlessly."""
+    if not isinstance(row, dict):
+        return row
+    marked_by = str(row.get("marked_by") or "")
+    if marked_by.startswith(LEAVE_MARKER_PREFIX):
+        cleaned = marked_by[len(LEAVE_MARKER_PREFIX):].strip() or "Admin"
+        return {**row, "status": "LEAVE", "marked_by": cleaned}
+    return row
+
+
 @app.route("/api/attendance", methods=["GET", "POST"])
 def handle_attendance():
     headers = get_headers()
@@ -681,7 +696,26 @@ def handle_attendance():
         if resp.ok:
             return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
         if "attendance_status_check" in (resp.text or ""):
-            return jsonify({"error": "Please run the 2-line Leave SQL update in Supabase SQL Editor first so LEAVE status is allowed."}), 400
+            # Database still has legacy (PRESENT, ABSENT) check constraint: store LEAVE permanently via [LEAVE] tag
+            compat_payload = []
+            for row in payload:
+                if row["status"] == "LEAVE":
+                    compat_payload.append({
+                        **row,
+                        "status": "ABSENT",
+                        "marked_by": f"{LEAVE_MARKER_PREFIX} {row['marked_by']}".strip(),
+                    })
+                else:
+                    compat_payload.append(row)
+            compat_resp = requests.post(
+                f"{SUPABASE_URL}/rest/v1/attendance",
+                headers=upsert_headers,
+                params={"on_conflict": "attendance_date,student_id"},
+                json=compat_payload,
+            )
+            if compat_resp.ok:
+                return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
+            return jsonify({"error": compat_resp.text}), compat_resp.status_code
         return jsonify({"error": resp.text}), resp.status_code
 
     # GET: return all active students joined with attendance for given date
@@ -691,7 +725,7 @@ def handle_attendance():
         return jsonify({"error": "Could not load attendance records."}), 502
 
     students = r_std.json()
-    att_map = {a["student_id"]: a for a in r_att.json()}
+    att_map = {a["student_id"]: normalize_attendance_row(a) for a in r_att.json()}
 
     result = []
 
@@ -794,7 +828,8 @@ def attendance_history():
     # Map attendance records: student_id -> { date_str: status }
     att_by_student = {}
     dates_by_student = {}
-    for row in r_att.json():
+    for raw_row in r_att.json():
+        row = normalize_attendance_row(raw_row)
         sid = row.get("student_id")
         dstr = row.get("attendance_date")
         status = row.get("status")
@@ -1669,7 +1704,7 @@ def student_details(student_id):
 
     # Attendance history (full year for monthly calendar view)
     r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=366", headers=headers)
-    attendance = r_att.json() if r_att.ok else []
+    attendance = [normalize_attendance_row(a) for a in (r_att.json() if r_att.ok else [])]
 
     # Quiz scores
     r_scores = requests.get(f"{SUPABASE_URL}/rest/v1/quiz_scores?student_id=eq.{student_id}&select=*,quizzes(*)&order=created_at.desc", headers=headers)
@@ -2262,12 +2297,15 @@ def parent_notifications():
                 "student_id": f"in.({id_filter})",
                 "status": "eq.ABSENT",
                 "attendance_date": f"gte.{since_date}",
-                "select": "id,student_id,attendance_date,created_at",
+                "select": "id,student_id,attendance_date,created_at,marked_by",
                 "order": "attendance_date.desc",
             },
         )
         if r_abs.ok:
-            for row in r_abs.json():
+            for raw_row in r_abs.json():
+                row = normalize_attendance_row(raw_row)
+                if row.get("status") == "LEAVE":
+                    continue
                 stu = kid_map.get(row.get("student_id"), {})
                 results.append({
                     "id": f"abs-{row.get('id')}",
