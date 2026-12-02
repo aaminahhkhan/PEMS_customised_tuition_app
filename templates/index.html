@@ -26,83 +26,61 @@
 </head>
 <body class="text-slate-800">
 
-  <!-- TOP APP BAR -->
+  <!-- TOP APP BAR (Clean & Minimal) -->
   <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-    <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex justify-between items-center h-14 sm:h-16">
-      <div class="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
-        <div class="truncate">
-          <h1 class="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight">PEMS ACADEMY</h1>
-          <p class="text-[11px] sm:text-xs text-slate-500 hidden sm:block">Tuition & Family Management Portal</p>
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 flex justify-between items-center h-13 py-2 gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-9 h-9 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
+        <div class="flex items-center gap-3 min-w-0">
+          <h1 class="text-base font-extrabold text-slate-900 tracking-tight whitespace-nowrap">PEMS ACADEMY</h1>
+          <!-- Minimal inline stats pill (Desktop) -->
+          <div class="hidden lg:flex items-center gap-2 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-full px-3 py-1 whitespace-nowrap">
+            <span><b class="text-slate-900" id="stat-students">0</b> Students</span>
+            <span class="text-slate-300">·</span>
+            <span><b class="text-slate-900" id="stat-families">0</b> Families</span>
+            <span class="text-slate-300">·</span>
+            <span class="text-emerald-700 font-bold" id="stat-present">0 Present</span>
+            <span class="text-rose-500" id="stat-absent">(0 Absent)</span>
+            <span id="stat-defaulters" class="hidden">0 Overdue</span>
+          </div>
         </div>
       </div>
 
-      <div class="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
-        <a href="/parent" target="_blank" title="Parent Portal" class="px-2.5 sm:px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center space-x-1.5 shadow-sm">
-          <i class="fa-solid fa-mobile-screen"></i> <span class="hidden md:inline">Parent & Kid App</span>
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <a href="/parent" target="_blank" title="Parent Portal" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-mobile-screen"></i> <span class="hidden sm:inline">Parent</span>
         </a>
-        <a href="/teacher" target="_blank" title="Teacher Portal" class="px-2.5 sm:px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center space-x-1.5 shadow-sm">
-          <i class="fa-solid fa-chalkboard-user"></i> <span class="hidden md:inline">Teacher Portal</span>
+        <a href="/teacher" target="_blank" title="Teacher Portal" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-chalkboard-user"></i> <span class="hidden sm:inline">Teacher</span>
         </a>
-        <span class="hidden lg:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
-          <span class="w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
-          Supabase Live
-        </span>
-        <a href="/logout" title="Sign Out" class="px-2.5 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-bold rounded-lg border border-slate-200 transition flex items-center space-x-1">
+        <a href="/logout" title="Sign Out" class="px-2.5 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-bold rounded-lg border border-slate-200 transition flex items-center gap-1">
           <i class="fa-solid fa-right-from-bracket"></i> <span class="hidden sm:inline">Logout</span>
         </a>
       </div>
     </div>
 
-    <!-- QUICK STATS BAR (Desktop only to keep mobile screen spacious) -->
-    <div class="hidden md:block bg-slate-50 border-t border-slate-200 py-2.5 px-8">
-      <div class="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4 text-left">
-        <div class="flex items-center space-x-1.5 sm:space-x-2">
-          <i class="fa-solid fa-user-graduate text-blue-500 text-xs sm:text-sm"></i>
-          <span class="text-[11px] sm:text-xs text-slate-500">Students:</span>
-          <span class="text-xs sm:text-sm font-bold text-slate-800" id="stat-students">0</span>
-        </div>
-        <div class="flex items-center space-x-1.5 sm:space-x-2">
-          <i class="fa-solid fa-users text-indigo-500 text-xs sm:text-sm"></i>
-          <span class="text-[11px] sm:text-xs text-slate-500">Families:</span>
-          <span class="text-xs sm:text-sm font-bold text-slate-800" id="stat-families">0</span>
-        </div>
-        <div class="flex items-center space-x-1.5 sm:space-x-2">
-          <i class="fa-solid fa-clipboard-check text-emerald-500 text-xs sm:text-sm"></i>
-          <span class="text-[11px] sm:text-xs text-slate-500 hidden sm:inline">Today Hall:</span>
-          <span class="text-xs sm:text-sm font-bold text-emerald-700" id="stat-present">0 Present</span>
-          <span class="text-[11px] sm:text-xs text-red-500" id="stat-absent">(0 Absent)</span>
-        </div>
-        <div class="flex items-center space-x-1.5 sm:space-x-2">
-          <i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs sm:text-sm"></i>
-          <span class="text-[11px] sm:text-xs text-slate-500 hidden sm:inline">Fee Defaulters:</span>
-          <span class="text-xs sm:text-sm font-bold text-rose-600" id="stat-defaulters">0 Overdue</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- DESKTOP NAVIGATION TABS -->
-    <nav class="hidden md:flex max-w-7xl mx-auto px-4 sm:px-8 space-x-6 overflow-x-auto text-sm border-t border-slate-200">
-      <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-clipboard-user"></i> <span>Hall Attendance</span>
+    <!-- DESKTOP NAVIGATION TABS (Single clean line, no wrapping or scrollbar) -->
+    <nav class="hidden md:flex max-w-7xl mx-auto px-6 items-center gap-1 lg:gap-2 text-xs font-semibold border-t border-slate-100 overflow-x-auto">
+      <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-clipboard-user"></i> <span>Attendance</span>
       </button>
-      <button onclick="switchTab('halls')" id="tab-btn-halls" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-building-columns"></i> <span>Halls &amp; Seating</span>
+      <button onclick="switchTab('halls')" id="tab-btn-halls" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-building-columns"></i> <span>Halls</span>
       </button>
-      <button onclick="switchTab('families')" id="tab-btn-families" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-people-roof"></i> <span>Students & Siblings</span>
+      <button onclick="switchTab('families')" id="tab-btn-families" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-people-roof"></i> <span>Families</span>
       </button>
-      <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-receipt"></i> <span>Fee Ledger & Defaulters</span>
+      <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-receipt"></i> <span>Fees</span>
       </button>
-      <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-bullhorn"></i> <span>Class Announcements</span>
+      <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-bullhorn"></i> <span>Notices</span>
       </button>
-      <button onclick="switchTab('quizzes')" id="tab-btn-quizzes" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-file-pen"></i> <span>Quizzes & Tests</span>
+      <button onclick="switchTab('quizzes')" id="tab-btn-quizzes" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-file-pen"></i> <span>Quizzes</span>
       </button>
-      <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
-        <i class="fa-solid fa-gear"></i> <span>Settings (+200 Online)</span>
+      <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
+        <i class="fa-solid fa-gear"></i> <span>Settings</span>
       </button>
     </nav>
   </header>
