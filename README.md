@@ -4,7 +4,7 @@ A full-stack Flask + Supabase web and PWA tuition management system built for Pa
 
 ## Developers
 - **Amina Khan** ([@aaminahhkhan](https://github.com/aaminahhkhan))
-- **Collaborator** ([@kyoka-aizen-exe](https://github.com/kyoka-aizen-exe))
+- **Abdullah Khan** ([@kyoka-aizen-exe](https://github.com/kyoka-aizen-exe))
 
 ## Project Highlights
 - **Family & Sibling Fee System**: Consolidated custom family fees, per-month fee history, Cash vs. JazzCash billing, automatic daily due-date push reminders, and 1-click WhatsApp alerts.
