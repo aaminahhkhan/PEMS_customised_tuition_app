@@ -79,44 +79,37 @@
     </div>
 
     <!-- ==================== TAB 1: HALL ATTENDANCE (LIVE SYNC) ==================== -->
-    <main id="section-attendance" class="flex-1 p-5 space-y-4 overflow-y-auto pb-10">
+    <main id="section-attendance" class="flex-1 p-3.5 sm:p-5 space-y-3 overflow-y-auto pb-10">
 
-      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
-        <div class="flex justify-between items-center">
-          <div>
-            <h2 class="text-sm font-black text-slate-900">Live Hall Attendance</h2>
-            <p class="text-[11px] text-slate-500">Multiple teachers can mark in the same hall simultaneously.</p>
+      <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm space-y-2.5">
+        <div class="flex justify-between items-center gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <input type="hidden" id="teacher-name-input" value="{{ teacher_name or 'Teacher' }}">
+            <span class="inline-flex items-center gap-1 text-xs font-extrabold text-slate-800 truncate">
+              <i class="fa-solid fa-user-check text-emerald-600"></i>
+              <span>{{ teacher_name or 'Teacher' }}</span>
+            </span>
           </div>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 shrink-0">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1 animate-ping"></span> Live Sync
           </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-          <div>
-            <label class="block text-[10px] font-bold text-slate-600 mb-1">Select Hall:</label>
-            <select id="teacher-hall-select" onchange="loadTeacherAttendance()" class="w-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-black rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
-              <option value="Hall 1">🏛️ Hall 1</option>
-              <option value="Hall 2">🏛️ Hall 2</option>
-              <option value="ALL">🏛️ Both Halls</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-[10px] font-bold text-slate-600 mb-1">Signed In As:</label>
-            <input type="hidden" id="teacher-name-input" value="{{ teacher_name or 'Teacher' }}">
-            <div class="w-full border border-slate-200 bg-slate-50 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-              <i class="fa-solid fa-user-check text-emerald-600"></i>
-              <span>{{ teacher_name or 'Teacher' }}</span>
-            </div>
-          </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input type="date" id="teacher-att-date" onchange="loadTeacherAttendance()" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500">
+          <select id="teacher-hall-select" onchange="loadTeacherAttendance()" class="w-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-black rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="Hall 1">🏛️ Hall 1</option>
+            <option value="Hall 2">🏛️ Hall 2</option>
+            <option value="ALL">🏛️ Both Halls</option>
+          </select>
         </div>
 
-        <div class="flex justify-between items-center text-xs pt-1">
+        <div class="flex justify-between items-center text-xs pt-0.5">
           <button onclick="teacherMarkAllPresent()" class="text-xs text-emerald-700 font-bold hover:underline">
-            <i class="fa-solid fa-check-double mr-1"></i> Mark Hall Present
+            <i class="fa-solid fa-check-double mr-1"></i> Mark All Present
           </button>
           <button onclick="saveTeacherAttendance()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition">
-            Save Hall Attendance
+            Save Attendance
           </button>
         </div>
       </div>
@@ -225,8 +218,16 @@
     let activeQuizTotal = 20;
     let studentsInClass = [];
 
+    function getTeacherAttendanceDate() {
+      const picker = document.getElementById("teacher-att-date");
+      return (picker && picker.value) ? picker.value : new Date().toISOString().split("T")[0];
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
-      document.getElementById("t-quiz-date").value = new Date().toISOString().split("T")[0];
+      const todayIso = new Date().toISOString().split("T")[0];
+      const attDate = document.getElementById("teacher-att-date");
+      if (attDate && !attDate.value) attDate.value = todayIso;
+      document.getElementById("t-quiz-date").value = todayIso;
       loadTeacherHalls().then(() => loadTeacherAttendance());
       loadRecentQuizzes();
 
@@ -275,7 +276,7 @@
     // LIVE ATTENDANCE LOGIC
     async function loadTeacherAttendance(isSilent = false) {
       const hall = document.getElementById("teacher-hall-select").value;
-      const today = new Date().toISOString().split("T")[0];
+      const selectedDate = getTeacherAttendanceDate();
       const listEl = document.getElementById("teacher-attendance-list");
 
       if (!isSilent && teacherAttendanceData.length === 0) {
@@ -283,7 +284,7 @@
       }
 
       try {
-        const res = await fetch(`/api/attendance?date=${today}&hall=${encodeURIComponent(hall)}`);
+        const res = await fetch(`/api/attendance?date=${selectedDate}&hall=${encodeURIComponent(hall)}`);
         teacherAttendanceData = await res.json();
         renderTeacherAttendanceList(teacherAttendanceData);
       } catch (err) {
@@ -329,8 +330,8 @@
         renderTeacherAttendanceList(teacherAttendanceData);
 
         // Immediate instant save to cloud so other teacher sees it in 1 second!
-        const today = new Date().toISOString().split("T")[0];
-        fetch(`/api/attendance?date=${today}`, {
+        const selectedDate = getTeacherAttendanceDate();
+        fetch(`/api/attendance?date=${selectedDate}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -352,7 +353,7 @@
     }
 
     async function saveTeacherAttendance() {
-      const today = new Date().toISOString().split("T")[0];
+      const selectedDate = getTeacherAttendanceDate();
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
       const payload = {
         records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
@@ -360,13 +361,13 @@
       };
 
       try {
-        const res = await fetch(`/api/attendance?date=${today}`, {
+        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
         if (res.ok) {
-          alert(`Attendance saved for Hall! Marked by: ${teacherName}`);
+          alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
         }
       } catch (err) { alert("Error saving attendance"); }
     }
