@@ -106,6 +106,20 @@
 
       <div class="flex-1 p-5 space-y-5 overflow-y-auto pb-10">
 
+        <!-- INSTALL APP BANNER (Auto-shows in browser, hides once installed) -->
+        <div id="pwa-install-banner" class="hidden bg-blue-600 text-white rounded-2xl p-3.5 shadow-md flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <img src="/static/icon-192.png" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold leading-tight">Install PEMS Academy App</p>
+              <p id="pwa-install-subtitle" class="text-[11px] text-blue-100 leading-snug">Phone ki home screen par 1 tap mein install karein.</p>
+            </div>
+          </div>
+          <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="px-3.5 py-1.5 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-lg shrink-0 shadow-sm">
+            Install
+          </button>
+        </div>
+
         <!-- PUSH NOTIFICATION OPT-IN BANNER -->
         <div id="push-optin-banner" class="hidden bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
@@ -1050,6 +1064,50 @@
     }
 
     function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+    // --- AUTO PWA INSTALL PROMPT ---
+    let deferredInstallPrompt = null;
+    (function initPwaInstallBanner() {
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      if (isStandalone) return;
+
+      const banner = document.getElementById("pwa-install-banner");
+      const subtitle = document.getElementById("pwa-install-subtitle");
+      const btn = document.getElementById("pwa-install-btn");
+      if (!banner) return;
+
+      // Android / Chrome native 1-tap install prompt
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        banner.classList.remove("hidden");
+      });
+
+      window.addEventListener("appinstalled", () => {
+        deferredInstallPrompt = null;
+        banner.classList.add("hidden");
+      });
+
+      // iPhone / iPad Safari helper (iOS doesn't support beforeinstallprompt)
+      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (isIOS) {
+        if (subtitle) subtitle.textContent = 'Safari mein Share (↑) dabain → "Add to Home Screen" karein.';
+        if (btn) btn.classList.add("hidden");
+        banner.classList.remove("hidden");
+      }
+    })();
+
+    async function triggerPwaInstall() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      try {
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          document.getElementById("pwa-install-banner")?.classList.add("hidden");
+        }
+      } catch (e) {}
+      deferredInstallPrompt = null;
+    }
   </script>
 </body>
 </html>
