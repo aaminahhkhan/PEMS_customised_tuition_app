@@ -266,6 +266,19 @@
           <option value="due-asc">Sort: Due Day</option>
           <option value="due-desc">Sort: Due Day High-Low</option>
         </select>
+        <select id="family-status-filter" onchange="renderFamiliesList()" class="border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="ALL">All Status</option>
+          <option value="LOGGED_IN">✓ Logged In</option>
+          <option value="NOT_LOGGED_IN">Not Logged In</option>
+          <option value="SUBSCRIBED">🔔 Subscribed</option>
+          <option value="NOT_SUBSCRIBED">🔕 Not Subscribed</option>
+        </select>
+      </div>
+
+      <!-- Compact Login & Push Adoption Summary -->
+      <div id="families-adoption-summary" class="flex flex-wrap items-center gap-2 mb-3 text-xs">
+        <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">✓ Logged In: <span id="fam-stat-logged">0</span> / <span id="fam-stat-total">0</span></span>
+        <span class="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">🔔 Subscribed: <span id="fam-stat-push">0</span> / <span id="fam-stat-total-2">0</span></span>
       </div>
 
       <div id="families-container" class="space-y-2">
@@ -1361,11 +1374,29 @@
         return;
       }
 
+      const totalCount = currentFamiliesList.length;
+      const loggedCount = currentFamiliesList.filter(f => f.has_logged_in).length;
+      const pushCount = currentFamiliesList.filter(f => f.push_subscribed).length;
+      const elLogged = document.getElementById("fam-stat-logged");
+      const elPush = document.getElementById("fam-stat-push");
+      const elTot1 = document.getElementById("fam-stat-total");
+      const elTot2 = document.getElementById("fam-stat-total-2");
+      if (elLogged) elLogged.textContent = loggedCount;
+      if (elPush) elPush.textContent = pushCount;
+      if (elTot1) elTot1.textContent = totalCount;
+      if (elTot2) elTot2.textContent = totalCount;
+
       const query = (document.getElementById("family-search")?.value || "").trim().toLowerCase();
       const sortMode = document.getElementById("family-sort")?.value || "name-asc";
+      const statusFilter = document.getElementById("family-status-filter")?.value || "ALL";
       let families = currentFamiliesList.filter(fam => {
         const haystack = `${fam.guardian_name || ""} ${fam.guardian_phone || ""} ${fam.address || ""} ${(fam.students || []).map(s => s.name).join(" ")}`.toLowerCase();
-        return !query || haystack.includes(query);
+        if (query && !haystack.includes(query)) return false;
+        if (statusFilter === "LOGGED_IN" && !fam.has_logged_in) return false;
+        if (statusFilter === "NOT_LOGGED_IN" && fam.has_logged_in) return false;
+        if (statusFilter === "SUBSCRIBED" && !fam.push_subscribed) return false;
+        if (statusFilter === "NOT_SUBSCRIBED" && fam.push_subscribed) return false;
+        return true;
       });
 
       families.sort((a, b) => {
@@ -1393,6 +1424,14 @@
               <div class="min-w-0 flex-1">
                 <h3 class="text-sm font-bold text-slate-900 break-words leading-snug">${escapeHtml(fam.guardian_name)}</h3>
                 <p class="text-xs text-slate-500 break-all">${escapeHtml(fam.guardian_phone || "No phone")}</p>
+                <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                  ${fam.has_logged_in
+                    ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="${fam.last_login_at ? 'Last login: ' + new Date(fam.last_login_at).toLocaleString() : 'Logged in'}">✓ Logged in</span>`
+                    : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500">Not logged in</span>`}
+                  ${fam.push_subscribed
+                    ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">🔔 Subscribed (${fam.push_devices})</span>`
+                    : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-400">🔕 No push</span>`}
+                </div>
               </div>
             </div>
             <div class="flex flex-wrap items-center justify-between md:justify-end gap-2 pt-1.5 md:pt-0 border-t border-slate-100 md:border-t-0">
