@@ -1,0 +1,134 @@
+/* PEMS Academy — Cozy Cat Icon Theme (Warm Cream & Slate-Lavender)
+ * Palette sampled directly from the custom PEMS studying-cat app icon:
+ *   Cream canvas:    #f8f1e1
+ *   Warm ivory card: #fffdf8
+ *   Warm sand edge:  #e6decb
+ *   Cat lavender:    #afadbb / soft tint #eeecf6
+ *   Cat slate-ink:   #4f5470 / deep #3d425c
+ * Semantic colors (emerald, rose, amber) remain untouched for high readability.
+ */
+
+:root {
+  --pems-cream: #f8f1e1;
+  --pems-ivory: #fffdf8;
+  --pems-sand: #e6decb;
+  --pems-oat: #f3ebda;
+  --pems-lavender-soft: #eeecf6;
+  --pems-lavender-border: #cbc7de;
+  --pems-ink: #4f5470;
+  --pems-ink-deep: #3d425c;
+  --pems-text: #2e3244;
+}
+
+body {
+  background-color: var(--pems-cream) !important;
+  color: var(--pems-text);
+}
+
+/* Mobile-framed portals keep a cozy deep slate backdrop on wide desktop screens */
+body:has(.mobile-frame) {
+  background-color: #2f3347 !important;
+}
+
+.mobile-frame {
+  background-color: var(--pems-cream) !important;
+}
+
+/* Warm ivory surfaces & soft sand borders */
+.bg-white {
+  background-color: var(--pems-ivory) !important;
+}
+
+.bg-slate-50 {
+  background-color: var(--pems-oat) !important;
+}
+
+.bg-slate-100 {
+  background-color: #ece4d2 !important;
+}
+
+.bg-slate-900 {
+  background-color: var(--pems-ink-deep) !important;
+}
+
+.border-slate-200 {
+  border-color: var(--pems-sand) !important;
+}
+
+.border-slate-100 {
+  border-color: #efe7d6 !important;
+}
+
+.border-slate-300 {
+  border-color: #d7cdb8 !important;
+}
+
+.border-slate-800 {
+  border-color: #4f5470 !important;
+}
+
+/* Crisp white form inputs for maximum readability */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  background-color: #ffffff !important;
+  border-color: #d7cdb8;
+}
+
+/* Primary cat slate-indigo buttons & badges (AAA contrast with white text) */
+.bg-blue-600,
+.bg-indigo-600 {
+  background-color: var(--pems-ink) !important;
+}
+
+.hover\:bg-blue-700:hover,
+.hover\:bg-indigo-700:hover,
+.bg-blue-700,
+.bg-indigo-700 {
+  background-color: var(--pems-ink-deep) !important;
+}
+
+.bg-blue-50,
+.bg-indigo-50 {
+  background-color: var(--pems-lavender-soft) !important;
+}
+
+.border-blue-200,
+.border-indigo-200,
+.border-blue-100,
+.border-indigo-100 {
+  border-color: var(--pems-lavender-border) !important;
+}
+
+.text-blue-600,
+.text-blue-700,
+.text-indigo-600,
+.text-indigo-700 {
+  color: var(--pems-ink) !important;
+}
+
+.text-blue-900,
+.text-indigo-900,
+.text-indigo-950 {
+  color: var(--pems-ink-deep) !important;
+}
+
+.text-blue-100 {
+  color: #e4e1f0 !important;
+}
+
+/* Active tabs & nav highlights */
+.tab-btn.active {
+  border-bottom-color: var(--pems-ink) !important;
+  color: var(--pems-ink-deep) !important;
+}
+
+.mob-nav-btn.active {
+  color: var(--pems-ink-deep) !important;
+}
+
+.child-tab.active {
+  background-color: var(--pems-ink) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 10px -2px rgba(79, 84, 112, 0.35) !important;
+}
