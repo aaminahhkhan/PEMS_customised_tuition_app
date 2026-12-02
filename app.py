@@ -2485,6 +2485,9 @@ def record_parent_login(family_id):
 
 
 def load_reminder_log():
+    remote = supabase_kv_get("fee_reminder_log")
+    if isinstance(remote, dict):
+        return remote
     if not os.path.exists(FEE_REMINDER_LOG_FILE):
         return {}
     try:
@@ -2496,8 +2499,12 @@ def load_reminder_log():
 
 
 def save_reminder_log(log_data):
-    with open(FEE_REMINDER_LOG_FILE, "w", encoding="utf-8") as f:
-        json.dump(log_data, f, ensure_ascii=False, indent=2)
+    supabase_kv_set("fee_reminder_log", log_data)
+    try:
+        with open(FEE_REMINDER_LOG_FILE, "w", encoding="utf-8") as f:
+            json.dump(log_data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 def run_due_date_auto_reminders(today=None):
