@@ -4,8 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>PEMS ACADEMY — Teacher Portal</title>
+  <!-- Teacher PWA Support -->
+  <link rel="manifest" href="/static/manifest-teacher.json">
   <link rel="icon" type="image/png" href="/static/favicon.png">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="theme-color" content="#059669">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="PEMS Teacher">
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
@@ -14,6 +20,11 @@
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 520px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
     .t-tab.active { color: #059669; border-bottom: 2px solid #059669; font-weight: 700; }
+    @keyframes teacherFloatGlow {
+      0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); }
+      50% { transform: translateY(-3px) scale(1.06); box-shadow: 0 6px 14px -2px rgba(5, 150, 105, 0.45), 0 0 0 6px rgba(255, 255, 255, 0); }
+    }
+    .cta-teacher-install { animation: teacherFloatGlow 2.4s ease-in-out infinite; }
   </style>
 </head>
 <body class="text-slate-800">
@@ -43,6 +54,20 @@
         </a>
       </div>
     </header>
+
+    <!-- INSTALL TEACHER APP BANNER (Auto-shows in browser, hides once installed) -->
+    <div id="teacher-install-banner" class="hidden mx-4 mt-3 bg-emerald-600 text-white rounded-2xl p-3 shadow-md flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="/static/icon-192.png" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+        <div class="min-w-0">
+          <p class="text-xs font-extrabold leading-tight">Install PEMS Teacher App</p>
+          <p class="text-[11px] text-emerald-100 leading-snug">Quick 1-tap access from your phone home screen.</p>
+        </div>
+      </div>
+      <button type="button" onclick="triggerTeacherPwaInstall()" class="cta-teacher-install px-3.5 py-2 bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+        <i class="fa-solid fa-download text-[11px]"></i> <span>Install</span>
+      </button>
+    </div>
 
     <!-- NAVIGATION TABS -->
     <div class="flex border-b border-slate-200 bg-white px-4 text-xs font-semibold">
@@ -516,6 +541,38 @@
           alert(data.error || "Error saving quiz marks");
         }
       } catch (err) { alert("Error saving quiz marks"); }
+    }
+
+    // --- TEACHER PWA INSTALL ---
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    let teacherDeferredInstall = null;
+    (function initTeacherPwaInstall() {
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      if (isStandalone) return;
+      const banner = document.getElementById("teacher-install-banner");
+      if (!banner) return;
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        teacherDeferredInstall = e;
+        banner.classList.remove("hidden");
+      });
+      window.addEventListener("appinstalled", () => {
+        teacherDeferredInstall = null;
+        banner.classList.add("hidden");
+      });
+    })();
+    async function triggerTeacherPwaInstall() {
+      if (!teacherDeferredInstall) return;
+      teacherDeferredInstall.prompt();
+      try {
+        const choice = await teacherDeferredInstall.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          document.getElementById("teacher-install-banner")?.classList.add("hidden");
+        }
+      } catch (e) {}
+      teacherDeferredInstall = null;
     }
   </script>
 </body>
