@@ -397,6 +397,29 @@
 
   </div>
 
+  <!-- MODAL: PUSH NOTIFICATION NUDGE (Auto-pops on open for users who haven't enabled notifications yet) -->
+  <div id="modal-push-nudge" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
+    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xs w-full p-6 text-center space-y-4">
+      <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shadow-sm">
+        <i class="fa-solid fa-bell text-2xl text-indigo-600 bell-wiggle"></i>
+      </div>
+      <div class="space-y-1.5">
+        <h3 id="push-nudge-title" class="text-base font-black text-slate-900">Turn On Notifications</h3>
+        <p id="push-nudge-body" class="text-xs text-slate-600 leading-relaxed">
+          Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow</b> dabain.
+        </p>
+      </div>
+      <div class="space-y-2 pt-1">
+        <button id="push-nudge-allow-btn" type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold rounded-xl shadow-md flex items-center justify-center gap-2">
+          <i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>
+        </button>
+        <button type="button" onclick="closeModal('modal-push-nudge')" class="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-600">
+          Maybe later
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: NOTIFICATIONS HISTORY -->
   <div id="modal-parent-notifications" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
     <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full max-h-[82vh] flex flex-col overflow-hidden">
@@ -742,8 +765,11 @@
       return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
     }
 
+    let pushNudgeShownThisLoad = false;
+
     async function checkPushNotificationBanner() {
       const banner = document.getElementById("push-optin-banner");
+      const nudge = document.getElementById("modal-push-nudge");
       if (!banner) return;
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
         banner.classList.add("hidden");
@@ -751,12 +777,35 @@
       }
       if (Notification.permission === "granted") {
         banner.classList.add("hidden");
+        if (nudge) nudge.classList.add("hidden");
         // Ensure subscription is synced for this family
         syncParentPushSubscription().catch(() => {});
       } else if (Notification.permission === "default") {
         banner.classList.remove("hidden");
+        if (nudge && !pushNudgeShownThisLoad) {
+          pushNudgeShownThisLoad = true;
+          const titleEl = document.getElementById("push-nudge-title");
+          const bodyEl = document.getElementById("push-nudge-body");
+          const allowBtn = document.getElementById("push-nudge-allow-btn");
+          if (titleEl) titleEl.textContent = "Turn On Notifications";
+          if (bodyEl) bodyEl.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow</b> dabain.";
+          if (allowBtn) allowBtn.classList.remove("hidden");
+          setTimeout(() => {
+            if (Notification.permission === "default") nudge.classList.remove("hidden");
+          }, 600);
+        }
       } else {
         banner.classList.add("hidden");
+        if (nudge && !pushNudgeShownThisLoad) {
+          pushNudgeShownThisLoad = true;
+          const titleEl = document.getElementById("push-nudge-title");
+          const bodyEl = document.getElementById("push-nudge-body");
+          const allowBtn = document.getElementById("push-nudge-allow-btn");
+          if (titleEl) titleEl.textContent = "Notifications Blocked";
+          if (bodyEl) bodyEl.innerHTML = "Aap ne notifications block ki hui hain. Browser ke top-left icon → <b>Permissions → Notifications → Allow</b> karein.";
+          if (allowBtn) allowBtn.classList.add("hidden");
+          setTimeout(() => nudge.classList.remove("hidden"), 600);
+        }
       }
     }
 
@@ -861,11 +910,12 @@
       try {
         const perm = await Notification.requestPermission();
         if (perm !== "granted") {
-          alert("Please allow notifications in your browser settings to receive fee reminders.");
+          alert("Please allow notifications in your browser settings to receive academy updates.");
           return;
         }
         const ok = await syncParentPushSubscription();
         document.getElementById("push-optin-banner")?.classList.add("hidden");
+        document.getElementById("modal-push-nudge")?.classList.add("hidden");
         if (ok) {
           alert("Notifications enabled! Ab aapko zaroori academy updates milenge.");
         }
