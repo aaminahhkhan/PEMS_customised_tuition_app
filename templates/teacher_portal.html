@@ -301,18 +301,23 @@
 
       listEl.innerHTML = list.map(s => {
         const isPresent = s.status === 'PRESENT';
+        const isLeave = s.status === 'LEAVE';
+        const isAbsent = s.status === 'ABSENT';
         return `
-          <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-sm flex items-center justify-between">
-            <div>
-              <p class="text-xs font-bold text-slate-900">${s.name}</p>
+          <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-sm flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-slate-900 truncate">${s.name}</p>
               <p class="text-[10px] text-slate-500">${s.class_level} • <span class="text-indigo-600 font-bold">${s.hall_name || 'Hall 1'}</span></p>
               ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic">Marked by: ${s.marked_by}</p>` : ''}
             </div>
-            <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
-              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2.5 py-1 rounded-md text-xs font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
+            <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
+              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
                 Present
               </button>
-              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'ABSENT')" class="px-2.5 py-1 rounded-md text-xs font-bold transition ${!isPresent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">
+              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'LEAVE')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isLeave ? 'bg-amber-500 text-white shadow' : 'text-slate-500'}">
+                Leave
+              </button>
+              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'ABSENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isAbsent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">
                 Absent
               </button>
             </div>

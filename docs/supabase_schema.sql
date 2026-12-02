@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS attendance (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     attendance_date DATE NOT NULL DEFAULT CURRENT_DATE,
     student_id UUID REFERENCES students(id) ON DELETE CASCADE,
-    status TEXT NOT NULL CHECK (status IN ('PRESENT', 'ABSENT')),
+    status TEXT NOT NULL CHECK (status IN ('PRESENT', 'ABSENT', 'LEAVE')),
     marked_by TEXT DEFAULT 'Admin',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
     UNIQUE(attendance_date, student_id)
