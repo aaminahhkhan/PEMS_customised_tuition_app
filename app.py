@@ -2152,6 +2152,22 @@ def push_subscribe():
     return jsonify({"success": True, "count": len([s for s in subs if s.get("family_id") == family_id])}), 201
 
 
+@app.route("/api/parent/push/unsubscribe", methods=["POST"])
+def push_unsubscribe():
+    data = request.json or {}
+    endpoint = (data.get("endpoint") or "").strip()
+    if not endpoint:
+        return jsonify({"error": "endpoint is required."}), 400
+
+    subs = load_push_subscriptions()
+    before = len(subs)
+    subs = [s for s in subs if (s.get("subscription") or {}).get("endpoint") != endpoint]
+    removed = before - len(subs)
+    if removed > 0:
+        save_push_subscriptions(subs)
+    return jsonify({"success": True, "removed": removed})
+
+
 @app.route("/api/parent/notifications")
 def parent_notifications():
     family_id = (request.args.get("family_id") or "").strip()
