@@ -2317,7 +2317,7 @@ def save_reminder_log(log_data):
 
 
 def run_due_date_auto_reminders(today=None):
-    """Send at most 1 automatic push reminder per day to unpaid families on/after their due day."""
+    """Send automatic fee push reminders every alternate day starting 5 days before due date until paid."""
     today = today or date.today()
     today_iso = today.isoformat()
     current_month = today.strftime("%B %Y")
@@ -2364,14 +2364,23 @@ def run_due_date_auto_reminders(today=None):
         due_day = int(fam.get("custom_due_day") or 5)
         if fee_amt <= 0 or fid in paid_family_ids:
             continue
-        # Start reminding 4 days early (e.g. 5th due date -> starts on 1st; 15th -> 11th)
-        reminder_start_day = max(1, due_day - 4)
+        # Start reminding 5 days before due date (e.g. 15th -> 10th; 10th -> 5th; 5th -> 1st)
+        reminder_start_day = max(1, due_day - 5)
         if today.day < reminder_start_day:
             continue
         checked += 1
-        if log_data.get(fid) == today_iso:
-            skipped += 1
-            continue
+        last_sent_iso = log_data.get(fid)
+        if last_sent_iso:
+            try:
+                last_sent_date = date.fromisoformat(last_sent_iso)
+                # Alternate days (1 day skip): require at least 2 days since last reminder
+                if (today - last_sent_date).days < 2:
+                    skipped += 1
+                    continue
+            except ValueError:
+                if last_sent_iso == today_iso:
+                    skipped += 1
+                    continue
 
         title = "PEMS Academy — Fee Reminder"
         body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due on the {format_ordinal_day(due_day)}. Please submit it."

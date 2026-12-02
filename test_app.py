@@ -745,27 +745,32 @@ class AcademyApiTests(unittest.TestCase):
                  patch.object(app, "webpush") as mock_push:
                 app.save_push_subscriptions([{"family_id": "fam-due15", "subscription": {"endpoint": "https://push.example/1"}}])
 
-                # Dec 1 (before 11th, which is 4 days before 15th): should NOT send
-                r1 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 1))
+                # Dec 9 (6 days before 15th): should NOT send
+                r1 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 9))
                 self.assertEqual(r1["sent"], 0)
 
-                # Dec 11 (4 days before 15th): sends once
-                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 11))
+                # Dec 10 (5 days before 15th): sends first reminder
+                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 10))
                 self.assertEqual(r2["sent"], 1)
 
-                # Dec 11 again same day: skipped (max 1/day)
-                r3 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 11))
+                # Dec 10 again same day: skipped
+                r3 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 10))
                 self.assertEqual(r3["sent"], 0)
                 self.assertEqual(r3["skipped_already_sent"], 1)
 
-                # Dec 12 (still unpaid): sends again
-                r4 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 12))
-                self.assertEqual(r4["sent"], 1)
+                # Dec 11 (next day — 1 day skip): skipped!
+                r4 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 11))
+                self.assertEqual(r4["sent"], 0)
+                self.assertEqual(r4["skipped_already_sent"], 1)
 
-                # Mark PAID -> Dec 13: stops sending
+                # Dec 12 (alternate day, still unpaid): sends again
+                r5 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 12))
+                self.assertEqual(r5["sent"], 1)
+
+                # Mark PAID -> Dec 14: stops sending
                 invoices_state["rows"] = [{"family_id": "fam-due15", "status": "PAID"}]
-                r5 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 13))
-                self.assertEqual(r5["sent"], 0)
+                r6 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 14))
+                self.assertEqual(r6["sent"], 0)
                 self.assertEqual(mock_push.call_count, 2)
 
 
