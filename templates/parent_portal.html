@@ -449,15 +449,18 @@
       const recordMap = {};
       let presentCount = 0;
       let absentCount = 0;
+      let leaveCount = 0;
       for (const row of currentChildAttendanceRecords) {
         const dstr = String(row.attendance_date || "");
         if (dstr.startsWith(ymPrefix)) {
           recordMap[dstr] = row.status;
           if (row.status === "PRESENT") presentCount++;
           else if (row.status === "ABSENT") absentCount++;
+          else if (row.status === "LEAVE") leaveCount++;
         }
       }
       const totalMarked = presentCount + absentCount;
+      const anyRecords = totalMarked + leaveCount;
       const pct = totalMarked ? Math.round((presentCount / totalMarked) * 100) : null;
 
       if (summaryEl) {
@@ -468,6 +471,7 @@
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
             <span class="w-2 h-2 rounded-full bg-rose-500"></span> Absents: ${absentCount}
           </span>
+          ${leaveCount > 0 ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200"><span class="w-2 h-2 rounded-full bg-amber-400"></span> Leave: ${leaveCount}</span>` : ""}
           ${pct !== null ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">${pct}%</span>` : ""}
         `;
       }
@@ -494,6 +498,9 @@
         if (status === "PRESENT") {
           cls = "bg-emerald-500 text-white font-extrabold shadow-sm";
           title = `${dstr}: Present`;
+        } else if (status === "LEAVE") {
+          cls = "bg-amber-400 text-amber-950 font-extrabold shadow-sm";
+          title = `${dstr}: Leave / Off`;
         } else if (status === "ABSENT") {
           cls = "bg-rose-500 text-white font-extrabold shadow-sm";
           title = `${dstr}: Absent`;
@@ -509,7 +516,7 @@
         <div class="grid grid-cols-7 gap-1.5 p-2.5 rounded-xl bg-white border border-slate-200">
           ${cells}
         </div>
-        ${totalMarked === 0 ? `<p class="text-[11px] text-slate-400 text-center mt-2">No attendance marked in this month yet.</p>` : ""}
+        ${anyRecords === 0 ? `<p class="text-[11px] text-slate-400 text-center mt-2">No attendance marked in this month yet.</p>` : ""}
       `;
     }
 

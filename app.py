@@ -658,12 +658,18 @@ def handle_attendance():
             return jsonify({"message": "No records provided"}), 400
         
         # Upsert attendance records
-        payload = [{
-            "attendance_date": att_date,
-            "student_id": r["student_id"],
-            "status": r["status"],
-            "marked_by": marked_by
-        } for r in records]
+        valid_statuses = {"PRESENT", "ABSENT", "LEAVE"}
+        payload = []
+        for r in records:
+            st = (r.get("status") or "PRESENT").upper()
+            if st not in valid_statuses:
+                return jsonify({"error": f"Invalid attendance status: {st}"}), 400
+            payload.append({
+                "attendance_date": att_date,
+                "student_id": r["student_id"],
+                "status": st,
+                "marked_by": marked_by
+            })
 
         upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
         resp = requests.post(
@@ -674,6 +680,8 @@ def handle_attendance():
         )
         if resp.ok:
             return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
+        if "attendance_status_check" in (resp.text or ""):
+            return jsonify({"error": "Please run the 2-line Leave SQL update in Supabase SQL Editor first so LEAVE status is allowed."}), 400
         return jsonify({"error": resp.text}), resp.status_code
 
     # GET: return all active students joined with attendance for given date
@@ -790,7 +798,7 @@ def attendance_history():
         sid = row.get("student_id")
         dstr = row.get("attendance_date")
         status = row.get("status")
-        if not sid or not dstr or status not in ("PRESENT", "ABSENT"):
+        if not sid or not dstr or status not in ("PRESENT", "ABSENT", "LEAVE"):
             continue
         att_by_student.setdefault(sid, {})[dstr] = status
         dates_by_student.setdefault(sid, set()).add(dstr)
@@ -848,6 +856,7 @@ def attendance_history():
             rec_map = att_by_student.get(s["id"], {})
             present_days = sum(1 for st in rec_map.values() if st == "PRESENT")
             absent_days = sum(1 for st in rec_map.values() if st == "ABSENT")
+            leave_days = sum(1 for st in rec_map.values() if st == "LEAVE")
             total_marked = present_days + absent_days
             rate = round((present_days / total_marked) * 100) if total_marked else None
             sun_present = sum(1 for d, st in rec_map.items() if d in sunday_date_set and st == "PRESENT")
@@ -862,6 +871,7 @@ def attendance_history():
                 "guardian_name": fam.get("guardian_name", ""),
                 "present_days": present_days,
                 "absent_days": absent_days,
+                "leave_days": leave_days,
                 "total_marked": total_marked,
                 "attendance_rate": rate,
                 "sunday_present": sun_present,
