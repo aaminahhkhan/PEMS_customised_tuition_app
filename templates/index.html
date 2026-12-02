@@ -2572,24 +2572,28 @@
 
     function buildFamilyLoginMessage(fam, specificPhone = null) {
       const portalUrl = `${window.location.origin}/parent`;
-      const guardian = fam.guardian_name || "Parent";
       const phones = parsePhoneNumbers(fam.guardian_phone);
       const phone = specificPhone || phones[0] || fam.guardian_phone || "";
       const password = fam.password || "123456";
-      const pin = fam.parent_pin || "1234";
       return [
-        `Assalam-o-Alaikum ${guardian},`,
+        `Assalam-o-Alaikum,`,
         ``,
-        `Welcome to *PEMS Academy Parent Portal*!`,
-        `Use these details to check daily attendance, quiz results, and fee updates:`,
+        `Welcome to the *PEMS Academy App*!`,
+        `Please log in and *install the app on your phone* so you can easily check daily attendance, quiz results, holiday notices, and fee updates.`,
         ``,
-        `Portal Link: ${portalUrl}`,
-        `Phone Number: ${phone}`,
-        `Password: ${password}`,
-        `Parent PIN (Kid Mode): ${pin}`,
+        `*App Link:* ${portalUrl}`,
+        `*Phone Number:* ${phone}`,
+        `*Password:* ${password}`,
         ``,
-        `Thank you,`,
-        `PEMS Academy`,
+        `*Important — Please Install the App on Your Phone:*`,
+        `1. Open the link above in Chrome (Android) or Safari (iPhone).`,
+        `2. Log in once with the phone number & password above (it will stay logged in).`,
+        `3. *Android:* Tap the 3 dots (⋮) at top right → *"Install app"* (or *"Add to Home screen"*).`,
+        `4. *iPhone:* Tap the *Share* icon at the bottom → *"Add to Home Screen"* → *"Add"*.`,
+        `5. Tap *Allow* on notifications so you never miss any academy updates.`,
+        ``,
+        `JazakAllah,`,
+        `*PEMS Academy*`,
       ].join("\n");
     }
 
@@ -2608,14 +2612,14 @@
       const dueAmt = Number(feeRow.balance_due ?? feeRow.base_fee) || 0;
       const onlineAmt = dueAmt + (Number(feeRow.online_surcharge) || 0);
       const msg = [
-        `Assalam-o-Alaikum ${feeRow.guardian_name || "Parent"},`,
+        `Assalam-o-Alaikum,`,
         ``,
         `This is a gentle reminder for *PEMS Academy* monthly tuition fee (Due Date: ${formatOrdinalDay(feeRow.custom_due_day || feeRow.due_day || 5)}):`,
         `• Cash in Hand: Rs. ${dueAmt}`,
         `• JazzCash / EasyPaisa: Rs. ${onlineAmt}`,
         ``,
-        `You can also view details in the Parent Portal: ${window.location.origin}/parent`,
-        `Thank you, PEMS Academy`,
+        `You can also view details in the PEMS Academy App: ${window.location.origin}/parent`,
+        `JazakAllah, PEMS Academy`,
       ].join("\n");
       return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
     }
