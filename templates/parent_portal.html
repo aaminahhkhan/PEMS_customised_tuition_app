@@ -20,6 +20,24 @@
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 480px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
     .child-tab.active { background-color: #2563eb; color: #ffffff; font-weight: 700; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2); }
+    @keyframes gentleFloatGlow {
+      0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); }
+      50% { transform: translateY(-3px) scale(1.06); box-shadow: 0 6px 14px -2px rgba(37, 99, 235, 0.45), 0 0 0 6px rgba(255, 255, 255, 0); }
+    }
+    @keyframes gentleIndigoPulse {
+      0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.45); }
+      50% { transform: translateY(-3px) scale(1.06); box-shadow: 0 6px 14px -2px rgba(79, 70, 229, 0.45), 0 0 0 6px rgba(79, 70, 229, 0); }
+    }
+    @keyframes slowBellRing {
+      0%, 60%, 100% { transform: rotate(0deg); }
+      68% { transform: rotate(14deg); }
+      76% { transform: rotate(-12deg); }
+      84% { transform: rotate(8deg); }
+      92% { transform: rotate(-5deg); }
+    }
+    .cta-install-anim { animation: gentleFloatGlow 2.4s ease-in-out infinite; }
+    .cta-allow-anim { animation: gentleIndigoPulse 2.6s ease-in-out infinite; }
+    .bell-wiggle { animation: slowBellRing 3.4s ease-in-out infinite; transform-origin: top center; }
   </style>
 </head>
 <body class="text-slate-800">
@@ -115,24 +133,24 @@
               <p id="pwa-install-subtitle" class="text-[11px] text-blue-100 leading-snug">Phone ki home screen par 1 tap mein install karein.</p>
             </div>
           </div>
-          <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="px-3.5 py-1.5 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-lg shrink-0 shadow-sm">
-            Install
+          <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="cta-install-anim px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+            <i class="fa-solid fa-download text-[11px]"></i> <span>Install</span>
           </button>
         </div>
 
         <!-- PUSH NOTIFICATION OPT-IN BANNER -->
-        <div id="push-optin-banner" class="hidden bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+        <div id="push-optin-banner" class="hidden bg-indigo-50 border-2 border-indigo-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-              <i class="fa-solid fa-bell text-xs"></i>
+            <span class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <i class="fa-solid fa-bell text-sm bell-wiggle"></i>
             </span>
             <div>
               <p class="text-xs font-extrabold text-indigo-950">Academy Updates &amp; Results</p>
               <p class="text-[11px] text-indigo-700">Attendance, test results aur zaroori notices ke liye Allow karein.</p>
             </div>
           </div>
-          <button type="button" onclick="enableParentPushNotifications()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shrink-0 shadow-sm">
-            Enable
+          <button type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+            <i class="fa-solid fa-bell text-[11px]"></i> <span>Allow</span>
           </button>
         </div>
 
