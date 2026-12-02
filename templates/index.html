@@ -1330,8 +1330,24 @@
 
     async function saveAttendance() {
       const dateStr = document.getElementById("att-date-picker").value;
+      const q = (document.getElementById("att-search")?.value || "").trim().toLowerCase();
+      const cls = document.getElementById("att-class-filter")?.value || "ALL";
+      const isFiltered = Boolean(q) || cls !== "ALL";
+      const toSave = isFiltered
+        ? currentAttendanceList.filter(s => {
+            const matchesName = !q || `${s.name || ""} ${s.guardian_name || ""}`.toLowerCase().includes(q);
+            const matchesClass = cls === "ALL" || s.class_level === cls;
+            return matchesName && matchesClass;
+          })
+        : currentAttendanceList;
+
+      if (!toSave.length) {
+        alert("No students match the current filter to save.");
+        return;
+      }
+
       const payload = {
-        records: currentAttendanceList.map(s => ({ student_id: s.student_id, status: s.status }))
+        records: toSave.map(s => ({ student_id: s.student_id, status: s.status }))
       };
       try {
         const res = await fetch(`/api/attendance?date=${dateStr}`, {
@@ -1340,8 +1356,9 @@
           body: JSON.stringify(payload)
         });
         if (res.ok) {
-          pendingAttendanceStatuses.clear();
-          alert("Attendance saved successfully!");
+          toSave.forEach(s => pendingAttendanceStatuses.delete(s.student_id));
+          const scopeText = cls !== "ALL" ? `${cls} (${toSave.length} students)` : `${toSave.length} students`;
+          alert(`Attendance saved for ${scopeText}! Other classes were not changed.`);
           await Promise.all([
             loadStats(),
             loadAttendance(dateStr)
