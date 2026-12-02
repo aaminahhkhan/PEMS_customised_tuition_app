@@ -1270,9 +1270,9 @@ def handle_announcements():
         created["push_sent"] = push_sent
         return jsonify(created), 201
 
-    r = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc", headers=headers)
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc", headers=headers)
     if r.ok:
-        return jsonify(r.json())
+        return jsonify([a for a in r.json() if a.get("target_class") != SYS_STORE_CLASS])
     return jsonify([]), r.status_code
 
 
@@ -1594,8 +1594,8 @@ def parent_login():
     days_overdue = (date.today().day - due_day) if is_overdue else 0
 
     # Get announcements
-    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=10", headers=headers)
-    announcements = r_ann.json() if r_ann.ok else []
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=10", headers=headers)
+    announcements = [a for a in (r_ann.json() if r_ann.ok else []) if a.get("target_class") != SYS_STORE_CLASS]
 
     # Record parent login activity for Admin dashboard tracking
     try:
@@ -1711,8 +1711,8 @@ def student_details(student_id):
     scores = r_scores.json() if r_scores.ok else []
 
     # Targeted announcements (All + multi-class match for student's class)
-    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=30", headers=headers)
-    raw_ann = r_ann.json() if r_ann.ok else []
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=30", headers=headers)
+    raw_ann = [a for a in (r_ann.json() if r_ann.ok else []) if a.get("target_class") != SYS_STORE_CLASS]
     stu_cls = (student.get("class_level") or "").strip()
     announcements = [
         a for a in raw_ann
@@ -2099,6 +2099,63 @@ def service_worker():
 # ----------------- WEB PUSH NOTIFICATIONS (100% FREE VAPID) -----------------
 PUSH_SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "push_subscriptions.json")
 NOTIF_HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifications_history.json")
+SYS_STORE_CLASS = "__SYS_STORE__"
+
+
+def _supabase_kv_enabled():
+    return bool(SUPABASE_URL and SUPABASE_KEY and "example.supabase.co" not in SUPABASE_URL)
+
+
+def supabase_kv_get(key):
+    """Read a persistent JSON blob from Supabase (survives Render redeploys)."""
+    if not _supabase_kv_enabled():
+        return None
+    try:
+        r = requests.get(
+            f"{SUPABASE_URL}/rest/v1/announcements",
+            headers=get_headers(),
+            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id,message", "limit": "1"},
+            timeout=10,
+        )
+        if r.ok and r.json():
+            return json.loads(r.json()[0].get("message") or "null")
+    except Exception:
+        pass
+    return None
+
+
+def supabase_kv_set(key, value):
+    """Persist a JSON blob in Supabase (survives Render redeploys)."""
+    if not _supabase_kv_enabled():
+        return False
+    try:
+        headers = get_headers()
+        raw = json.dumps(value, ensure_ascii=False)
+        r = requests.get(
+            f"{SUPABASE_URL}/rest/v1/announcements",
+            headers=headers,
+            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id", "limit": "1"},
+            timeout=10,
+        )
+        if r.ok and r.json():
+            row_id = r.json()[0]["id"]
+            pr = requests.patch(
+                f"{SUPABASE_URL}/rest/v1/announcements",
+                headers=headers,
+                params={"id": f"eq.{row_id}"},
+                json={"message": raw},
+                timeout=10,
+            )
+            return pr.ok
+        pr = requests.post(
+            f"{SUPABASE_URL}/rest/v1/announcements",
+            headers=headers,
+            json={"title": key, "message": raw, "target_class": SYS_STORE_CLASS},
+            timeout=10,
+        )
+        return pr.ok
+    except Exception:
+        return False
 
 
 def load_notif_history():
@@ -2133,6 +2190,9 @@ def append_notif_history(family_id, title, body, kind="fee"):
 
 
 def load_push_subscriptions():
+    remote = supabase_kv_get("push_subscriptions")
+    if isinstance(remote, list):
+        return remote
     if not os.path.exists(PUSH_SUBS_FILE):
         return []
     try:
@@ -2144,8 +2204,12 @@ def load_push_subscriptions():
 
 
 def save_push_subscriptions(subs):
-    with open(PUSH_SUBS_FILE, "w", encoding="utf-8") as f:
-        json.dump(subs, f, ensure_ascii=False, indent=2)
+    supabase_kv_set("push_subscriptions", subs)
+    try:
+        with open(PUSH_SUBS_FILE, "w", encoding="utf-8") as f:
+            json.dump(subs, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee"):
@@ -2265,9 +2329,11 @@ def parent_notifications():
     kid_map = {k["id"]: k for k in kids if k.get("id")}
 
     # 3. Announcements for ALL or any of the family's classes
-    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=25", headers=headers)
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=25", headers=headers)
     if r_ann.ok:
         for a in r_ann.json():
+            if a.get("target_class") == SYS_STORE_CLASS:
+                continue
             t_raw = (a.get("target_class") or "ALL").strip()
             t_list = [c.strip() for c in t_raw.split(",")]
             if t_raw == "ALL" or any(c in kid_classes for c in t_list):
@@ -2389,6 +2455,9 @@ PARENT_ACTIVITY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 
 
 def load_parent_activity():
+    remote = supabase_kv_get("parent_activity")
+    if isinstance(remote, dict):
+        return remote
     if not os.path.exists(PARENT_ACTIVITY_FILE):
         return {}
     try:
@@ -2407,8 +2476,12 @@ def record_parent_login(family_id):
     entry["last_login_at"] = datetime.now(timezone.utc).isoformat()
     entry["login_count"] = int(entry.get("login_count") or 0) + 1
     data[family_id] = entry
-    with open(PARENT_ACTIVITY_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    supabase_kv_set("parent_activity", data)
+    try:
+        with open(PARENT_ACTIVITY_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except OSError:
+        pass
 
 
 def load_reminder_log():
