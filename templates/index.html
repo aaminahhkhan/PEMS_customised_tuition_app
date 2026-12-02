@@ -11,31 +11,33 @@
   <style>
     body { background-color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
     .tab-btn.active { border-bottom: 3px solid #2563eb; color: #1d4ed8; font-weight: 600; }
+    .mob-nav-btn.active { color: #2563eb; font-weight: 800; }
+    .mob-nav-btn.active i { transform: scale(1.1); }
   </style>
 </head>
 <body class="text-slate-800">
 
   <!-- TOP APP BAR -->
   <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center h-16">
-      <div class="flex items-center space-x-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-md">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex justify-between items-center h-14 sm:h-16">
+      <div class="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-lg sm:text-xl shadow-md">
           P
         </div>
-        <div>
-          <h1 class="text-xl font-bold text-slate-900 tracking-tight">PEMS ACADEMY</h1>
-          <p class="text-xs text-slate-500">Tuition & Family Management Portal</p>
+        <div class="truncate">
+          <h1 class="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight">PEMS ACADEMY</h1>
+          <p class="text-[11px] sm:text-xs text-slate-500 hidden sm:block">Tuition & Family Management Portal</p>
         </div>
       </div>
 
-      <div class="flex items-center space-x-3">
-        <a href="/parent" target="_blank" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center space-x-1.5 shadow-sm">
-          <i class="fa-solid fa-mobile-screen"></i> <span>Parent & Kid App</span>
+      <div class="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
+        <a href="/parent" target="_blank" title="Parent Portal" class="px-2.5 sm:px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center space-x-1.5 shadow-sm">
+          <i class="fa-solid fa-mobile-screen"></i> <span class="hidden md:inline">Parent & Kid App</span>
         </a>
-        <a href="/teacher" target="_blank" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center space-x-1.5 shadow-sm">
-          <i class="fa-solid fa-chalkboard-user"></i> <span>Teacher Portal</span>
+        <a href="/teacher" target="_blank" title="Teacher Portal" class="px-2.5 sm:px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center space-x-1.5 shadow-sm">
+          <i class="fa-solid fa-chalkboard-user"></i> <span class="hidden md:inline">Teacher Portal</span>
         </a>
-        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+        <span class="hidden lg:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
           <span class="w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
           Supabase Live
         </span>
@@ -45,35 +47,35 @@
       </div>
     </div>
 
-    <!-- QUICK STATS BAR -->
-    <div class="bg-slate-50 border-t border-slate-200 py-2.5 px-4 sm:px-8">
-      <div class="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-4 text-center sm:text-left">
-        <div class="flex items-center justify-center sm:justify-start space-x-2">
-          <i class="fa-solid fa-user-graduate text-blue-500"></i>
-          <span class="text-xs text-slate-500">Students:</span>
-          <span class="text-sm font-bold text-slate-800" id="stat-students">0</span>
+    <!-- QUICK STATS BAR (Desktop only to keep mobile screen spacious) -->
+    <div class="hidden md:block bg-slate-50 border-t border-slate-200 py-2.5 px-8">
+      <div class="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4 text-left">
+        <div class="flex items-center space-x-1.5 sm:space-x-2">
+          <i class="fa-solid fa-user-graduate text-blue-500 text-xs sm:text-sm"></i>
+          <span class="text-[11px] sm:text-xs text-slate-500">Students:</span>
+          <span class="text-xs sm:text-sm font-bold text-slate-800" id="stat-students">0</span>
         </div>
-        <div class="flex items-center justify-center sm:justify-start space-x-2">
-          <i class="fa-solid fa-users text-indigo-500"></i>
-          <span class="text-xs text-slate-500">Families:</span>
-          <span class="text-sm font-bold text-slate-800" id="stat-families">0</span>
+        <div class="flex items-center space-x-1.5 sm:space-x-2">
+          <i class="fa-solid fa-users text-indigo-500 text-xs sm:text-sm"></i>
+          <span class="text-[11px] sm:text-xs text-slate-500">Families:</span>
+          <span class="text-xs sm:text-sm font-bold text-slate-800" id="stat-families">0</span>
         </div>
-        <div class="flex items-center justify-center sm:justify-start space-x-2">
-          <i class="fa-solid fa-clipboard-check text-emerald-500"></i>
-          <span class="text-xs text-slate-500">Today Hall:</span>
-          <span class="text-sm font-bold text-emerald-700" id="stat-present">0 Present</span>
-          <span class="text-xs text-red-500" id="stat-absent">(0 Absent)</span>
+        <div class="flex items-center space-x-1.5 sm:space-x-2">
+          <i class="fa-solid fa-clipboard-check text-emerald-500 text-xs sm:text-sm"></i>
+          <span class="text-[11px] sm:text-xs text-slate-500 hidden sm:inline">Today Hall:</span>
+          <span class="text-xs sm:text-sm font-bold text-emerald-700" id="stat-present">0 Present</span>
+          <span class="text-[11px] sm:text-xs text-red-500" id="stat-absent">(0 Absent)</span>
         </div>
-        <div class="flex items-center justify-center sm:justify-start space-x-2">
-          <i class="fa-solid fa-triangle-exclamation text-rose-500"></i>
-          <span class="text-xs text-slate-500">Fee Defaulters:</span>
-          <span class="text-sm font-bold text-rose-600" id="stat-defaulters">0 Overdue</span>
+        <div class="flex items-center space-x-1.5 sm:space-x-2">
+          <i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs sm:text-sm"></i>
+          <span class="text-[11px] sm:text-xs text-slate-500 hidden sm:inline">Fee Defaulters:</span>
+          <span class="text-xs sm:text-sm font-bold text-rose-600" id="stat-defaulters">0 Overdue</span>
         </div>
       </div>
     </div>
 
-    <!-- NAVIGATION TABS -->
-    <nav class="max-w-7xl mx-auto px-4 sm:px-8 flex space-x-6 overflow-x-auto text-sm border-t border-slate-200">
+    <!-- DESKTOP NAVIGATION TABS -->
+    <nav class="hidden md:flex max-w-7xl mx-auto px-4 sm:px-8 space-x-6 overflow-x-auto text-sm border-t border-slate-200">
       <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active py-3 px-1 text-slate-600 hover:text-blue-600 transition flex items-center space-x-2">
         <i class="fa-solid fa-clipboard-user"></i> <span>Hall Attendance</span>
       </button>
@@ -99,7 +101,7 @@
   </header>
 
   <!-- MAIN CONTENT CONTAINER -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+  <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
 
     <!-- ==================== TAB 1: HALL ATTENDANCE ==================== -->
     <section id="tab-attendance" class="tab-content space-y-4">
@@ -167,8 +169,11 @@
           </select>
         </div>
 
-        <!-- Attendance List -->
-        <div class="overflow-x-auto">
+        <!-- Attendance List (Desktop Table + Mobile Cards) -->
+        <div id="attendance-mobile-cards" class="md:hidden space-y-2.5">
+          <p class="py-6 text-center text-slate-400 text-xs">Loading students...</p>
+        </div>
+        <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left text-sm border-collapse">
             <thead>
               <tr class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold border-y border-slate-200">
@@ -277,8 +282,8 @@
 
     <!-- ==================== TAB 3: FEE LEDGER & DEFAULTERS ==================== -->
     <section id="tab-fees" class="tab-content hidden">
-      <!-- Defaulters Banner if any -->
-      <div id="defaulters-alert-box" class="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800">
+      <!-- Defaulters Banner (auto-hidden when 0 overdue) -->
+      <div id="defaulters-alert-box" class="hidden mb-4 sm:mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800">
         <div class="flex items-center justify-between">
           <div class="flex items-center space-x-3">
             <span class="w-8 h-8 rounded-full bg-rose-200 flex items-center justify-center text-rose-700 font-bold">
@@ -313,35 +318,38 @@
       </div>
 
       <!-- Main Fee Table -->
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <div class="flex flex-wrap items-center gap-2.5">
-            <h3 class="text-base font-bold text-slate-900">Monthly Fee Ledger (<span id="ledger-month-title"></span>)</h3>
-            <input type="month" id="fee-month-picker" onchange="loadFees()" title="View Previous or Current Month" class="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 sm:p-6">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900 truncate">Fees (<span id="ledger-month-title"></span>)</h3>
+            <input type="month" id="fee-month-picker" onchange="loadFees()" title="View Previous or Current Month" class="border border-slate-300 bg-white rounded-lg px-2 py-1 text-[11px] sm:text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500">
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="sendFeePushReminder('', true)" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
-              <i class="fa-solid fa-bell"></i> <span>Push Fee Reminder (All Unpaid)</span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="sendFeePushReminder('', true)" title="Push Fee Reminder to All Unpaid" class="px-2.5 sm:px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+              <i class="fa-solid fa-bell"></i> <span class="hidden sm:inline">Push Fee Reminder (All Unpaid)</span><span class="sm:hidden">Notify All</span>
             </button>
-            <span class="text-xs bg-blue-50 text-blue-700 px-3 py-1 rounded-full font-semibold">
+            <span class="hidden sm:inline-flex text-xs bg-blue-50 text-blue-700 px-3 py-1 rounded-full font-semibold">
               Online Surcharge: +Rs. <span id="surcharge-tag">200</span>
             </span>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <input type="text" id="fee-search" oninput="renderFeesTable()" placeholder="Search family, student, or phone..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-56 sm:w-72 outline-none focus:ring-2 focus:ring-blue-500">
-            <select id="fee-status-filter" onchange="renderFeesTable()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="ALL">All (Unpaid First, Paid Below)</option>
-              <option value="UNPAID">Pending / Unpaid Only</option>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+            <input type="text" id="fee-search" oninput="renderFeesTable()" placeholder="Search name/phone..." class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs sm:w-64 outline-none focus:ring-2 focus:ring-blue-500">
+            <select id="fee-status-filter" onchange="renderFeesTable()" class="border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">All (Unpaid First)</option>
+              <option value="UNPAID">Pending Only</option>
               <option value="PAID">Paid Only</option>
             </select>
           </div>
-          <div id="fee-ledger-counts" class="flex flex-wrap items-center gap-2 text-xs font-bold"></div>
+          <div id="fee-ledger-counts" class="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs font-bold"></div>
         </div>
 
-        <div class="overflow-x-auto">
+        <div id="fees-mobile-cards" class="md:hidden space-y-3">
+          <p class="py-6 text-center text-slate-400 text-xs">Loading fee ledger...</p>
+        </div>
+        <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left text-sm">
             <thead>
               <tr class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold border-y border-slate-200">
@@ -366,31 +374,66 @@
     <section id="tab-announcements" class="tab-content hidden">
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- New Announcement Card -->
-        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 h-fit">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 h-fit">
           <h2 class="text-base font-bold text-slate-900 mb-1">Create Announcement</h2>
-          <p class="text-xs text-slate-500 mb-4">Send notices to all classes or target specific classes.</p>
+          <p class="text-xs text-slate-500 mb-4">Pick a ready-made template or write your own custom notice for all classes or any selected classes.</p>
+
+          <!-- Quick Editable Templates (Compact 1-Row Picker) -->
+          <div class="mb-3 space-y-2">
+            <div class="flex items-center gap-1.5">
+              <select id="ann-templates-select" onchange="onSelectAnnTemplate(this.value)" class="flex-1 border border-slate-300 bg-slate-50 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="">⚡ Quick Template (Optional)...</option>
+              </select>
+              <button type="button" onclick="editSelectedTemplate()" title="Edit Selected Template" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 text-xs font-bold transition">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" onclick="saveCurrentAsNewTemplate()" title="Save Current Message as New Template" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition">
+                <i class="fa-solid fa-bookmark"></i>
+              </button>
+            </div>
+            <div id="ann-template-edit-bar" class="hidden p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-indigo-900 text-[11px]">Editing Template</span>
+                <button type="button" onclick="cancelEditTemplate()" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <input type="text" id="ann-tpl-edit-label" maxlength="40" placeholder="Template name (e.g. Rainy Day Off)" class="w-full border border-indigo-200 bg-white rounded-lg px-2.5 py-1.5 text-xs outline-none">
+              <div class="flex gap-2">
+                <button type="button" onclick="saveEditedTemplate()" class="flex-1 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg">Save Template</button>
+                <button type="button" onclick="deleteEditingTemplate()" class="px-3 py-1.5 bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[11px] rounded-lg"><i class="fa-solid fa-trash"></i></button>
+              </div>
+            </div>
+          </div>
 
           <form id="announcement-form" onsubmit="submitAnnouncement(event)" class="space-y-4">
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Target Audience</label>
-              <select id="ann-target-class" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
-                <option value="ALL">🌐 All Classes (Entire Academy)</option>
-                <option value="Nursery">Nursery</option>
-                <option value="Prep">Prep</option>
-                <option value="Class 1">Class 1</option>
-                <option value="Class 2">Class 2</option>
-                <option value="Class 3">Class 3</option>
-                <option value="Class 4">Class 4</option>
-                <option value="Class 5">Class 5</option>
-                <option value="Class 6">Class 6</option>
-                <option value="Class 7">Class 7</option>
-                <option value="Class 8">Class 8</option>
-            <option value="Pre-9th">Pre-9th</option>
-                <option value="Class 9">Class 9 (9th)</option>
-                <option value="Class 10">Class 10 (10th)</option>
-                <option value="1st Year">1st Year (11th)</option>
-                <option value="2nd Year">2nd Year (12th)</option>
-              </select>
+              <label class="block text-xs font-semibold text-slate-700 mb-1.5">Target Audience (Who receives this?)</label>
+              <div class="grid grid-cols-2 gap-2 mb-2">
+                <label class="cursor-pointer">
+                  <input type="radio" name="ann-audience-mode" value="ALL" checked onchange="toggleAnnClassPicker()" class="peer hidden">
+                  <div class="py-2 px-2.5 text-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 peer-checked:bg-blue-600 peer-checked:text-white peer-checked:border-blue-600 transition">🌐 All Classes</div>
+                </label>
+                <label class="cursor-pointer">
+                  <input type="radio" name="ann-audience-mode" value="SELECTED" onchange="toggleAnnClassPicker()" class="peer hidden">
+                  <div class="py-2 px-2.5 text-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 peer-checked:bg-indigo-600 peer-checked:text-white peer-checked:border-indigo-600 transition">🎯 Select Classes</div>
+                </label>
+              </div>
+              <div id="ann-classes-picker" class="hidden p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-3 gap-1.5 text-[11px]">
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Nursery" class="accent-indigo-600"><span>Nursery</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Prep" class="accent-indigo-600"><span>Prep</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 1" class="accent-indigo-600"><span>Class 1</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 2" class="accent-indigo-600"><span>Class 2</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 3" class="accent-indigo-600"><span>Class 3</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 4" class="accent-indigo-600"><span>Class 4</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 5" class="accent-indigo-600"><span>Class 5</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 6" class="accent-indigo-600"><span>Class 6</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 7" class="accent-indigo-600"><span>Class 7</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 8" class="accent-indigo-600"><span>Class 8</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Pre-9th" class="accent-indigo-600"><span>Pre-9th</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 9" class="accent-indigo-600"><span>Class 9</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="Class 10" class="accent-indigo-600"><span>Class 10</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="1st Year" class="accent-indigo-600"><span>1st Year</span></label>
+                <label class="flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 cursor-pointer"><input type="checkbox" name="ann-class-cb" value="2nd Year" class="accent-indigo-600"><span>2nd Year</span></label>
+              </div>
             </div>
 
             <div>
@@ -400,19 +443,24 @@
 
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">Notice Message</label>
-              <textarea id="ann-message" required rows="4" placeholder="Write announcement details here..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+              <textarea id="ann-message" required rows="4" placeholder="Write your custom message here (or tap a quick template above)..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
             </div>
 
-            <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center space-x-1.5">
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" id="ann-send-push" checked class="w-4 h-4 accent-indigo-600">
+              <span>Also send Phone Push Notification to subscribed parents</span>
+            </label>
+
+            <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center space-x-1.5">
               <i class="fa-solid fa-paper-plane"></i> <span>Broadcast Announcement</span>
             </button>
           </form>
         </div>
 
         <!-- Announcements Feed -->
-        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6">
           <h2 class="text-base font-bold text-slate-900 mb-4">Published Notice Board</h2>
-          <div id="announcements-feed" class="space-y-4">
+          <div id="announcements-feed" class="space-y-3">
             <p class="text-xs text-slate-400">Loading notices...</p>
           </div>
         </div>
@@ -602,7 +650,10 @@
           </div>
         </div>
 
-        <div class="overflow-x-auto">
+        <div id="halls-mobile-cards" class="md:hidden space-y-2">
+          <p class="py-6 text-center text-slate-400 text-xs">Loading students...</p>
+        </div>
+        <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
               <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50">
@@ -648,7 +699,7 @@
               </div>
               <div>
                 <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Due Day</label>
-                <input type="number" id="new-due-day" min="1" max="31" value="10" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                <input type="number" id="new-due-day" min="1" max="31" value="5" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
               </div>
             </div>
           </div>
@@ -934,6 +985,60 @@
     </div>
   </div>
 
+  <!-- MOBILE BOTTOM NAVIGATION BAR -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+    <div class="grid grid-cols-6 h-16 text-[10px] font-semibold text-slate-500">
+      <button type="button" onclick="switchTab('attendance')" id="mob-btn-attendance" class="mob-nav-btn active flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-clipboard-user text-base"></i>
+        <span>Roll Call</span>
+      </button>
+      <button type="button" onclick="switchTab('fees')" id="mob-btn-fees" class="mob-nav-btn flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-receipt text-base"></i>
+        <span>Fees</span>
+      </button>
+      <button type="button" onclick="switchTab('families')" id="mob-btn-families" class="mob-nav-btn flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-people-roof text-base"></i>
+        <span>Families</span>
+      </button>
+      <button type="button" onclick="switchTab('halls')" id="mob-btn-halls" class="mob-nav-btn flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-building-columns text-base"></i>
+        <span>Halls</span>
+      </button>
+      <button type="button" onclick="switchTab('quizzes')" id="mob-btn-quizzes" class="mob-nav-btn flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-file-pen text-base"></i>
+        <span>Quizzes</span>
+      </button>
+      <button type="button" onclick="openMobileMoreMenu()" id="mob-btn-more" class="mob-nav-btn flex flex-col items-center justify-center gap-1 transition">
+        <i class="fa-solid fa-bars text-base"></i>
+        <span>More</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- MOBILE "MORE" BOTTOM SHEET -->
+  <div id="mobile-more-backdrop" onclick="closeMobileMoreMenu()" class="md:hidden fixed inset-0 bg-slate-900/40 z-50 hidden"></div>
+  <div id="mobile-more-sheet" class="md:hidden fixed inset-x-0 bottom-0 z-50 bg-white rounded-t-3xl shadow-2xl p-5 space-y-3 transform translate-y-full transition-transform duration-200">
+    <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-2"></div>
+    <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">More Admin Tools</h3>
+    <div class="grid grid-cols-2 gap-2.5">
+      <button type="button" onclick="switchTab('announcements')" class="p-3.5 rounded-2xl bg-blue-50 text-blue-800 text-left flex items-center gap-2.5 font-bold text-xs">
+        <i class="fa-solid fa-bullhorn text-base"></i><span>Announcements</span>
+      </button>
+      <button type="button" onclick="switchTab('settings')" class="p-3.5 rounded-2xl bg-slate-100 text-slate-800 text-left flex items-center gap-2.5 font-bold text-xs">
+        <i class="fa-solid fa-gear text-base"></i><span>Settings</span>
+      </button>
+      <a href="/teacher" target="_blank" class="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-left flex items-center gap-2.5 font-bold text-xs">
+        <i class="fa-solid fa-chalkboard-user text-base"></i><span>Teacher Portal</span>
+      </a>
+      <a href="/parent" target="_blank" class="p-3.5 rounded-2xl bg-indigo-50 text-indigo-800 text-left flex items-center gap-2.5 font-bold text-xs">
+        <i class="fa-solid fa-mobile-screen text-base"></i><span>Parent Portal</span>
+      </a>
+    </div>
+    <a href="/logout" class="w-full py-2.5 rounded-xl bg-rose-50 text-rose-700 font-bold text-xs flex items-center justify-center gap-1.5">
+      <i class="fa-solid fa-right-from-bracket"></i><span>Sign Out</span>
+    </a>
+  </div>
+
   <!-- FAMILY DETAIL DRAWER -->
   <div id="family-detail-backdrop" class="fixed inset-0 bg-slate-900/30 z-40 hidden" onclick="closeFamilyDrawer()"></div>
   <aside id="family-detail-drawer" class="fixed right-0 top-0 h-full w-full sm:w-[460px] bg-white z-50 shadow-2xl transform translate-x-full transition-transform duration-300 overflow-y-auto">
@@ -965,6 +1070,14 @@
       })[char]);
     }
 
+    function formatOrdinalDay(day) {
+      const n = Number(day) || 5;
+      const mod100 = n % 100;
+      if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+      const suf = ({ 1: "st", 2: "nd", 3: "rd" })[n % 10] || "th";
+      return `${n}${suf}`;
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
       // Set current date
       const today = new Date().toISOString().split("T")[0];
@@ -984,13 +1097,28 @@
       loadSettings();
     });
 
+    // Mobile More Sheet helpers
+    function openMobileMoreMenu() {
+      document.getElementById("mobile-more-backdrop")?.classList.remove("hidden");
+      document.getElementById("mobile-more-sheet")?.classList.remove("translate-y-full");
+    }
+    function closeMobileMoreMenu() {
+      document.getElementById("mobile-more-backdrop")?.classList.add("hidden");
+      document.getElementById("mobile-more-sheet")?.classList.add("translate-y-full");
+    }
+
     // Tab Switching
     function switchTab(tabId) {
+      closeMobileMoreMenu();
       document.querySelectorAll(".tab-content").forEach(el => el.classList.add("hidden"));
       document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+      document.querySelectorAll(".mob-nav-btn").forEach(el => el.classList.remove("active"));
       
       document.getElementById("tab-" + tabId).classList.remove("hidden");
-      document.getElementById("tab-btn-" + tabId).classList.add("active");
+      document.getElementById("tab-btn-" + tabId)?.classList.add("active");
+      const mobBtn = document.getElementById("mob-btn-" + tabId) || document.getElementById("mob-btn-more");
+      mobBtn?.classList.add("active");
+      window.scrollTo({ top: 0, behavior: "smooth" });
 
       if (tabId === "attendance") loadAttendance(document.getElementById("att-date-picker").value);
       if (tabId === "halls") loadHallsTab();
@@ -1065,6 +1193,7 @@
 
     function renderAttendanceTable(list) {
       const tbody = document.getElementById("attendance-tbody");
+      const mobEl = document.getElementById("attendance-mobile-cards");
       if (list.length === 0) {
         const selectedDate = document.getElementById("att-date-picker").value;
         const isSunday = selectedDate && new Date(`${selectedDate}T00:00:00`).getDay() === 0;
@@ -1072,8 +1201,10 @@
           ? "No students are scheduled for this Sunday. Configure an opening in Settings if needed."
           : "No active students match this attendance view.";
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">${message}</td></tr>`;
+        if (mobEl) mobEl.innerHTML = `<p class="py-6 text-center text-slate-400 text-xs">${message}</p>`;
         return;
       }
+      const mobCards = [];
       tbody.innerHTML = list.map(item => {
         const isPresent = item.status === "PRESENT";
         const waPhones = parsePhoneNumbers(item.guardian_phone);
@@ -1084,6 +1215,22 @@
           const label = waPhones.length > 1 ? `Alert #${idx + 1}` : "Send Alert";
           return `<a href="https://wa.me/${waNum}?text=${waText}" target="_blank" rel="noopener" title="WhatsApp ${escapeHtml(ph)}" class="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg shadow-sm transition"><i class="fa-brands fa-whatsapp"></i> <span>${label}</span></a>`;
         }).filter(Boolean).join(" ");
+
+        mobCards.push(`
+          <div class="p-3 rounded-xl border ${isPresent ? "border-slate-200 bg-white" : "border-rose-200 bg-rose-50/40"} shadow-sm space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-sm font-bold text-slate-900 truncate">${escapeHtml(item.name)}</p>
+                <p class="text-[11px] text-slate-500">${escapeHtml(item.class_level)} · ${escapeHtml(item.hall_name || "Hall 1")}</p>
+              </div>
+              <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
+                <button type="button" onclick="toggleAttendanceStatus('${item.student_id}', 'PRESENT')" class="px-3 py-1.5 rounded-md text-xs font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">Present</button>
+                <button type="button" onclick="toggleAttendanceStatus('${item.student_id}', 'ABSENT')" class="px-3 py-1.5 rounded-md text-xs font-bold transition ${!isPresent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">Absent</button>
+              </div>
+            </div>
+            ${!isPresent && waButtonsHtml ? `<div class="pt-1.5 border-t border-rose-100 flex flex-wrap items-center justify-between gap-2"><span class="text-[11px] text-slate-500 truncate">${escapeHtml(item.guardian_name || "")}</span><div class="flex flex-wrap gap-1">${waButtonsHtml}</div></div>` : ""}
+          </div>
+        `);
 
         return `
           <tr class="hover:bg-slate-50 transition">
@@ -1102,6 +1249,7 @@
           </tr>
         `;
       }).join("");
+      if (mobEl) mobEl.innerHTML = mobCards.join("");
     }
 
     function toggleAttendanceStatus(studentId, newStatus) {
@@ -1232,19 +1380,25 @@
       container.innerHTML = families.map(fam => {
         const kids = fam.students || [];
         return `
-          <div class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap md:flex-nowrap items-center gap-3 shadow-sm">
-            <div class="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">${escapeHtml((fam.guardian_name || "F").charAt(0).toUpperCase())}</div>
-            <div class="min-w-0 flex-1">
-              <h3 class="text-sm font-bold text-slate-900 truncate">${escapeHtml(fam.guardian_name)}</h3>
-              <p class="text-xs text-slate-500 truncate">${escapeHtml(fam.guardian_phone || "No phone")}</p>
+          <div class="w-full bg-white border border-slate-200 rounded-xl px-3.5 sm:px-4 py-3 flex flex-col md:flex-row md:items-center gap-2.5 md:gap-3 shadow-sm">
+            <div class="flex items-center gap-3 min-w-0 md:flex-1">
+              <div class="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">${escapeHtml((fam.guardian_name || "F").charAt(0).toUpperCase())}</div>
+              <div class="min-w-0 flex-1">
+                <h3 class="text-sm font-bold text-slate-900 break-words leading-snug">${escapeHtml(fam.guardian_name)}</h3>
+                <p class="text-xs text-slate-500 break-all">${escapeHtml(fam.guardian_phone || "No phone")}</p>
+              </div>
             </div>
-            <span class="min-w-20 text-xs text-slate-600"><b>${kids.length}</b> ${kids.length === 1 ? "student" : "students"}</span>
-            <span class="min-w-24 text-xs font-bold text-indigo-700">Rs. ${Number(fam.custom_monthly_fee) || 0} / month</span>
-            <span class="min-w-16 text-xs font-semibold text-amber-700">Due ${Number(fam.custom_due_day) || 10}</span>
-            <div class="flex gap-2">
-              ${fam.guardian_phone ? `<a href="${buildFamilyLoginWhatsAppUrl(fam)}" target="_blank" rel="noopener" title="Send Parent Portal Login on WhatsApp" class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span class="hidden sm:inline">Send Login</span></a>` : ""}
-              <button type="button" onclick="openFamilyDetailsDrawer('${fam.id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-xs font-bold rounded-lg">View</button>
-              <button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
+            <div class="flex flex-wrap items-center justify-between md:justify-end gap-2 pt-1.5 md:pt-0 border-t border-slate-100 md:border-t-0">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <span class="text-slate-600"><b>${kids.length}</b> ${kids.length === 1 ? "student" : "students"}</span>
+                <span class="font-bold text-indigo-700">Rs. ${Number(fam.custom_monthly_fee) || 0}</span>
+                <span class="font-semibold text-amber-700">Due ${formatOrdinalDay(fam.custom_due_day || 5)}</span>
+              </div>
+              <div class="flex gap-1.5 sm:gap-2">
+                ${fam.guardian_phone ? `<a href="${buildFamilyLoginWhatsAppUrl(fam)}" target="_blank" rel="noopener" title="Send Parent Portal Login on WhatsApp" class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span class="hidden sm:inline">Send Login</span></a>` : ""}
+                <button type="button" onclick="openFamilyDetailsDrawer('${fam.id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-xs font-bold rounded-lg">View</button>
+                <button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
+              </div>
             </div>
           </div>
         `;
@@ -1557,13 +1711,15 @@
         const defaulters = data.defaulters || [];
         const fees = currentFeesList;
         const defTbody = document.getElementById("defaulters-tbody");
+        const defBox = document.getElementById("defaulters-alert-box");
+        if (defBox) defBox.classList.toggle("hidden", defaulters.length === 0);
         document.getElementById("defaulter-badge").innerText = `${defaulters.length} Families`;
         defTbody.innerHTML = defaulters.length
           ? defaulters.map(d => `
             <tr class="hover:bg-rose-100/50">
               <td class="py-2.5 px-2 font-bold">${escapeHtml(d.guardian_name)}<br><span class="text-slate-500 font-normal">${escapeHtml(d.guardian_phone || "")}</span></td>
               <td class="py-2.5 px-2">${(d.kids || []).map(escapeHtml).join("<br>")}</td>
-              <td class="py-2.5 px-2 font-semibold">${d.due_day}th</td>
+              <td class="py-2.5 px-2 font-semibold">${formatOrdinalDay(d.due_day)}</td>
               <td class="py-2.5 px-2 font-bold text-rose-700">${d.days_overdue} days late</td>
               <td class="py-2.5 px-2 font-bold">Rs. ${d.base_fee}</td>
               <td class="py-2.5 px-2 font-bold text-indigo-700">Rs. ${d.online_fee}</td>
@@ -1622,7 +1778,7 @@
           <tr class="${rowBg}">
             <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(f.guardian_name)}<br><span class="text-xs text-slate-400 font-normal">${escapeHtml(f.guardian_phone || "")}</span></td>
             <td class="py-3 px-4 text-xs">${(f.kids || []).map(escapeHtml).join("<br>")}</td>
-            <td class="py-3 px-4 font-semibold">${f.due_day}th</td>
+            <td class="py-3 px-4 font-semibold">${formatOrdinalDay(f.due_day)}</td>
             <td class="py-3 px-4 font-bold">Rs. ${f.base_fee}</td>
             <td class="py-3 px-4 font-bold text-indigo-700">Rs. ${f.online_fee}</td>
             <td class="py-3 px-4"><span class="px-2 py-1 rounded text-xs font-bold ${statusClass}">${escapeHtml(f.status.replaceAll("_", " "))}</span>${f.payment_method ? `<div class="text-[10px] text-slate-400 mt-1">${escapeHtml(f.payment_method)}</div>` : ""}</td>
@@ -1647,26 +1803,86 @@
           </tr>`;
       };
 
+      const mobFeesEl = document.getElementById("fees-mobile-cards");
       if (!matching.length) {
         feeTbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400">No matching families found.</td></tr>`;
+        if (mobFeesEl) mobFeesEl.innerHTML = `<p class="py-6 text-center text-slate-400 text-xs">No matching families found.</p>`;
         return;
       }
 
+      const buildMobileFeeCard = (f, isPaidSection) => {
+        const statusClass = f.status === "PAID"
+          ? "bg-emerald-100 text-emerald-800"
+          : f.status === "PARTIALLY_PAID"
+            ? "bg-indigo-100 text-indigo-800"
+            : "bg-amber-100 text-amber-800";
+        return `
+          <div class="p-3.5 rounded-2xl border ${isPaidSection ? "border-emerald-200 bg-emerald-50/40" : "border-slate-200 bg-white"} shadow-sm space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-sm font-extrabold text-slate-900 truncate">${escapeHtml(f.guardian_name)}</p>
+                <p class="text-[11px] text-slate-400 truncate">${escapeHtml(f.guardian_phone || "")}</p>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${statusClass}">${escapeHtml(f.status.replaceAll("_", " "))}</span>
+            </div>
+            <p class="text-[11px] text-slate-600">${(f.kids || []).map(escapeHtml).join(" · ")}</p>
+            <div class="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+              <span>Due: <b>${formatOrdinalDay(f.due_day)}</b></span>
+              <span>Fee: <b>Rs. ${f.base_fee}</b></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="fee-mob-method-${f.family_id}" class="flex-1 border border-slate-300 bg-white rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700">
+                <option value="CASH" ${f.payment_method === "CASH" ? "selected" : ""}>Cash</option>
+                <option value="JAZZCASH" ${f.payment_method === "JAZZCASH" ? "selected" : ""}>JazzCash</option>
+                <option value="EASYPAISA" ${f.payment_method === "EASYPAISA" ? "selected" : ""}>EasyPaisa</option>
+              </select>
+              <label class="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border cursor-pointer select-none text-xs font-bold ${f.status === "PAID" ? "bg-emerald-100 border-emerald-400 text-emerald-900" : "bg-white border-slate-300 text-slate-800"}">
+                <input type="checkbox" ${f.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${f.family_id}', '', this, 'fee-mob-method-${f.family_id}')" class="w-4 h-4 accent-emerald-600">
+                <span>${f.status === "PAID" ? "Paid ✓" : "Mark Paid"}</span>
+              </label>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-100 text-xs">
+              ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" onclick="sendFeePushReminder('${f.family_id}', false)" class="px-2.5 py-1 text-indigo-700 bg-indigo-50 rounded-lg font-bold"><i class="fa-solid fa-bell mr-1"></i>Notify</button>` : ""}
+              ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" class="px-2.5 py-1 text-emerald-700 bg-emerald-50 rounded-lg font-bold"><i class="fa-brands fa-whatsapp mr-1"></i>WhatsApp</a>` : ""}
+              <button type="button" onclick="openEditFamilyModal('${f.family_id}')" class="px-2.5 py-1 text-slate-600 bg-slate-100 rounded-lg font-bold"><i class="fa-solid fa-pen mr-1"></i>Edit</button>
+            </div>
+          </div>`;
+      };
+
       let html = "";
+      let mobHtml = "";
       if (unpaidList.length) {
         html += `<tr class="bg-amber-50/80"><td colspan="7" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-amber-900"><i class="fa-regular fa-clock mr-1.5"></i>Pending / Unpaid (${unpaidList.length})</td></tr>`;
         html += unpaidList.map(f => buildRow(f, false)).join("");
+        mobHtml += `<div class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-extrabold uppercase tracking-wider"><i class="fa-regular fa-clock mr-1.5"></i>Pending / Unpaid (${unpaidList.length})</div>`;
+        mobHtml += unpaidList.map(f => buildMobileFeeCard(f, false)).join("");
       }
       if (paidList.length) {
         html += `<tr class="bg-emerald-100/80"><td colspan="7" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-emerald-900"><i class="fa-solid fa-circle-check mr-1.5"></i>Paid Families (${paidList.length})</td></tr>`;
         html += paidList.map(f => buildRow(f, true)).join("");
+        mobHtml += `<div class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-extrabold uppercase tracking-wider mt-4"><i class="fa-solid fa-circle-check mr-1.5"></i>Paid Families (${paidList.length})</div>`;
+        mobHtml += paidList.map(f => buildMobileFeeCard(f, true)).join("");
       }
       feeTbody.innerHTML = html;
+      if (mobFeesEl) mobFeesEl.innerHTML = mobHtml;
     }
 
     async function toggleFeePaid(familyId, studentId, checkbox, methodSelectId) {
       const desiredPaid = checkbox.checked;
+      const paymentMethod = document.getElementById(methodSelectId)?.value || "CASH";
       checkbox.disabled = true;
+
+      // Optimistic instant UI update for family-level ticks so it moves immediately (0ms lag!)
+      const feeRow = !studentId ? currentFeesList.find(item => item.family_id === familyId) : null;
+      const prevSnapshot = feeRow ? { ...feeRow } : null;
+      if (feeRow) {
+        feeRow.status = desiredPaid ? "PAID" : "PENDING";
+        feeRow.payment_method = desiredPaid ? paymentMethod : null;
+        feeRow.amount_paid = desiredPaid ? feeRow.base_fee : 0;
+        feeRow.balance_due = desiredPaid ? 0 : feeRow.base_fee;
+        renderFeesTable();
+      }
+
       try {
         const response = await fetch("/api/fees/mark-paid", {
           method: "POST",
@@ -1675,45 +1891,196 @@
             family_id: familyId,
             student_id: studentId || null,
             is_paid: desiredPaid,
-            payment_method: document.getElementById(methodSelectId).value,
+            payment_method: paymentMethod,
             month: document.getElementById("fee-month-picker")?.value || ""
           })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not update fee payment.");
-        await loadFees();
-        if (openFamilyDrawerId === familyId) openFamilyDetailsDrawer(familyId);
+        if (studentId || openFamilyDrawerId === familyId) {
+          await loadFees();
+          if (openFamilyDrawerId === familyId) openFamilyDetailsDrawer(familyId);
+        }
       } catch (error) {
-        checkbox.checked = !desiredPaid;
+        if (feeRow && prevSnapshot) {
+          Object.assign(feeRow, prevSnapshot);
+          renderFeesTable();
+        } else {
+          checkbox.checked = !desiredPaid;
+        }
         alert(error.message || "Could not update fee payment.");
       } finally {
         checkbox.disabled = false;
       }
     }
 
+    let currentAnnouncementTemplates = [];
+    let editingAnnTemplateId = null;
+
+    async function loadAnnouncementTemplates() {
+      try {
+        const res = await fetch("/api/announcement-templates");
+        if (!res.ok) return;
+        const data = await res.json();
+        currentAnnouncementTemplates = Array.isArray(data.templates) ? data.templates : [];
+        renderAnnouncementTemplates();
+      } catch (_) {}
+    }
+
+    function renderAnnouncementTemplates() {
+      const sel = document.getElementById("ann-templates-select");
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">⚡ Quick Template (Optional)...</option>` +
+        currentAnnouncementTemplates.map(tpl => `<option value="${escapeHtml(tpl.id)}">${escapeHtml(tpl.label)}</option>`).join("");
+      if (prev && currentAnnouncementTemplates.some(t => t.id === prev)) {
+        sel.value = prev;
+      }
+    }
+
+    function onSelectAnnTemplate(id) {
+      if (!id) return;
+      applyAnnouncementTemplate(id);
+    }
+
+    function editSelectedTemplate() {
+      const id = document.getElementById("ann-templates-select")?.value;
+      if (!id) {
+        alert("Select a template from the dropdown first to edit it.");
+        return;
+      }
+      startEditTemplate(id);
+    }
+
+    function applyAnnouncementTemplate(id) {
+      const tpl = currentAnnouncementTemplates.find(t => t.id === id);
+      if (!tpl) return;
+      document.getElementById("ann-title").value = tpl.title;
+      document.getElementById("ann-message").value = tpl.message;
+    }
+
+    function startEditTemplate(id) {
+      const tpl = currentAnnouncementTemplates.find(t => t.id === id);
+      if (!tpl) return;
+      editingAnnTemplateId = id;
+      document.getElementById("ann-tpl-edit-label").value = tpl.label;
+      document.getElementById("ann-title").value = tpl.title;
+      document.getElementById("ann-message").value = tpl.message;
+      document.getElementById("ann-template-edit-bar")?.classList.remove("hidden");
+      renderAnnouncementTemplates();
+    }
+
+    function cancelEditTemplate() {
+      editingAnnTemplateId = null;
+      document.getElementById("ann-template-edit-bar")?.classList.add("hidden");
+      renderAnnouncementTemplates();
+    }
+
+    async function saveEditedTemplate() {
+      if (!editingAnnTemplateId) return;
+      const label = document.getElementById("ann-tpl-edit-label").value.trim();
+      const title = document.getElementById("ann-title").value.trim();
+      const message = document.getElementById("ann-message").value.trim();
+      if (!label || !title || !message) {
+        alert("Fill in Label, Headline, and Message first.");
+        return;
+      }
+      const res = await fetch(`/api/announcement-templates/${editingAnnTemplateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label, title, message })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || "Could not save template."); return; }
+      currentAnnouncementTemplates = data.templates || currentAnnouncementTemplates;
+      cancelEditTemplate();
+      alert("Template updated & saved!");
+    }
+
+    async function deleteEditingTemplate() {
+      if (!editingAnnTemplateId) return;
+      if (!confirm("Delete this saved template?")) return;
+      const res = await fetch(`/api/announcement-templates/${editingAnnTemplateId}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || "Could not delete template."); return; }
+      currentAnnouncementTemplates = data.templates || [];
+      cancelEditTemplate();
+    }
+
+    async function saveCurrentAsNewTemplate() {
+      const title = document.getElementById("ann-title").value.trim();
+      const message = document.getElementById("ann-message").value.trim();
+      if (!title || !message) {
+        alert("Type a Headline and Message below first, then click Save Current.");
+        return;
+      }
+      const label = prompt("Enter a short button name for this template (e.g. 📢 Exam Schedule):", title.slice(0, 24));
+      if (!label || !label.trim()) return;
+      const res = await fetch("/api/announcement-templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: label.trim(), title, message })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || "Could not save template."); return; }
+      currentAnnouncementTemplates = data.templates || currentAnnouncementTemplates;
+      renderAnnouncementTemplates();
+      alert("New template saved!");
+    }
+
+    function toggleAnnClassPicker() {
+      const mode = document.querySelector('input[name="ann-audience-mode"]:checked')?.value || "ALL";
+      document.getElementById("ann-classes-picker")?.classList.toggle("hidden", mode !== "SELECTED");
+    }
+
     async function loadAnnouncements() {
+      loadAnnouncementTemplates();
       try {
         const res = await fetch("/api/announcements");
         if (!res.ok) throw new Error(`Announcements request failed (${res.status})`);
         const data = await res.json();
         const container = document.getElementById("announcements-feed");
         container.innerHTML = data.length ? data.map(a => `
-          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50">
-            <div class="flex justify-between gap-2"><b>${escapeHtml(a.title)}</b><span class="text-[10px] text-slate-400">${escapeHtml(a.target_class || "ALL")}</span></div>
-            <div class="text-xs text-slate-500 mt-1">${escapeHtml(a.message)}</div>
-          </div>`).join("") : '<p class="text-xs text-slate-400">No announcements.</p>';
+          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <b class="text-sm text-slate-900">${escapeHtml(a.title)}</b>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">${escapeHtml(a.target_class || "ALL")}</span>
+              </div>
+              <div class="text-xs text-slate-600 mt-1.5 whitespace-pre-line">${escapeHtml(a.message)}</div>
+            </div>
+            <button type="button" onclick="deleteAnnouncement('${a.id}')" title="Delete Notice" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg shrink-0">
+              <i class="fa-solid fa-trash text-xs"></i>
+            </button>
+          </div>`).join("") : '<p class="text-xs text-slate-400">No announcements published yet.</p>';
       } catch (e) {
         console.error("Error loading announcements", e);
       }
     }
 
+    async function deleteAnnouncement(annId) {
+      if (!confirm("Delete this announcement?")) return;
+      const res = await fetch(`/api/announcements/${annId}`, { method: "DELETE" });
+      if (res.ok) loadAnnouncements();
+      else alert("Could not delete announcement.");
+    }
+
     async function submitAnnouncement(event) {
       event.preventDefault();
+      const mode = document.querySelector('input[name="ann-audience-mode"]:checked')?.value || "ALL";
+      let targetClasses = ["ALL"];
+      if (mode === "SELECTED") {
+        targetClasses = Array.from(document.querySelectorAll('input[name="ann-class-cb"]:checked')).map(cb => cb.value);
+        if (!targetClasses.length) {
+          alert("Please select at least one class (or switch to All Classes).");
+          return;
+        }
+      }
       const payload = {
-       
-        title: document.getElementById("ann-title")?.value || "Announcement",
-        message: document.getElementById("ann-message")?.value || "",
-        target_class: document.getElementById("ann-target-class")?.value || "ALL"
+        title: document.getElementById("ann-title")?.value.trim() || "Announcement",
+        message: document.getElementById("ann-message")?.value.trim() || "",
+        target_classes: targetClasses,
+        send_push: Boolean(document.getElementById("ann-send-push")?.checked)
       };
       const res = await fetch("/api/announcements", {
         method: "POST",
@@ -1721,8 +2088,11 @@
         body: JSON.stringify(payload)
       });
       if (res.ok) {
-        alert("Announcement published!");
+        const created = await res.json().catch(() => ({}));
+        const pushNote = created.push_sent ? ` (${created.push_sent} phone push notification${created.push_sent === 1 ? "" : "s"} sent!)` : "";
+        alert(`Announcement published!${pushNote}`);
         document.getElementById("announcement-form")?.reset();
+        toggleAnnClassPicker();
         loadAnnouncements();
       } else {
         const data = await res.json().catch(() => ({}));
@@ -1982,12 +2352,18 @@
       document.getElementById("family-detail-content").innerHTML = `
         <div class="space-y-5">
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <div class="flex justify-between items-center mb-3"><h4 class="text-sm font-bold text-slate-900">Family Information</h4><button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen mr-1"></i>Edit Family</button></div>
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+              <h4 class="text-sm font-bold text-slate-900">Family Information</h4>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="openEditFamilyModal('${fam.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg"><i class="fa-solid fa-pen mr-1"></i>Edit</button>
+                <button type="button" onclick="deleteFamily('${fam.id}', '${escapeHtml(fam.guardian_name).replace(/'/g, "\\'")}')" title="Permanently Delete Family" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-lg"><i class="fa-solid fa-trash"></i></button>
+              </div>
+            </div>
             <dl class="grid grid-cols-2 gap-3 text-xs">
               <div><dt class="text-slate-400">Phone</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.guardian_phone || "-")}</dd></div>
               <div><dt class="text-slate-400">Address</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.address || "-")}</dd></div>
               <div><dt class="text-slate-400">Monthly Fee</dt><dd class="font-bold text-indigo-700">Rs. ${fam.custom_monthly_fee || 0}</dd></div>
-              <div><dt class="text-slate-400">Due Day</dt><dd class="font-bold text-slate-800">${fam.custom_due_day || 10}th</dd></div>
+              <div><dt class="text-slate-400">Due Day</dt><dd class="font-bold text-slate-800">${formatOrdinalDay(fam.custom_due_day || 5)}</dd></div>
               <div><dt class="text-slate-400">Family Password</dt><dd class="font-bold text-emerald-700">${escapeHtml(fam.password || "123456")}</dd></div>
               <div><dt class="text-slate-400">Parent PIN</dt><dd class="font-bold text-slate-800">${escapeHtml(fam.parent_pin || "1234")}</dd></div>
             </dl>
@@ -2039,10 +2415,11 @@
                         </label>
                       </div>
                     </div>` : ""}
-                  <div class="flex justify-end gap-2 mt-3">
-                    <button type="button" onclick="openAdminStudentCalendar('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${escapeHtml(k.class_level || "")}', '${escapeHtml(k.hall_name || "Hall 1")}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg"><i class="fa-regular fa-calendar-check mr-1"></i>Attendance</button>
-                    <button type="button" onclick="openEditStudentModal('${k.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
-                    <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="px-3 py-1.5 ${k.is_active === false ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-rose-50 text-rose-700 hover:bg-rose-100"} text-xs font-bold rounded-lg">${k.is_active === false ? "Reactivate" : "Archive"}</button>
+                  <div class="flex flex-wrap justify-end gap-1.5 mt-3">
+                    <button type="button" onclick="openAdminStudentCalendar('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${escapeHtml(k.class_level || "")}', '${escapeHtml(k.hall_name || "Hall 1")}')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg"><i class="fa-regular fa-calendar-check mr-1"></i>Attendance</button>
+                    <button type="button" onclick="openEditStudentModal('${k.id}')" class="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg">Edit</button>
+                    <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="px-2.5 py-1.5 ${k.is_active === false ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-amber-50 text-amber-700 hover:bg-amber-100"} text-xs font-bold rounded-lg">${k.is_active === false ? "Reactivate" : "Archive"}</button>
+                    <button type="button" onclick="deleteStudent('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${fam.id}')" title="Permanently Delete Student" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-lg"><i class="fa-solid fa-trash"></i></button>
                   </div>
                 </div>`;
               }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg">No students linked.</p>'}
@@ -2057,6 +2434,32 @@
       openFamilyDrawerId = null;
       document.getElementById("family-detail-backdrop").classList.add("hidden");
       document.getElementById("family-detail-drawer").classList.add("translate-x-full");
+    }
+
+    async function deleteStudent(studentId, studentName, familyId) {
+      if (!confirm(`Permanently delete student "${studentName}" (including their attendance & quiz marks)?`)) return;
+      try {
+        const res = await fetch(`/api/students/${studentId}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not delete student.");
+        await Promise.all([loadFamilies(), loadFees(), loadStats(), loadAttendance()]);
+        if (openFamilyDrawerId === familyId) openFamilyDetailsDrawer(familyId);
+      } catch (err) {
+        alert(err.message || "Could not delete student.");
+      }
+    }
+
+    async function deleteFamily(familyId, familyName) {
+      if (!confirm(`Permanently delete "${familyName}" and ALL students & fee records in this family?`)) return;
+      try {
+        const res = await fetch(`/api/families/${familyId}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not delete family.");
+        closeFamilyDrawer();
+        await Promise.all([loadFamilies(), loadFees(), loadStats(), loadAttendance()]);
+      } catch (err) {
+        alert(err.message || "Could not delete family.");
+      }
     }
 
     // ==================== ADMIN INDIVIDUAL STUDENT CALENDAR ====================
@@ -2199,7 +2602,7 @@
       const msg = [
         `Assalam-o-Alaikum ${feeRow.guardian_name || "Parent"},`,
         ``,
-        `This is a gentle reminder for *PEMS Academy* monthly tuition fee (Due Date: ${feeRow.custom_due_day || 10}th):`,
+        `This is a gentle reminder for *PEMS Academy* monthly tuition fee (Due Date: ${formatOrdinalDay(feeRow.custom_due_day || feeRow.due_day || 5)}):`,
         `• Cash in Hand: Rs. ${dueAmt}`,
         `• JazzCash / EasyPaisa: Rs. ${onlineAmt}`,
         ``,
@@ -2396,19 +2799,36 @@
 
     function renderHallDistributionTable() {
       const tbody = document.getElementById("halls-distribution-tbody");
+      const mobEl = document.getElementById("halls-mobile-cards");
       if (!tbody) return;
       const filtered = getFilteredHallStudents();
       if (!filtered.length) {
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">No active students match the current filter.</td></tr>`;
+        if (mobEl) mobEl.innerHTML = `<p class="py-6 text-center text-slate-400 text-xs">No active students match the current filter.</p>`;
         updateHallSelectionUI();
         return;
       }
 
+      const mobCards = [];
       tbody.innerHTML = filtered.map(s => {
         const checked = selectedHallStudentIds.has(s.id) ? "checked" : "";
         const options = currentHallsList.map(h =>
           `<option value="${escapeHtml(h)}" ${h === s.hall_name ? "selected" : ""}>${escapeHtml(h)}</option>`
         ).join("");
+        mobCards.push(`
+          <div class="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <input type="checkbox" ${checked} onchange="toggleHallStudentSelect('${s.id}', this.checked)" class="w-4 h-4 accent-indigo-600 rounded shrink-0">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(s.name)}</p>
+                <p class="text-[10px] text-slate-500 truncate">${escapeHtml(s.class_level)} · ${escapeHtml(s.guardian_name)}</p>
+              </div>
+            </div>
+            <select onchange="moveSingleStudentHall('${s.id}', this.value)" class="border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2 py-1.5 text-xs outline-none shrink-0">
+              ${options}
+            </select>
+          </div>
+        `);
         return `
           <tr class="hover:bg-slate-50 transition">
             <td class="py-2.5 px-3">
@@ -2426,6 +2846,7 @@
             </td>
           </tr>`;
       }).join("");
+      if (mobEl) mobEl.innerHTML = mobCards.join("");
       updateHallSelectionUI();
     }
 

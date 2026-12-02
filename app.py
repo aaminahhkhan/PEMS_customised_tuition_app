@@ -54,6 +54,15 @@ def _parse_teacher_accounts(raw: str) -> dict:
 TEACHER_ACCOUNTS = _parse_teacher_accounts(os.environ.get("TEACHER_ACCOUNTS", ""))
 
 
+def format_ordinal_day(day) -> str:
+    n = int(day or 5)
+    if 11 <= (n % 100) <= 13:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def get_headers():
     """Return Supabase auth headers with return=representation preference."""
     return {
@@ -1142,24 +1151,181 @@ def approve_online():
 def handle_announcements():
     headers = get_headers()
     if request.method == "POST":
-        data = request.json
-        class_level = data.get("target_class", "ALL")
-        if class_level != "ALL" and class_level not in CLASS_LEVELS:
-            return jsonify({"error": "Select a valid announcement class."}), 400
+        data = request.json or {}
+        raw_classes = data.get("target_classes")
+        if isinstance(raw_classes, list) and raw_classes:
+            cleaned = [str(c).strip() for c in raw_classes if str(c).strip()]
+            if "ALL" in cleaned:
+                target_list = ["ALL"]
+            else:
+                if any(c not in CLASS_LEVELS for c in cleaned):
+                    return jsonify({"error": "Select valid announcement classes."}), 400
+                target_list = sorted(set(cleaned), key=lambda c: CLASS_LEVELS.index(c))
+        else:
+            single = (data.get("target_class") or "ALL").strip()
+            if single != "ALL" and single not in CLASS_LEVELS:
+                return jsonify({"error": "Select a valid announcement class."}), 400
+            target_list = [single]
+
+        target_str = "ALL" if target_list == ["ALL"] else ", ".join(target_list)
+        title = (data.get("title") or "").strip()
+        message = (data.get("message") or "").strip()
+        if not title or not message:
+            return jsonify({"error": "Headline and message are required."}), 400
+
         payload = {
-            "title": data.get("title"),
-            "message": data.get("message"),
-            "target_class": class_level
+            "title": title,
+            "message": message,
+            "target_class": target_str,
         }
         r = requests.post(f"{SUPABASE_URL}/rest/v1/announcements", headers=headers, json=payload)
-        if r.ok:
-            return jsonify(r.json()[0]), 201
-        return jsonify({"error": r.text}), r.status_code
+        if not r.ok:
+            return jsonify({"error": r.text}), r.status_code
+
+        created = r.json()[0] if r.json() else payload
+        push_sent = 0
+        if data.get("send_push", True) and webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY:
+            subs = load_push_subscriptions()
+            if subs:
+                if target_str == "ALL":
+                    target_family_ids = {s.get("family_id") for s in subs if s.get("family_id")}
+                else:
+                    r_st = requests.get(
+                        f"{SUPABASE_URL}/rest/v1/students",
+                        headers=headers,
+                        params={"is_active": "eq.true", "select": "family_id,class_level"},
+                    )
+                    target_set = set(target_list)
+                    target_family_ids = {
+                        row["family_id"]
+                        for row in (r_st.json() if r_st.ok else [])
+                        if row.get("family_id") and row.get("class_level") in target_set
+                    }
+                for fid in target_family_ids:
+                    res = send_push_to_family(fid, f"PEMS Academy — {title}", message, url="/parent", tag=f"ann-{created.get('id', 'notice')}")
+                    push_sent += res.get("sent", 0)
+
+        created["push_sent"] = push_sent
+        return jsonify(created), 201
 
     r = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc", headers=headers)
     if r.ok:
         return jsonify(r.json())
     return jsonify([]), r.status_code
+
+
+@app.route("/api/announcements/<ann_id>", methods=["DELETE"])
+def delete_announcement(ann_id):
+    r = requests.delete(f"{SUPABASE_URL}/rest/v1/announcements", headers=get_headers(), params={"id": f"eq.{ann_id}"})
+    if r.ok:
+        return jsonify({"success": True, "deleted": ann_id})
+    return jsonify({"error": r.text}), r.status_code
+
+
+# ----------------- EDITABLE ANNOUNCEMENT TEMPLATES -----------------
+ANN_TEMPLATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "announcement_templates.json")
+DEFAULT_ANN_TEMPLATES = [
+    {
+        "id": "rain",
+        "label": "🌧️ Rainy Day Off",
+        "title": "Rainy Day — Academy Closed Today",
+        "message": "Assalam-o-Alaikum, due to heavy rain, PEMS Academy is closed today. Stay safe at home!",
+    },
+    {
+        "id": "off_today",
+        "label": "🏠 Academy Off Today",
+        "title": "Academy Closed Today",
+        "message": "Assalam-o-Alaikum, PEMS Academy is off today. Classes will resume as per normal schedule tomorrow.",
+    },
+    {
+        "id": "holiday",
+        "label": "🏫 Academy Off Tomorrow",
+        "title": "Holiday Notice — Academy Off Tomorrow",
+        "message": "Assalam-o-Alaikum, PEMS Academy will remain closed tomorrow. Classes will resume as per normal schedule.",
+    },
+    {
+        "id": "test",
+        "label": "📝 Test Reminder",
+        "title": "Class Test Reminder",
+        "message": "Assalam-o-Alaikum, there is an important class test tomorrow. Please ensure your child comes prepared and on time.",
+    },
+    {
+        "id": "timing",
+        "label": "⏰ Timing Change",
+        "title": "Academy Timing Update",
+        "message": "Assalam-o-Alaikum, please note that academy timings have been updated. Kindly send and pick up your child according to the new schedule.",
+    },
+    {
+        "id": "sunday",
+        "label": "☀️ Sunday Class",
+        "title": "Special Sunday Class",
+        "message": "Assalam-o-Alaikum, a special class is scheduled for this Sunday at PEMS Academy. Attendance is mandatory.",
+    },
+]
+
+
+def load_ann_templates():
+    if not os.path.exists(ANN_TEMPLATES_FILE):
+        return [dict(t) for t in DEFAULT_ANN_TEMPLATES]
+    try:
+        with open(ANN_TEMPLATES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list) and data:
+            return data
+    except (OSError, ValueError):
+        pass
+    return [dict(t) for t in DEFAULT_ANN_TEMPLATES]
+
+
+def save_ann_templates(templates):
+    with open(ANN_TEMPLATES_FILE, "w", encoding="utf-8") as f:
+        json.dump(templates, f, ensure_ascii=False, indent=2)
+
+
+@app.route("/api/announcement-templates", methods=["GET", "POST"])
+def handle_ann_templates():
+    templates = load_ann_templates()
+    if request.method == "GET":
+        return jsonify({"templates": templates})
+
+    data = request.json or {}
+    label = (data.get("label") or "").strip()
+    title = (data.get("title") or "").strip()
+    message = (data.get("message") or "").strip()
+    if not label or not title or not message:
+        return jsonify({"error": "Label, headline, and message are required."}), 400
+    new_tpl = {
+        "id": f"tpl-{secrets.token_hex(4)}",
+        "label": label[:40],
+        "title": title,
+        "message": message,
+    }
+    templates.append(new_tpl)
+    save_ann_templates(templates)
+    return jsonify({"template": new_tpl, "templates": templates}), 201
+
+
+@app.route("/api/announcement-templates/<tpl_id>", methods=["PATCH", "DELETE"])
+def modify_ann_template(tpl_id):
+    templates = load_ann_templates()
+    idx = next((i for i, t in enumerate(templates) if t.get("id") == tpl_id), None)
+    if idx is None:
+        return jsonify({"error": "Template not found."}), 404
+
+    if request.method == "DELETE":
+        templates.pop(idx)
+        save_ann_templates(templates)
+        return jsonify({"success": True, "templates": templates})
+
+    data = request.json or {}
+    label = (data.get("label") or templates[idx]["label"]).strip()
+    title = (data.get("title") or templates[idx]["title"]).strip()
+    message = (data.get("message") or templates[idx]["message"]).strip()
+    if not label or not title or not message:
+        return jsonify({"error": "Label, headline, and message are required."}), 400
+    templates[idx] = {"id": tpl_id, "label": label[:40], "title": title, "message": message}
+    save_ann_templates(templates)
+    return jsonify({"template": templates[idx], "templates": templates})
 
 # ----------------- QUIZZES & MARKS -----------------
 @app.route("/api/quizzes", methods=["GET", "POST"])
@@ -1476,9 +1642,15 @@ def student_details(student_id):
     r_scores = requests.get(f"{SUPABASE_URL}/rest/v1/quiz_scores?student_id=eq.{student_id}&select=*,quizzes(*)&order=created_at.desc", headers=headers)
     scores = r_scores.json() if r_scores.ok else []
 
-    # Targeted announcements (All + student's class)
-    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?or=(target_class.eq.ALL,target_class.eq.{student['class_level']})&order=created_at.desc&limit=10", headers=headers)
-    announcements = r_ann.json() if r_ann.ok else []
+    # Targeted announcements (All + multi-class match for student's class)
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=30", headers=headers)
+    raw_ann = r_ann.json() if r_ann.ok else []
+    stu_cls = (student.get("class_level") or "").strip()
+    announcements = [
+        a for a in raw_ann
+        if (a.get("target_class") or "ALL").strip() == "ALL"
+        or stu_cls in [c.strip() for c in str(a.get("target_class") or "").split(",")]
+    ][:10]
 
     return jsonify({
         "student": student,
@@ -1487,8 +1659,14 @@ def student_details(student_id):
         "announcements": announcements
     })
 
-@app.route("/api/families/<family_id>", methods=["PATCH"])
+@app.route("/api/families/<family_id>", methods=["PATCH", "DELETE"])
 def update_family(family_id):
+    if request.method == "DELETE":
+        r = requests.delete(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), params={"id": f"eq.{family_id}"})
+        if r.ok:
+            return jsonify({"success": True, "deleted": family_id})
+        return jsonify({"error": r.text}), r.status_code
+
     data = request.json or {}
     payload = {}
     if "guardian_name" in data:
@@ -1534,8 +1712,14 @@ def update_family(family_id):
         return jsonify({"error": "This guardian phone number is already used by another family."}), 409
     return jsonify({"error": r.text}), r.status_code
 
-@app.route("/api/students/<student_id>", methods=["PATCH"])
+@app.route("/api/students/<student_id>", methods=["PATCH", "DELETE"])
 def update_student(student_id):
+    if request.method == "DELETE":
+        r = requests.delete(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), params={"id": f"eq.{student_id}"})
+        if r.ok:
+            return jsonify({"success": True, "deleted": student_id})
+        return jsonify({"error": r.text}), r.status_code
+
     data = request.json or {}
     payload = {}
     allowed_fields = {
@@ -1846,6 +2030,38 @@ def service_worker():
 
 # ----------------- WEB PUSH NOTIFICATIONS (100% FREE VAPID) -----------------
 PUSH_SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "push_subscriptions.json")
+NOTIF_HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifications_history.json")
+
+
+def load_notif_history():
+    if not os.path.exists(NOTIF_HISTORY_FILE):
+        return []
+    try:
+        with open(NOTIF_HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def append_notif_history(family_id, title, body, kind="fee"):
+    if not family_id:
+        return
+    items = load_notif_history()
+    items.insert(0, {
+        "id": secrets.token_hex(8),
+        "family_id": family_id,
+        "kind": kind,
+        "title": title,
+        "body": body,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    # Keep last 400 notifications total
+    try:
+        with open(NOTIF_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(items[:400], f, ensure_ascii=False, indent=2)
+    except OSError:
+        logging.exception("Could not save notification history")
 
 
 def load_push_subscriptions():
@@ -1865,6 +2081,8 @@ def save_push_subscriptions(subs):
 
 
 def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee"):
+    kind = "announcement" if str(tag or "").startswith("ann-") else "fee"
+    append_notif_history(family_id, title, body, kind=kind)
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "no_subscription": 1}
     subs = load_push_subscriptions()
@@ -1934,6 +2152,87 @@ def push_subscribe():
     return jsonify({"success": True, "count": len([s for s in subs if s.get("family_id") == family_id])}), 201
 
 
+@app.route("/api/parent/notifications")
+def parent_notifications():
+    family_id = (request.args.get("family_id") or "").strip()
+    if not family_id:
+        return jsonify({"error": "family_id is required."}), 400
+
+    headers = get_headers()
+    results = []
+    seen_keys = set()
+
+    # 1. Direct family notifications (fee reminders & pushed announcements)
+    for item in load_notif_history():
+        if item.get("family_id") == family_id:
+            key = (item.get("kind"), item.get("title"), item.get("body"), str(item.get("created_at", ""))[:10])
+            if key not in seen_keys:
+                seen_keys.add(key)
+                results.append(item)
+
+    # 2. Fetch active students in this family to pull targeted announcements + recent absences
+    r_st = requests.get(
+        f"{SUPABASE_URL}/rest/v1/students",
+        headers=headers,
+        params={"family_id": f"eq.{family_id}", "is_active": "eq.true", "select": "id,name,class_level"},
+    )
+    kids = r_st.json() if r_st.ok else []
+    kid_classes = {k.get("class_level") for k in kids if k.get("class_level")}
+    kid_map = {k["id"]: k for k in kids if k.get("id")}
+
+    # 3. Announcements for ALL or any of the family's classes
+    r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=25", headers=headers)
+    if r_ann.ok:
+        for a in r_ann.json():
+            t_raw = (a.get("target_class") or "ALL").strip()
+            t_list = [c.strip() for c in t_raw.split(",")]
+            if t_raw == "ALL" or any(c in kid_classes for c in t_list):
+                title = f"PEMS Academy — {a.get('title', 'Announcement')}"
+                body = a.get("message", "")
+                created_at = a.get("created_at") or ""
+                key = ("announcement", title, body, str(created_at)[:10])
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    results.append({
+                        "id": f"ann-{a.get('id')}",
+                        "family_id": family_id,
+                        "kind": "announcement",
+                        "title": a.get("title", "Announcement"),
+                        "body": body,
+                        "created_at": created_at,
+                    })
+
+    # 4. Recent Absent alerts for the family's children (last 14 days)
+    if kid_map:
+        since_date = (date.today() - timedelta(days=14)).isoformat()
+        id_filter = ",".join(kid_map.keys())
+        r_abs = requests.get(
+            f"{SUPABASE_URL}/rest/v1/attendance",
+            headers=headers,
+            params={
+                "student_id": f"in.({id_filter})",
+                "status": "eq.ABSENT",
+                "attendance_date": f"gte.{since_date}",
+                "select": "id,student_id,attendance_date,created_at",
+                "order": "attendance_date.desc",
+            },
+        )
+        if r_abs.ok:
+            for row in r_abs.json():
+                stu = kid_map.get(row.get("student_id"), {})
+                results.append({
+                    "id": f"abs-{row.get('id')}",
+                    "family_id": family_id,
+                    "kind": "absent",
+                    "title": f"{stu.get('name', 'Student')} Marked Absent",
+                    "body": f"{stu.get('name', 'Student')} ({stu.get('class_level', '')}) was marked Absent on {row.get('attendance_date')}.",
+                    "created_at": row.get("created_at") or f"{row.get('attendance_date')}T12:00:00+00:00",
+                })
+
+    results.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return jsonify({"notifications": results[:30]})
+
+
 @app.route("/api/fees/send-reminder", methods=["POST"])
 def send_fee_push_reminder():
     data = request.json or {}
@@ -1983,7 +2282,7 @@ def send_fee_push_reminder():
         fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
         due_day = int(fam.get("custom_due_day") or 10)
         title = "PEMS Academy — Fee Reminder"
-        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {due_day}th. Please submit it on time."
+        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {format_ordinal_day(due_day)}. Please submit it on time."
         res = send_push_to_family(fam["id"], title, body, url="/parent", tag=f"fee-{current_month}")
         total_sent += res["sent"]
         total_failed += res["failed"]
@@ -2062,10 +2361,12 @@ def run_due_date_auto_reminders(today=None):
     for fam in r_fam.json():
         fid = fam.get("id")
         fee_amt = float(fam.get("custom_monthly_fee") or 0)
-        due_day = int(fam.get("custom_due_day") or 10)
+        due_day = int(fam.get("custom_due_day") or 5)
         if fee_amt <= 0 or fid in paid_family_ids:
             continue
-        if today.day < due_day:
+        # Start reminding 4 days early (e.g. 5th due date -> starts on 1st; 15th -> 11th)
+        reminder_start_day = max(1, due_day - 4)
+        if today.day < reminder_start_day:
             continue
         checked += 1
         if log_data.get(fid) == today_iso:
@@ -2073,7 +2374,7 @@ def run_due_date_auto_reminders(today=None):
             continue
 
         title = "PEMS Academy — Fee Reminder"
-        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due ({due_day}th). Please submit it."
+        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due on the {format_ordinal_day(due_day)}. Please submit it."
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}")
         if res["sent"] > 0:
             log_data[fid] = today_iso

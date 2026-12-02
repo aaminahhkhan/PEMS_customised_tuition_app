@@ -87,6 +87,11 @@
         </div>
 
         <div class="flex items-center space-x-2">
+          <!-- Notifications Bell -->
+          <button type="button" onclick="openParentNotifications()" title="Notifications History" class="relative p-2 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 transition">
+            <i class="fa-solid fa-bell text-sm"></i>
+            <span id="parent-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow">0</span>
+          </button>
           <!-- Switch to Student Mode Button -->
           <button onclick="openKidModeModal()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center space-x-1.5">
             <i class="fa-solid fa-child"></i> <span data-key="btn_student_mode">Student Mode</span>
@@ -341,6 +346,27 @@
       </div>
     </section>
 
+  </div>
+
+  <!-- MODAL: NOTIFICATIONS HISTORY -->
+  <div id="modal-parent-notifications" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full max-h-[82vh] flex flex-col overflow-hidden">
+      <div class="flex justify-between items-center p-4 border-b border-slate-100">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fa-solid fa-bell text-sm"></i></span>
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Notifications</h3>
+            <p class="text-[11px] text-slate-400">Fee reminders, notices &amp; attendance alerts</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('modal-parent-notifications')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="parent-notifications-list" class="p-4 overflow-y-auto space-y-2.5 flex-1">
+        <p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>
+      </div>
+    </div>
   </div>
 
   <!-- MODAL: SWITCH TO KID MODE SELECTOR -->
@@ -661,6 +687,78 @@
       return res.ok;
     }
 
+    let parentNotificationsList = [];
+
+    async function loadParentNotifications() {
+      const fid = currentFamilyData?.family?.id;
+      if (!fid) return;
+      try {
+        const res = await fetch(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        parentNotificationsList = Array.isArray(data.notifications) ? data.notifications : [];
+        updateParentNotifBadge();
+      } catch (_) {}
+    }
+
+    function updateParentNotifBadge() {
+      const badge = document.getElementById("parent-notif-badge");
+      const fid = currentFamilyData?.family?.id;
+      if (!badge || !fid) return;
+      const lastSeen = localStorage.getItem(`pems_notif_seen_${fid}`) || "";
+      const unread = parentNotificationsList.filter(n => !lastSeen || String(n.created_at || "") > lastSeen).length;
+      if (unread > 0) {
+        badge.innerText = unread > 9 ? "9+" : String(unread);
+        badge.classList.remove("hidden");
+      } else {
+        badge.classList.add("hidden");
+      }
+    }
+
+    async function openParentNotifications() {
+      const modal = document.getElementById("modal-parent-notifications");
+      const listEl = document.getElementById("parent-notifications-list");
+      modal.classList.remove("hidden");
+      listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>`;
+      await loadParentNotifications();
+
+      const fid = currentFamilyData?.family?.id;
+      if (fid && parentNotificationsList.length) {
+        localStorage.setItem(`pems_notif_seen_${fid}`, String(parentNotificationsList[0].created_at || new Date().toISOString()));
+        updateParentNotifBadge();
+      }
+
+      if (!parentNotificationsList.length) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No notifications yet.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = parentNotificationsList.map(n => {
+        const isFee = n.kind === "fee";
+        const isAbs = n.kind === "absent";
+        const iconWrap = isFee
+          ? "bg-amber-100 text-amber-700"
+          : isAbs
+            ? "bg-rose-100 text-rose-700"
+            : "bg-blue-100 text-blue-700";
+        const icon = isFee ? "fa-receipt" : isAbs ? "fa-user-xmark" : "fa-bullhorn";
+        const dateLabel = n.created_at ? new Date(n.created_at).toLocaleDateString("en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+        return `
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start gap-3">
+            <span class="w-8 h-8 rounded-lg ${iconWrap} flex items-center justify-center shrink-0 mt-0.5">
+              <i class="fa-solid ${icon} text-xs"></i>
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-start justify-between gap-2">
+                <p class="text-xs font-extrabold text-slate-900">${String(n.title || "").replace(/</g, "&lt;")}</p>
+                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${dateLabel}</span>
+              </div>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${String(n.body || "").replace(/</g, "&lt;")}</p>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
     async function enableParentPushNotifications() {
       try {
         const perm = await Notification.requestPermission();
@@ -687,6 +785,7 @@
       const fam = currentFamilyData.family;
       const fee = currentFamilyData.fee_info;
       checkPushNotificationBanner();
+      loadParentNotifications();
       const settings = currentFamilyData.settings;
       const students = currentFamilyData.students;
       const partialPayment = fee.status === "PARTIALLY_PAID";
@@ -697,7 +796,9 @@
       document.getElementById("fee-cash-amount").innerText = `Rs. ${amountDue}`;
       document.getElementById("fee-online-amount").innerText = `Rs. ${partialPayment ? amountDue + fee.online_surcharge : fee.online_fee}`;
       document.getElementById("fee-surcharge-tag").innerText = fee.online_surcharge;
-      document.getElementById("fee-due-day").innerText = `${fee.due_day}th of every month`;
+      const dNum = Number(fee.due_day) || 5;
+      const dSuf = (dNum % 100 >= 11 && dNum % 100 <= 13) ? "th" : (({ 1: "st", 2: "nd", 3: "rd" })[dNum % 10] || "th");
+      document.getElementById("fee-due-day").innerText = `${dNum}${dSuf} of every month`;
 
       updateFeeBadgeText();
 

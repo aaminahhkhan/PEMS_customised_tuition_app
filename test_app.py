@@ -745,26 +745,26 @@ class AcademyApiTests(unittest.TestCase):
                  patch.object(app, "webpush") as mock_push:
                 app.save_push_subscriptions([{"family_id": "fam-due15", "subscription": {"endpoint": "https://push.example/1"}}])
 
-                # Dec 1 (before 15th): should NOT send
+                # Dec 1 (before 11th, which is 4 days before 15th): should NOT send
                 r1 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 1))
                 self.assertEqual(r1["sent"], 0)
 
-                # Dec 15 (on due day): sends once
-                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 15))
+                # Dec 11 (4 days before 15th): sends once
+                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 11))
                 self.assertEqual(r2["sent"], 1)
 
-                # Dec 15 again same day: skipped (max 1/day)
-                r3 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 15))
+                # Dec 11 again same day: skipped (max 1/day)
+                r3 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 11))
                 self.assertEqual(r3["sent"], 0)
                 self.assertEqual(r3["skipped_already_sent"], 1)
 
-                # Dec 16 (still unpaid): sends again
-                r4 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 16))
+                # Dec 12 (still unpaid): sends again
+                r4 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 12))
                 self.assertEqual(r4["sent"], 1)
 
-                # Mark PAID -> Dec 17: stops sending
+                # Mark PAID -> Dec 13: stops sending
                 invoices_state["rows"] = [{"family_id": "fam-due15", "status": "PAID"}]
-                r5 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 17))
+                r5 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 13))
                 self.assertEqual(r5["sent"], 0)
                 self.assertEqual(mock_push.call_count, 2)
 
