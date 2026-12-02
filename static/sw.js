@@ -27,6 +27,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
+      icon: "/static/icon-192.png",
+      badge: "/static/favicon.png",
       tag: payload.tag || "pems-update",
       renotify: true,
       data: { url: payload.url || "/parent" }
