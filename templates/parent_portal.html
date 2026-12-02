@@ -648,7 +648,23 @@
       }
     }
 
-    function logout() {
+    async function logout() {
+      // Unsubscribe this device from push notifications so logged-out phones stop receiving alerts
+      try {
+        if ("serviceWorker" in navigator && "PushManager" in window) {
+          const reg = await navigator.serviceWorker.getRegistration("/sw.js") || await navigator.serviceWorker.ready;
+          const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+          if (sub) {
+            await fetch("/api/parent/push/unsubscribe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: sub.endpoint }),
+            }).catch(() => {});
+            await sub.unsubscribe().catch(() => {});
+          }
+        }
+      } catch (_) {}
+
       currentFamilyData = null;
       try { localStorage.removeItem(PARENT_AUTH_STORAGE_KEY); } catch (_) {}
       document.getElementById("view-parent-dashboard").classList.add("hidden");
