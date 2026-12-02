@@ -57,8 +57,23 @@
       </button>
     </div>
 
+    <!-- ==================== SPLASH LOADER (Shown instead of login for returning users) ==================== -->
+    <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+      <img src="/static/icon-192.png" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
+      <p class="text-sm font-extrabold text-slate-800 tracking-tight">PEMS ACADEMY</p>
+      <p class="text-xs text-slate-500">Opening your portal...</p>
+    </section>
+
     <!-- ==================== VIEW 1: PARENT LOGIN SCREEN ==================== -->
     <section id="view-login" class="flex-1 p-6 flex flex-col justify-between">
+      <script>
+        try {
+          if (localStorage.getItem("pems_parent_auth")) {
+            document.getElementById("view-login").classList.add("hidden");
+            document.getElementById("view-splash").classList.remove("hidden");
+          }
+        } catch (_) {}
+      </script>
       <div class="pt-6">
         <img src="/static/icon-192.png" alt="PEMS Academy" class="w-16 h-16 rounded-2xl border-2 border-[#e6decb] shadow-md mb-5 bg-[#f8f1e1]">
         <h1 class="text-2xl font-black text-slate-900 tracking-tight">PEMS ACADEMY</h1>
@@ -619,6 +634,7 @@
     }
 
     const PARENT_AUTH_STORAGE_KEY = "pems_parent_auth";
+    const PARENT_CACHE_STORAGE_KEY = "pems_parent_cache";
 
     // 1. SECURE ONE-TIME LOGIN (STAYS SIGNED IN ON DEVICE)
     async function handleParentLogin(e, savedCreds = null) {
@@ -633,21 +649,30 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ phone: phone, password: password })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
           currentFamilyData = data;
           try {
             localStorage.setItem(PARENT_AUTH_STORAGE_KEY, JSON.stringify({ phone, password }));
+            localStorage.setItem(PARENT_CACHE_STORAGE_KEY, JSON.stringify(data));
           } catch (_) {}
           document.getElementById("login-phone").value = phone;
           document.getElementById("login-password").value = password;
           showParentDashboard();
-        } else {
+        } else if (res.status === 401 || res.status === 404) {
           if (savedCreds) {
-            localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
+            try {
+              localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
+              localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
+            } catch (_) {}
+            document.getElementById("view-splash")?.classList.add("hidden");
+            document.getElementById("view-parent-dashboard")?.classList.add("hidden");
+            document.getElementById("view-login")?.classList.remove("hidden");
           } else {
             alert(data.error || "Ghalat details! Baraye meharbani check karein.");
           }
+        } else if (!savedCreds) {
+          alert(data.error || "Server busy hai, thori dair baad dubara try karein.");
         }
       } catch (err) {
         if (!savedCreds) alert("Server se rabta nahi ho saka.");
@@ -672,7 +697,11 @@
       } catch (_) {}
 
       currentFamilyData = null;
-      try { localStorage.removeItem(PARENT_AUTH_STORAGE_KEY); } catch (_) {}
+      try {
+        localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
+        localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
+      } catch (_) {}
+      document.getElementById("view-splash")?.classList.add("hidden");
       document.getElementById("view-parent-dashboard").classList.add("hidden");
       document.getElementById("view-kid-mode").classList.add("hidden");
       document.getElementById("view-login").classList.remove("hidden");
@@ -688,6 +717,18 @@
         if (raw) {
           const saved = JSON.parse(raw);
           if (saved && saved.phone && saved.password) {
+            // Render cached dashboard instantly (0ms) so Login screen NEVER flashes!
+            const cachedRaw = localStorage.getItem(PARENT_CACHE_STORAGE_KEY);
+            if (cachedRaw) {
+              try {
+                const cached = JSON.parse(cachedRaw);
+                if (cached && cached.family) {
+                  currentFamilyData = cached;
+                  showParentDashboard();
+                }
+              } catch (_) {}
+            }
+            // Quietly refresh fresh data in background
             handleParentLogin(null, saved);
           }
         }
@@ -835,6 +876,7 @@
 
     // 2. DASHBOARD DISPLAY
     function showParentDashboard() {
+      document.getElementById("view-splash")?.classList.add("hidden");
       document.getElementById("view-login").classList.add("hidden");
       document.getElementById("view-kid-mode").classList.add("hidden");
       document.getElementById("view-parent-dashboard").classList.remove("hidden");
