@@ -2114,7 +2114,7 @@ def supabase_kv_get(key):
         r = requests.get(
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=get_headers(),
-            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id,message", "limit": "1"},
+            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id,message", "order": "created_at.asc", "limit": "1"},
             timeout=10,
         )
         if r.ok and r.json():
@@ -2134,7 +2134,7 @@ def supabase_kv_set(key, value):
         r = requests.get(
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=headers,
-            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id", "limit": "1"},
+            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id", "order": "created_at.asc", "limit": "1"},
             timeout=10,
         )
         if r.ok and r.json():
