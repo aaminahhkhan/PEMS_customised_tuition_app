@@ -159,7 +159,7 @@
             <div class="flex justify-between items-center text-xs pt-1 border-t border-slate-200">
               <span class="text-indigo-900 font-semibold">
                 <i class="fa-solid fa-mobile-screen text-indigo-600 mr-1.5"></i> 
-                <span data-key="online_fee_label">Via JazzCash / EasyPaisa:</span>
+                <span data-key="online_fee_label">JazzCash:</span>
               </span>
               <span class="font-black text-indigo-700 text-sm" id="fee-online-amount">Rs. 0</span>
             </div>
@@ -178,23 +178,25 @@
           <!-- Online Payment Instructions & Submit TID -->
           <div class="border-t border-slate-100 pt-3 mt-3">
             <button onclick="togglePaymentDrawer()" class="w-full text-left flex justify-between items-center text-xs font-bold text-blue-600 hover:text-blue-700">
-              <span><i class="fa-solid fa-wallet mr-1"></i> <span data-key="pay_online_btn">Pay Online (JazzCash / EasyPaisa)</span></span>
+              <span><i class="fa-solid fa-wallet mr-1"></i> <span data-key="pay_online_btn">Pay Online (JazzCash)</span></span>
               <i id="payment-drawer-icon" class="fa-solid fa-chevron-down text-xs transition"></i>
             </button>
 
             <div id="payment-drawer" class="hidden mt-3 pt-3 border-t border-slate-100 space-y-3">
-              <!-- Account numbers -->
-              <div class="grid grid-cols-2 gap-2 text-xs">
-                <div class="bg-amber-50 p-2.5 rounded-xl border border-amber-200">
-                  <p class="font-bold text-amber-900">JazzCash</p>
-                  <p class="text-[11px] text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num">03001234567</p>
-                  <p class="text-[10px] text-amber-600 truncate" id="disp-jazzcash-title">PEMS ACADEMY</p>
-                  <button onclick="copyText('disp-jazzcash-num')" class="mt-1.5 text-[10px] font-bold text-amber-800 bg-amber-200/60 px-2 py-0.5 rounded flex items-center space-x-1">
+              <!-- Account numbers (JazzCash only for now) -->
+              <div class="grid grid-cols-1 gap-2 text-xs">
+                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-bold text-amber-900">JazzCash</p>
+                    <p class="text-xs text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num">03001234567</p>
+                    <p class="text-[10px] text-amber-600 truncate" id="disp-jazzcash-title">PEMS ACADEMY</p>
+                  </div>
+                  <button onclick="copyText('disp-jazzcash-num')" class="text-[11px] font-bold text-amber-800 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-lg flex items-center space-x-1 shrink-0">
                     <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
                   </button>
                 </div>
 
-                <div class="bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                <div class="hidden bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
                   <p class="font-bold text-emerald-900">EasyPaisa</p>
                   <p class="text-[11px] text-emerald-800 font-extrabold tracking-tight" id="disp-easypaisa-num">03451234567</p>
                   <p class="text-[10px] text-emerald-600 truncate" id="disp-easypaisa-title">PEMS ACADEMY</p>
@@ -210,7 +212,6 @@
                 <div class="flex space-x-2">
                   <select id="parent-pay-method" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none">
                     <option value="JAZZCASH">JazzCash</option>
-                    <option value="EASYPAISA">EasyPaisa</option>
                   </select>
                   <input type="text" id="parent-tx-ref" required placeholder="e.g. 1234567890" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
                 </div>
