@@ -435,6 +435,11 @@
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
+      <div id="modal-notif-enable-bar" class="hidden px-4 pt-3">
+        <button type="button" onclick="enableParentPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
+          <i class="fa-solid fa-bell"></i> <span>Turn On Phone Notifications</span>
+        </button>
+      </div>
       <div id="parent-notifications-list" class="p-4 overflow-y-auto space-y-2.5 flex-1">
         <p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>
       </div>
@@ -720,6 +725,7 @@
       } catch (_) {}
 
       currentFamilyData = null;
+      pushNudgeShownThisLoad = false;
       try {
         localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
         localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
@@ -770,18 +776,33 @@
     async function checkPushNotificationBanner() {
       const banner = document.getElementById("push-optin-banner");
       const nudge = document.getElementById("modal-push-nudge");
+      const modalEnableBar = document.getElementById("modal-notif-enable-bar");
       if (!banner) return;
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-        banner.classList.add("hidden");
+        banner.classList.remove("hidden");
+        if (modalEnableBar) modalEnableBar.classList.add("hidden");
+        const titleP = banner.querySelector("p.font-extrabold");
+        const subP = banner.querySelector("p.text-\\[11px\\]");
+        const btn = banner.querySelector("button");
+        if (titleP) titleP.textContent = "Open in Chrome for Notifications";
+        if (subP) subP.textContent = "WhatsApp browser ki bajaye Chrome mein open karein aur Install karein.";
+        if (btn) btn.classList.add("hidden");
         return;
       }
       if (Notification.permission === "granted") {
-        banner.classList.add("hidden");
-        if (nudge) nudge.classList.add("hidden");
-        // Ensure subscription is synced for this family
-        syncParentPushSubscription().catch(() => {});
+        // Ensure subscription is synced for this family; if sync fails, keep banner visible to retry
+        const synced = await syncParentPushSubscription().catch(() => false);
+        if (synced) {
+          banner.classList.add("hidden");
+          if (nudge) nudge.classList.add("hidden");
+          if (modalEnableBar) modalEnableBar.classList.add("hidden");
+        } else {
+          banner.classList.remove("hidden");
+          if (modalEnableBar) modalEnableBar.classList.remove("hidden");
+        }
       } else if (Notification.permission === "default") {
         banner.classList.remove("hidden");
+        if (modalEnableBar) modalEnableBar.classList.remove("hidden");
         if (nudge && !pushNudgeShownThisLoad) {
           pushNudgeShownThisLoad = true;
           const titleEl = document.getElementById("push-nudge-title");
@@ -796,6 +817,7 @@
         }
       } else {
         banner.classList.add("hidden");
+        if (modalEnableBar) modalEnableBar.classList.remove("hidden");
         if (nudge && !pushNudgeShownThisLoad) {
           pushNudgeShownThisLoad = true;
           const titleEl = document.getElementById("push-nudge-title");
