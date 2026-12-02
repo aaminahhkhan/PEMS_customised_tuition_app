@@ -111,46 +111,45 @@
   <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
 
     <!-- ==================== TAB 1: HALL ATTENDANCE ==================== -->
-    <section id="tab-attendance" class="tab-content space-y-4">
+    <section id="tab-attendance" class="tab-content space-y-2.5 sm:space-y-4">
       <!-- Sub-view Switcher -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="inline-flex rounded-xl bg-white p-1 border border-slate-200 shadow-sm">
-          <button type="button" id="att-subtab-daily" onclick="switchAttendanceView('daily')" class="px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition">
-            <i class="fa-solid fa-clipboard-check mr-1.5"></i> Daily Roll Call
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex w-full sm:w-auto rounded-xl bg-white p-1 border border-slate-200 shadow-sm">
+          <button type="button" id="att-subtab-daily" onclick="switchAttendanceView('daily')" class="flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold bg-blue-600 text-white shadow-sm transition whitespace-nowrap">
+            <i class="fa-solid fa-clipboard-check mr-1"></i> Roll Call
           </button>
-          <button type="button" id="att-subtab-history" onclick="switchAttendanceView('history')" class="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition">
-            <i class="fa-solid fa-calendar-days mr-1.5"></i> Class-Wise History &amp; Custom Sundays
+          <button type="button" id="att-subtab-history" onclick="switchAttendanceView('history')" class="flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-600 hover:text-slate-900 transition whitespace-nowrap">
+            <i class="fa-solid fa-calendar-days mr-1"></i> History &amp; Sundays
           </button>
         </div>
       </div>
 
       <!-- SUBVIEW A: DAILY ROLL CALL -->
-      <div id="att-view-daily" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 pb-4 border-b border-slate-100">
-          <div>
+      <div id="att-view-daily" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-6">
+        <div class="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 sm:gap-4 mb-2.5 sm:mb-5 pb-2.5 sm:pb-4 border-b border-slate-100">
+          <div class="hidden sm:block">
             <h2 class="text-lg font-bold text-slate-900">Single-Hall Attendance Roll Call</h2>
             <p class="text-xs text-slate-500">All students sit together. Mark Present or Absent in 1 tap.</p>
           </div>
-          <div class="flex flex-wrap items-center gap-3">
-            <input type="date" id="att-date-picker" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-            <button onclick="markAllPresent()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition">
-              <i class="fa-solid fa-check-double mr-1 text-emerald-600"></i> Mark All Present
+          <div class="flex items-center gap-1.5 sm:gap-3 w-full sm:w-auto">
+            <input type="date" id="att-date-picker" class="flex-1 sm:flex-none min-w-0 border border-slate-300 rounded-lg px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold focus:ring-2 focus:ring-blue-500 outline-none">
+            <button onclick="markAllPresent()" title="Mark All Present" class="px-2.5 sm:px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] sm:text-xs font-semibold rounded-lg transition whitespace-nowrap shrink-0">
+              <i class="fa-solid fa-check-double text-emerald-600 sm:mr-1"></i> <span class="hidden xs:inline sm:inline">All Present</span><span class="xs:hidden sm:hidden">All</span>
             </button>
-            <button onclick="saveAttendance()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center space-x-1.5">
-              <i class="fa-solid fa-floppy-disk"></i> <span>Save Attendance</span>
+            <button onclick="saveAttendance()" class="px-3 sm:px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-bold rounded-lg shadow transition flex items-center space-x-1 whitespace-nowrap shrink-0">
+              <i class="fa-solid fa-floppy-disk"></i> <span>Save</span><span class="hidden sm:inline"> Attendance</span>
             </button>
           </div>
         </div>
 
-        <!-- Filter bar -->
-        <div class="flex flex-wrap gap-3 mb-4">
-          <select id="att-hall-filter" onchange="loadAttendance()" class="border border-indigo-300 bg-indigo-50 text-indigo-900 font-extrabold rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+        <!-- Compact Filter bar (2x2 grid on mobile, single row on desktop) -->
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 sm:gap-3 mb-3 sm:mb-4">
+          <select id="att-hall-filter" onchange="loadAttendance()" class="w-full sm:w-auto border border-indigo-300 bg-indigo-50 text-indigo-900 font-extrabold rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="ALL">🏛️ All Halls (Hall 1 & 2)</option>
             <option value="Hall 1">🏛️ Hall 1 Only</option>
             <option value="Hall 2">🏛️ Hall 2 Only</option>
           </select>
-          <input type="text" id="att-search" oninput="filterAttendanceList()" placeholder="Search student name..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-48 sm:w-64 outline-none focus:ring-2 focus:ring-blue-500">
-          <select id="att-class-filter" onchange="filterAttendanceList()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+          <select id="att-class-filter" onchange="filterAttendanceList()" class="w-full sm:w-auto border border-slate-200 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
             <option value="ALL">All Classes</option>
             <option value="Nursery">Nursery</option>
             <option value="Prep">Prep</option>
@@ -168,11 +167,12 @@
             <option value="1st Year">1st Year (11th)</option>
             <option value="2nd Year">2nd Year (12th)</option>
           </select>
-          <select id="att-sort" onchange="filterAttendanceList()" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
-            <option value="name-asc">Sort: Name A-Z</option>
-            <option value="name-desc">Sort: Name Z-A</option>
-            <option value="class-asc">Sort: Class Low-High</option>
-            <option value="class-desc">Sort: Class High-Low</option>
+          <input type="text" id="att-search" oninput="filterAttendanceList()" placeholder="Search student..." class="w-full sm:w-64 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
+          <select id="att-sort" onchange="filterAttendanceList()" class="w-full sm:w-auto border border-slate-200 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="name-asc">Sort: A-Z</option>
+            <option value="name-desc">Sort: Z-A</option>
+            <option value="class-asc">Sort: Class ↑</option>
+            <option value="class-desc">Sort: Class ↓</option>
           </select>
         </div>
 
