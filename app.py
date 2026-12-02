@@ -513,10 +513,27 @@ def handle_families():
 
         return jsonify(new_fam), 201
     
-    # GET families with linked students
+    # GET families with linked students + parent login/push status
     r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=*,students(*)", headers=headers)
     if r_fam.ok:
-        return jsonify(r_fam.json())
+        families = r_fam.json()
+        subs = load_push_subscriptions()
+        push_counts = {}
+        for s in subs:
+            fid = s.get("family_id")
+            if fid:
+                push_counts[fid] = push_counts.get(fid, 0) + 1
+        activity = load_parent_activity()
+        for fam in families:
+            fid = fam.get("id")
+            p_count = push_counts.get(fid, 0)
+            act = activity.get(fid) or {}
+            fam["push_devices"] = p_count
+            fam["push_subscribed"] = p_count > 0
+            fam["last_login_at"] = act.get("last_login_at")
+            fam["login_count"] = int(act.get("login_count") or 0)
+            fam["has_logged_in"] = bool(act.get("last_login_at")) or p_count > 0
+        return jsonify(families)
     return jsonify({"error": "Could not load families."}), 502
 # ----------------- ADMIN ENDPOINT -----------------
 @app.route("/api/admin/create-family-student", methods=["POST"])
@@ -1535,6 +1552,12 @@ def parent_login():
     r_ann = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?order=created_at.desc&limit=10", headers=headers)
     announcements = r_ann.json() if r_ann.ok else []
 
+    # Record parent login activity for Admin dashboard tracking
+    try:
+        record_parent_login(family["id"])
+    except Exception:
+        pass
+
     return jsonify({
         "family": family,
         "students": family.get("students", []),
@@ -2314,6 +2337,30 @@ def send_fee_push_reminder():
 
 # ----------------- AUTOMATIC DAILY DUE-DATE FEE REMINDERS -----------------
 FEE_REMINDER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fee_reminder_log.json")
+PARENT_ACTIVITY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parent_activity.json")
+
+
+def load_parent_activity():
+    if not os.path.exists(PARENT_ACTIVITY_FILE):
+        return {}
+    try:
+        with open(PARENT_ACTIVITY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def record_parent_login(family_id):
+    if not family_id:
+        return
+    data = load_parent_activity()
+    entry = data.get(family_id) or {}
+    entry["last_login_at"] = datetime.now(timezone.utc).isoformat()
+    entry["login_count"] = int(entry.get("login_count") or 0) + 1
+    data[family_id] = entry
+    with open(PARENT_ACTIVITY_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
 
 
 def load_reminder_log():
