@@ -92,9 +92,9 @@ def enforce_staff_auth():
     if not _auth_enabled():
         return None
     path = request.path
-    # Public routes (parent/student portal, auth endpoints, static assets, service worker)
+    # Public routes (parent/student portal, auth endpoints, health check, static assets, service worker)
     if (
-        path in ("/login", "/logout", "/parent", "/portal", "/sw.js")
+        path in ("/login", "/logout", "/parent", "/portal", "/sw.js", "/health")
         or path.startswith("/static/")
         or path.startswith("/api/parent/")
         or path.startswith("/api/student/")
@@ -2394,7 +2394,20 @@ def trigger_auto_reminders():
     return jsonify(result)
 
 
+@app.route("/health")
+def health_check():
+    return jsonify({"status": "ok"})
+
+
+_reminder_worker_started = False
+
+
 def _start_auto_reminder_worker():
+    global _reminder_worker_started
+    if _reminder_worker_started:
+        return
+    _reminder_worker_started = True
+
     def _loop():
         time.sleep(15)
         while True:
@@ -2408,7 +2421,12 @@ def _start_auto_reminder_worker():
     t.start()
 
 
+# Start background reminder worker under gunicorn/production servers too
+if os.environ.get("RENDER") or "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower():
+    _start_auto_reminder_worker()
+
+
 if __name__ == "__main__":
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
         _start_auto_reminder_worker()
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=os.environ.get("FLASK_DEBUG", "1") == "1")
