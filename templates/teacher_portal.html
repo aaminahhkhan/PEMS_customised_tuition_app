@@ -42,7 +42,11 @@
         </div>
       </div>
 
-      <div class="flex items-center space-x-3">
+      <div class="flex items-center space-x-2.5">
+        <button type="button" onclick="openTeacherNotifications()" title="Notifications &amp; Notices" class="relative p-2 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 transition">
+          <i class="fa-solid fa-bell text-sm"></i>
+          <span id="teacher-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow">0</span>
+        </button>
         {% if user_role == 'admin' %}
         <a href="/" class="text-xs text-blue-600 font-bold hover:underline flex items-center space-x-1">
           <i class="fa-solid fa-laptop text-[10px]"></i> <span>Admin</span>
@@ -127,6 +131,11 @@
           <button onclick="saveTeacherAttendance()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition">
             Save Attendance
           </button>
+        </div>
+
+        <!-- Per-Hall Attendance Taken / Not Taken Confirmation Strip -->
+        <div id="teacher-hall-status-strip" class="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5 text-[11px]">
+          <span class="text-slate-400">Checking hall attendance status...</span>
         </div>
       </div>
 
@@ -228,6 +237,32 @@
 
   </div>
 
+  <!-- MODAL: TEACHER NOTIFICATIONS & ACADEMY NOTICES -->
+  <div id="modal-teacher-notifications" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full max-h-[82vh] flex flex-col overflow-hidden">
+      <div class="flex justify-between items-center p-4 border-b border-slate-100">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fa-solid fa-bell text-sm"></i></span>
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Notifications</h3>
+            <p class="text-[11px] text-slate-400">Attendance reminders &amp; academy notices</p>
+          </div>
+        </div>
+        <button type="button" onclick="document.getElementById('modal-teacher-notifications').classList.add('hidden')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="teacher-modal-enable-bar" class="hidden px-4 pt-3">
+        <button type="button" onclick="enableTeacherPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
+          <i class="fa-solid fa-bell"></i> <span>Turn On Daily Attendance Reminders</span>
+        </button>
+      </div>
+      <div id="teacher-notifications-list" class="p-4 overflow-y-auto space-y-2.5 flex-1">
+        <p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>
+      </div>
+    </div>
+  </div>
+
   <script>
     let teacherAttendanceData = [];
     let activeQuizId = null;
@@ -246,6 +281,7 @@
       document.getElementById("t-quiz-date").value = todayIso;
       loadTeacherHalls().then(() => loadTeacherAttendance());
       loadRecentQuizzes();
+      loadTeacherNotifications();
 
       // Live Sync every 3 seconds for attendance!
       setInterval(() => {
@@ -255,6 +291,15 @@
         }
       }, 3000);
     });
+
+    let teacherInitialHallApplied = false;
+
+    function getDefaultHallForTeacher(halls) {
+      const name = (document.getElementById("teacher-name-input")?.value || "").trim().toLowerCase();
+      if (name.includes("abdullah") && halls.includes("Hall 2")) return "Hall 2";
+      if (name.includes("khadija") && halls.includes("Hall 1")) return "Hall 1";
+      return halls[0] || "Hall 1";
+    }
 
     async function loadTeacherHalls() {
       try {
@@ -267,7 +312,12 @@
         const prev = sel.value;
         sel.innerHTML = halls.map(h => `<option value="${h.replace(/"/g, '&quot;')}">🏛️ ${h}</option>`).join("") +
           `<option value="ALL">🏛️ All Halls</option>`;
-        sel.value = (prev === "ALL" || halls.includes(prev)) ? prev : halls[0];
+        if (!teacherInitialHallApplied) {
+          teacherInitialHallApplied = true;
+          sel.value = getDefaultHallForTeacher(halls);
+        } else {
+          sel.value = (prev === "ALL" || halls.includes(prev)) ? prev : halls[0];
+        }
       } catch (e) {
         console.error("Error loading halls", e);
       }
@@ -300,11 +350,57 @@
       }
 
       try {
-        const res = await fetch(`/api/attendance?date=${selectedDate}&hall=${encodeURIComponent(hall)}`);
+        const [res, statusRes] = await Promise.all([
+          fetch(`/api/attendance?date=${selectedDate}&hall=${encodeURIComponent(hall)}`),
+          fetch(`/api/attendance/hall-status?date=${selectedDate}`)
+        ]);
         teacherAttendanceData = await res.json();
         renderTeacherAttendanceList(teacherAttendanceData);
+        if (statusRes.ok) {
+          const stData = await statusRes.json();
+          renderTeacherHallStatusStrip(stData.halls || [], hall);
+        }
       } catch (err) {
         if (!isSilent) listEl.innerHTML = `<p class="text-xs text-rose-500 py-6 text-center">Error loading attendance</p>`;
+      }
+    }
+
+    function renderTeacherHallStatusStrip(halls, activeHall) {
+      const el = document.getElementById("teacher-hall-status-strip");
+      if (!el) return;
+      if (!halls.length) {
+        el.innerHTML = `<span class="text-slate-400">No classes scheduled for this date.</span>`;
+        return;
+      }
+      el.innerHTML = halls.map(h => {
+        const isSelected = activeHall === h.hall_name;
+        const byText = (h.marked_by && h.marked_by.length) ? ` · ${h.marked_by.join(", ")}` : "";
+        let cls = "bg-amber-50 text-amber-800 border-amber-200";
+        let icon = "fa-clock";
+        let label = `${h.hall_name}: Not taken (${h.saved}/${h.total})`;
+        if (h.status === "NO_CLASS") {
+          cls = "bg-slate-100 text-slate-500 border-slate-200";
+          icon = "fa-calendar-xmark";
+          label = `${h.hall_name}: Off`;
+        } else if (h.status === "DONE") {
+          cls = "bg-emerald-50 text-emerald-800 border-emerald-200";
+          icon = "fa-circle-check";
+          label = `${h.hall_name}: Taken (${h.saved}/${h.total}${byText})`;
+        } else if (h.status === "PARTIAL") {
+          cls = "bg-indigo-50 text-indigo-800 border-indigo-200";
+          icon = "fa-circle-half-stroke";
+          label = `${h.hall_name}: Partial (${h.saved}/${h.total}${byText})`;
+        }
+        const ring = isSelected ? "ring-2 ring-slate-500/40" : "";
+        return `<button type="button" onclick="selectTeacherHall('${h.hall_name.replace(/'/g, "\\'")}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${label}</span></button>`;
+      }).join("");
+    }
+
+    function selectTeacherHall(hallName) {
+      const sel = document.getElementById("teacher-hall-select");
+      if (sel) {
+        sel.value = hallName;
+        loadTeacherAttendance();
       }
     }
 
@@ -400,6 +496,7 @@
           body: JSON.stringify(payload)
         });
         if (res.ok) {
+          await loadTeacherAttendance(true);
           alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
         }
       } catch (err) { alert("Error saving attendance"); }
@@ -656,15 +753,84 @@
 
     (function initTeacherPushBanner() {
       const banner = document.getElementById("teacher-push-banner");
+      const modalBar = document.getElementById("teacher-modal-enable-bar");
       if (!banner || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
       if (Notification.permission === "granted") {
         syncTeacherPushSubscription().then(ok => {
-          if (!ok) banner.classList.remove("hidden");
-        }).catch(() => banner.classList.remove("hidden"));
+          if (!ok) {
+            banner.classList.remove("hidden");
+            modalBar?.classList.remove("hidden");
+          }
+        }).catch(() => {
+          banner.classList.remove("hidden");
+          modalBar?.classList.remove("hidden");
+        });
       } else if (Notification.permission === "default") {
         banner.classList.remove("hidden");
+        modalBar?.classList.remove("hidden");
       }
     })();
+
+    // --- TEACHER NOTIFICATIONS INBOX ---
+    let teacherNotificationsCache = [];
+    const TEACHER_NOTIF_SEEN_KEY = "pems_teacher_notifs_seen";
+
+    async function loadTeacherNotifications() {
+      try {
+        const res = await fetch("/api/teacher/notifications");
+        if (!res.ok) return;
+        const data = await res.json();
+        teacherNotificationsCache = Array.isArray(data.notifications) ? data.notifications : [];
+        const lastSeen = localStorage.getItem(TEACHER_NOTIF_SEEN_KEY) || "";
+        const unread = teacherNotificationsCache.filter(n => (n.created_at || "") > lastSeen).length;
+        const badge = document.getElementById("teacher-notif-badge");
+        if (badge) {
+          if (unread > 0) {
+            badge.textContent = unread > 9 ? "9+" : String(unread);
+            badge.classList.remove("hidden");
+          } else {
+            badge.classList.add("hidden");
+          }
+        }
+      } catch (e) {}
+    }
+
+    async function openTeacherNotifications() {
+      const modal = document.getElementById("modal-teacher-notifications");
+      const listEl = document.getElementById("teacher-notifications-list");
+      if (modal) modal.classList.remove("hidden");
+      await loadTeacherNotifications();
+      try {
+        const latest = (teacherNotificationsCache[0] && teacherNotificationsCache[0].created_at) || new Date().toISOString();
+        localStorage.setItem(TEACHER_NOTIF_SEEN_KEY, latest);
+        document.getElementById("teacher-notif-badge")?.classList.add("hidden");
+      } catch (_) {}
+
+      if (!listEl) return;
+      if (!teacherNotificationsCache.length) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No notifications yet.</p>`;
+        return;
+      }
+      listEl.innerHTML = teacherNotificationsCache.map(n => {
+        const isRem = n.kind === "reminder";
+        const iconWrap = isRem ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700";
+        const icon = isRem ? "fa-clipboard-check" : "fa-bullhorn";
+        const dateLabel = n.created_at ? new Date(n.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+        return `
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start gap-3">
+            <span class="w-8 h-8 rounded-lg ${iconWrap} flex items-center justify-center shrink-0 mt-0.5">
+              <i class="fa-solid ${icon} text-xs"></i>
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-start justify-between gap-2">
+                <p class="text-xs font-extrabold text-slate-900">${String(n.title || "").replace(/</g, "&lt;")}</p>
+                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${dateLabel}</span>
+              </div>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${String(n.body || "").replace(/</g, "&lt;")}</p>
+            </div>
+          </div>`;
+      }).join("");
+    }
   </script>
 </body>
 </html>
