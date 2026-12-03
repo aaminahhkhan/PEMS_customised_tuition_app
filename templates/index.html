@@ -1220,12 +1220,17 @@
         }).filter(Boolean).join(" ");
 
         const mobBorder = isPresent ? "border-slate-200 bg-white" : (isLeave ? "border-amber-200 bg-amber-50/40" : "border-rose-200 bg-rose-50/40");
+        const pickupWaNum = waPhones.length ? formatWhatsAppPhone(waPhones[0]) : "";
+        const pickupUrl = pickupWaNum ? `https://wa.me/${pickupWaNum}?text=${encodeURIComponent("Lene ajain")}` : "";
         mobCards.push(`
           <div class="p-3 rounded-xl border ${mobBorder} shadow-sm space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <p class="text-sm font-bold text-slate-900 truncate">${escapeHtml(item.name)}</p>
-                <p class="text-[11px] text-slate-500">${escapeHtml(item.class_level)} · ${escapeHtml(item.hall_name || "Hall 1")}</p>
+                <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <p class="text-[11px] text-slate-500">${escapeHtml(item.class_level)} · ${escapeHtml(item.hall_name || "Hall 1")}</p>
+                  ${isPresent && pickupUrl ? `<a href="${pickupUrl}" target="_blank" rel="noopener" title="Send 'Lene ajain' on WhatsApp" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition"><i class="fa-brands fa-whatsapp"></i><span>Lene ajain</span></a>` : ""}
+                </div>
               </div>
               <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
                 <button type="button" onclick="toggleAttendanceStatus('${item.student_id}', 'PRESENT')" class="px-2.5 py-1.5 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">Present</button>
@@ -1250,7 +1255,11 @@
               </div>
             </td>
             <td class="py-3 px-4 text-right">
-              ${isAbsent && waButtonsHtml ? `<div class="inline-flex flex-wrap justify-end gap-1">${waButtonsHtml}</div>` : `<span class="text-xs text-slate-300">-</span>`}
+              ${isAbsent && waButtonsHtml
+                ? `<div class="inline-flex flex-wrap justify-end gap-1">${waButtonsHtml}</div>`
+                : (isPresent && pickupUrl
+                    ? `<a href="${pickupUrl}" target="_blank" rel="noopener" title="Send 'Lene ajain' on WhatsApp" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition"><i class="fa-brands fa-whatsapp"></i> <span>Lene ajain</span></a>`
+                    : `<span class="text-xs text-slate-300">-</span>`)}
             </td>
           </tr>
         `;
