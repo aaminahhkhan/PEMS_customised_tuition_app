@@ -4,6 +4,11 @@ A web and installable PWA built to run day-to-day operations at PEMS Academy (45
 
 Built with Flask, Supabase, and vanilla JS/Tailwind so parents, teachers, and admins can install it straight onto their phones without going through an app store.
 
+## Live Demo *(fictional sample data — runs in browser, no backend)*
+- **Admin Dashboard:** [aaminahhkhan.github.io/pems_demo/](https://aaminahhkhan.github.io/pems_demo/)
+- **Parent Mobile App:** [aaminahhkhan.github.io/pems_demo/parent.html](https://aaminahhkhan.github.io/pems_demo/parent.html) *(demo credentials pre-filled — just click Login)*
+- **Teacher Portal:** [aaminahhkhan.github.io/pems_demo/teacher.html](https://aaminahhkhan.github.io/pems_demo/teacher.html)
+
 ## Screenshots *(sample demo data)*
 
 ### Admin Dashboard
