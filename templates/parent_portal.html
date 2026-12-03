@@ -57,6 +57,11 @@
       </button>
     </div>
 
+    <!-- OFFLINE STATUS BANNER (Auto-shows only when phone has no internet) -->
+    <div id="offline-status-banner" class="hidden bg-amber-100 border-b border-amber-200 text-amber-900 px-4 py-1.5 text-[11px] font-bold text-center">
+      <i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — showing last saved data
+    </div>
+
     <!-- ==================== SPLASH LOADER (Shown instead of login for returning users) ==================== -->
     <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
       <img src="/static/icon-192.png" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
@@ -738,6 +743,14 @@
 
     // Auto-login immediately if parent already signed in once on this phone
     document.addEventListener("DOMContentLoaded", () => {
+      const updateOnlineBanner = () => {
+        const b = document.getElementById("offline-status-banner");
+        if (b) b.classList.toggle("hidden", navigator.onLine);
+      };
+      updateOnlineBanner();
+      window.addEventListener("online", updateOnlineBanner);
+      window.addEventListener("offline", updateOnlineBanner);
+
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
