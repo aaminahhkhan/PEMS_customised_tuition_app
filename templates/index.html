@@ -148,7 +148,12 @@
             <option value="1st Year">1st Year (11th)</option>
             <option value="2nd Year">2nd Year (12th)</option>
           </select>
-          <input type="text" id="att-search" oninput="filterAttendanceList()" placeholder="Search student..." class="w-full sm:w-64 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
+          <div class="relative w-full sm:w-64">
+            <input type="text" id="att-search" oninput="toggleClearBtn('att-search', 'att-search-clear'); filterAttendanceList()" placeholder="Search student..." class="w-full border border-slate-200 rounded-lg pl-2.5 pr-7 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
+            <button type="button" id="att-search-clear" onclick="clearSearchInput('att-search', 'att-search-clear', filterAttendanceList)" title="Clear search" class="hidden absolute inset-y-0 right-0 px-2 text-slate-400 hover:text-slate-700 flex items-center">
+              <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+          </div>
           <select id="att-sort" onchange="filterAttendanceList()" class="w-full sm:w-auto border border-slate-200 rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs outline-none focus:ring-2 focus:ring-blue-500">
             <option value="name-asc">Sort: A-Z</option>
             <option value="name-desc">Sort: Z-A</option>
@@ -236,7 +241,12 @@
 
       <!-- Search and Sort Controls -->
       <div class="bg-white border border-slate-200 rounded-xl p-3 mb-4 flex flex-wrap gap-3 items-center">
-        <input type="text" id="family-search" oninput="renderFamilyDirectory()" placeholder="Search family, guardian, phone, or student..." class="flex-1 min-w-[220px] border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+        <div class="relative flex-1 min-w-[220px]">
+          <input type="text" id="family-search" oninput="toggleClearBtn('family-search', 'family-search-clear'); renderFamilyDirectory()" placeholder="Search family, guardian, phone, or student..." class="w-full border border-slate-300 rounded-lg pl-3 pr-8 py-2 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+          <button type="button" id="family-search-clear" onclick="clearSearchInput('family-search', 'family-search-clear', renderFamilyDirectory)" title="Clear search" class="hidden absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-700 flex items-center">
+            <i class="fa-solid fa-xmark text-xs"></i>
+          </button>
+        </div>
         <select id="family-sort" onchange="renderFamilyDirectory()" class="border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
           <option value="name-asc">Sort: Family A-Z</option>
           <option value="name-desc">Sort: Family Z-A</option>
@@ -256,10 +266,14 @@
         </select>
       </div>
 
-      <!-- Compact Login & Push Adoption Summary -->
+      <!-- Clickable Login & Push Adoption Filter Pills -->
       <div id="families-adoption-summary" class="flex flex-wrap items-center gap-2 mb-3 text-xs">
-        <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">✓ Logged In: <span id="fam-stat-logged">0</span> / <span id="fam-stat-total">0</span></span>
-        <span class="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">🔔 Subscribed: <span id="fam-stat-push">0</span> / <span id="fam-stat-total-2">0</span></span>
+        <button type="button" id="fam-pill-logged" onclick="toggleFamilyStatusPill('LOGGED_IN')" title="Click to filter Logged In families" class="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold transition cursor-pointer">
+          ✓ Logged In: <span id="fam-stat-logged">0</span> / <span id="fam-stat-total">0</span>
+        </button>
+        <button type="button" id="fam-pill-push" onclick="toggleFamilyStatusPill('SUBSCRIBED')" title="Click to filter Subscribed families" class="px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold transition cursor-pointer">
+          🔔 Subscribed: <span id="fam-stat-push">0</span> / <span id="fam-stat-total-2">0</span>
+        </button>
       </div>
 
       <div id="families-container" class="space-y-2">
@@ -336,13 +350,11 @@
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-          <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
-            <input type="text" id="fee-search" oninput="renderFeesTable()" placeholder="Search name/phone..." class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs sm:w-64 outline-none focus:ring-2 focus:ring-blue-500">
-            <select id="fee-status-filter" onchange="renderFeesTable()" class="border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="ALL">All (Unpaid First)</option>
-              <option value="UNPAID">Pending Only</option>
-              <option value="PAID">Paid Only</option>
-            </select>
+          <div class="relative w-full sm:w-72">
+            <input type="text" id="fee-search" oninput="toggleClearBtn('fee-search', 'fee-search-clear'); renderFeesTable()" placeholder="Search family, student, or phone..." class="w-full border border-slate-200 rounded-lg pl-2.5 pr-8 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+            <button type="button" id="fee-search-clear" onclick="clearSearchInput('fee-search', 'fee-search-clear', renderFeesTable)" title="Clear search" class="hidden absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-700 flex items-center">
+              <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
           </div>
           <div id="fee-ledger-counts" class="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs font-bold"></div>
         </div>
@@ -548,6 +560,37 @@
             <i class="fa-solid fa-floppy-disk"></i> <span>Save Settings</span>
           </button>
         </form>
+
+        <!-- Daily Teacher Attendance Reminder Settings -->
+        <div class="mt-8">
+          <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label class="block text-xs font-bold text-indigo-950">Daily Teacher Attendance Reminder</label>
+                <p class="text-xs text-indigo-700">Automatically pings subscribed teachers every day (Mon–Sat &amp; Custom Sundays) to take attendance.</p>
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs font-bold text-indigo-900 cursor-pointer select-none">
+                <input type="checkbox" id="teacher-reminder-enabled" checked class="w-4 h-4 accent-indigo-600">
+                <span>Enabled</span>
+              </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Reminder Time (Pakistan Time)</label>
+                <input type="time" id="teacher-reminder-time" value="16:35" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
+              </div>
+              <div class="flex items-end gap-2 pt-4">
+                <button type="button" onclick="saveTeacherReminderSettings()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                  <i class="fa-solid fa-clock mr-1"></i> Save Time
+                </button>
+                <button type="button" onclick="sendTeacherReminderNow()" class="px-3.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-xs font-bold rounded-lg transition">
+                  <i class="fa-solid fa-bell mr-1"></i> Send Test Ping
+                </button>
+              </div>
+            </div>
+            <p id="teacher-reminder-status" class="text-[11px] text-indigo-800 font-semibold"></p>
+          </div>
+        </div>
 
         <!-- Custom Sunday Classes Settings -->
         <div class="mt-8">
@@ -1419,6 +1462,12 @@
       const query = (document.getElementById("family-search")?.value || "").trim().toLowerCase();
       const sortMode = document.getElementById("family-sort")?.value || "name-asc";
       const statusFilter = document.getElementById("family-status-filter")?.value || "ALL";
+      const pillLogged = document.getElementById("fam-pill-logged");
+      const pillPush = document.getElementById("fam-pill-push");
+      if (pillLogged) pillLogged.classList.toggle("ring-2", statusFilter === "LOGGED_IN");
+      if (pillLogged) pillLogged.classList.toggle("ring-emerald-600", statusFilter === "LOGGED_IN");
+      if (pillPush) pillPush.classList.toggle("ring-2", statusFilter === "SUBSCRIBED");
+      if (pillPush) pillPush.classList.toggle("ring-indigo-600", statusFilter === "SUBSCRIBED");
       let families = currentFamiliesList.filter(fam => {
         const haystack = `${fam.guardian_name || ""} ${fam.guardian_phone || ""} ${fam.address || ""} ${(fam.students || []).map(s => s.name).join(" ")}`.toLowerCase();
         if (query && !haystack.includes(query)) return false;
@@ -1684,6 +1733,83 @@
         console.error("Error loading settings", e);
       }
       loadSundaySchedule();
+      loadTeacherReminderSettings();
+    }
+
+    function toggleClearBtn(inputId, btnId) {
+      const inp = document.getElementById(inputId);
+      const btn = document.getElementById(btnId);
+      if (inp && btn) btn.classList.toggle("hidden", !inp.value);
+    }
+
+    function clearSearchInput(inputId, btnId, callback) {
+      const inp = document.getElementById(inputId);
+      const btn = document.getElementById(btnId);
+      if (inp) {
+        inp.value = "";
+        inp.focus();
+      }
+      if (btn) btn.classList.add("hidden");
+      if (typeof callback === "function") callback();
+    }
+
+    function toggleFamilyStatusPill(targetStatus) {
+      const sel = document.getElementById("family-status-filter");
+      if (!sel) return;
+      sel.value = sel.value === targetStatus ? "ALL" : targetStatus;
+      renderFamilyDirectory();
+    }
+
+    async function loadTeacherReminderSettings() {
+      try {
+        const res = await fetch("/api/teacher-reminder-settings");
+        if (!res.ok) return;
+        const data = await res.json();
+        const en = document.getElementById("teacher-reminder-enabled");
+        const tm = document.getElementById("teacher-reminder-time");
+        const st = document.getElementById("teacher-reminder-status");
+        if (en) en.checked = data.enabled !== false;
+        if (tm && data.time) tm.value = data.time;
+        if (st) {
+          const names = (data.subscribed_teachers || []).join(", ");
+          st.textContent = data.subscribed_devices
+            ? `Subscribed teacher devices: ${data.subscribed_devices} (${names})`
+            : "No teachers have enabled notifications in the Teacher Portal yet.";
+        }
+      } catch (e) {}
+    }
+
+    async function saveTeacherReminderSettings() {
+      const enabled = document.getElementById("teacher-reminder-enabled")?.checked !== false;
+      const timeVal = document.getElementById("teacher-reminder-time")?.value || "16:35";
+      try {
+        const res = await fetch("/api/teacher-reminder-settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled, time: timeVal })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save reminder settings.");
+        alert(`Teacher attendance reminder saved! (${enabled ? "Daily at " + data.time + " PKT" : "Paused"})`);
+        loadTeacherReminderSettings();
+      } catch (e) {
+        alert(e.message || "Error saving reminder time.");
+      }
+    }
+
+    async function sendTeacherReminderNow() {
+      try {
+        const res = await fetch("/api/teacher-reminder/send-now", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to send reminder.");
+        if (data.total_devices === 0) {
+          alert("No teachers have enabled notifications yet. Ask teachers to open Teacher Portal and tap Allow on the Attendance Reminder banner.");
+        } else {
+          alert(`Sent attendance reminder to ${data.sent} teacher device(s)! (${data.failed} failed)`);
+        }
+      } catch (e) {
+        alert(e.message || "Error sending reminder.");
+      }
     }
 
     async function saveSettings(event) {
@@ -1813,20 +1939,29 @@
       }
     }
 
+    let currentFeeStatusFilter = "ALL";
+
+    function toggleFeeStatusPill(targetStatus) {
+      currentFeeStatusFilter = currentFeeStatusFilter === targetStatus ? "ALL" : targetStatus;
+      renderFeesTable();
+    }
+
     function renderFeesTable() {
       const feeTbody = document.getElementById("fees-tbody");
       if (!feeTbody) return;
       const q = (document.getElementById("fee-search")?.value || "").trim().toLowerCase();
-      const statusFilter = document.getElementById("fee-status-filter")?.value || "ALL";
+      const statusFilter = currentFeeStatusFilter;
 
       const totalUnpaidCount = currentFeesList.filter(f => f.status !== "PAID").length;
       const totalPaidCount = currentFeesList.filter(f => f.status === "PAID").length;
       const totalCollected = currentFeesList.reduce((sum, f) => sum + (Number(f.amount_paid) || (f.status === "PAID" ? Number(f.base_fee) || 0 : 0)), 0);
       const countsEl = document.getElementById("fee-ledger-counts");
       if (countsEl) {
+        const unpaidActive = statusFilter === "UNPAID" ? "ring-2 ring-amber-600 shadow-sm" : "opacity-90 hover:opacity-100";
+        const paidActive = statusFilter === "PAID" ? "ring-2 ring-emerald-600 shadow-sm" : "opacity-90 hover:opacity-100";
         countsEl.innerHTML = `
-          <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">${totalUnpaidCount} Pending</span>
-          <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">${totalPaidCount} Paid (Rs. ${totalCollected.toLocaleString()})</span>
+          <button type="button" onclick="toggleFeeStatusPill('UNPAID')" title="Click to show Pending only" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 transition cursor-pointer ${unpaidActive}">${totalUnpaidCount} Pending</button>
+          <button type="button" onclick="toggleFeeStatusPill('PAID')" title="Click to show Paid only" class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 transition cursor-pointer ${paidActive}">${totalPaidCount} Paid (Rs. ${totalCollected.toLocaleString()})</button>
         `;
       }
 

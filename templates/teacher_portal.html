@@ -68,6 +68,22 @@
       </button>
     </div>
 
+    <!-- TEACHER DAILY ATTENDANCE REMINDER PUSH BANNER -->
+    <div id="teacher-push-banner" class="hidden mx-4 mt-3 bg-indigo-50 border border-indigo-200 rounded-2xl p-3 shadow-sm flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-bell text-xs"></i>
+        </span>
+        <div class="min-w-0">
+          <p class="text-xs font-extrabold text-indigo-950 leading-tight">Daily Attendance Reminder</p>
+          <p class="text-[11px] text-indigo-700 leading-snug">Allow notifications to get a daily ping at attendance time.</p>
+        </div>
+      </div>
+      <button type="button" onclick="enableTeacherPushNotifications()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shrink-0 shadow-sm">
+        Allow
+      </button>
+    </div>
+
     <!-- NAVIGATION TABS -->
     <div class="flex border-b border-slate-200 bg-white px-4 text-xs font-semibold">
       <button onclick="switchTeacherTab('attendance')" id="tab-btn-att" class="t-tab active py-3 px-3 transition flex items-center space-x-1.5">
@@ -591,6 +607,64 @@
       } catch (e) {}
       teacherDeferredInstall = null;
     }
+
+    // --- TEACHER DAILY ATTENDANCE PUSH REMINDER ---
+    function teacherUrlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
+    }
+
+    async function syncTeacherPushSubscription() {
+      const keyRes = await fetch("/api/parent/push/public-key");
+      const keyData = await keyRes.json();
+      if (!keyData.enabled || !keyData.public_key) return false;
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: teacherUrlBase64ToUint8Array(keyData.public_key),
+        });
+      }
+      const teacherName = document.getElementById("teacher-name-input")?.value || "Teacher";
+      const res = await fetch("/api/teacher/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teacher_name: teacherName, subscription: sub.toJSON() }),
+      });
+      return res.ok;
+    }
+
+    async function enableTeacherPushNotifications() {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          alert("Please allow notifications in your browser settings to receive attendance reminders.");
+          return;
+        }
+        const ok = await syncTeacherPushSubscription();
+        if (ok) {
+          document.getElementById("teacher-push-banner")?.classList.add("hidden");
+          alert("Daily attendance reminders enabled!");
+        }
+      } catch (e) {
+        alert("Could not enable notifications on this browser.");
+      }
+    }
+
+    (function initTeacherPushBanner() {
+      const banner = document.getElementById("teacher-push-banner");
+      if (!banner || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+      if (Notification.permission === "granted") {
+        syncTeacherPushSubscription().then(ok => {
+          if (!ok) banner.classList.remove("hidden");
+        }).catch(() => banner.classList.remove("hidden"));
+      } else if (Notification.permission === "default") {
+        banner.classList.remove("hidden");
+      }
+    })();
   </script>
 </body>
 </html>

@@ -4,6 +4,9 @@ push_subscriptions.json
 fee_reminder_log.json
 notifications_history.json
 parent_activity.json
+teacher_push_subscriptions.json
+teacher_reminder_settings.json
+teacher_reminder_log.json
 __pycache__/
 *.py[cod]
 .vscode/
