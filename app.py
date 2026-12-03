@@ -721,7 +721,7 @@ def handle_attendance():
         return jsonify({"error": resp.text}), resp.status_code
 
     # GET: return all active students joined with attendance for given date
-    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,name,class_level,hall_name,families(guardian_name,guardian_phone)&order=hall_name.asc,class_level.asc,name.asc", headers=headers)
+    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,family_id,name,class_level,hall_name,families(guardian_name,guardian_phone)&order=hall_name.asc,class_level.asc,name.asc", headers=headers)
     r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by", headers=headers)
     if not r_std.ok or not r_att.ok:
         return jsonify({"error": "Could not load attendance records."}), 502
@@ -760,6 +760,7 @@ def handle_attendance():
         fam = s.get("families") or {}
         result.append({
             "student_id": s_id,
+            "family_id": s.get("family_id") or "",
             "name": s["name"],
             "class_level": s["class_level"],
             "hall_name": hall,
@@ -2838,6 +2839,51 @@ def run_teacher_attendance_reminder(now_pkt=None):
         log_data["last_sent_date"] = today_iso
         save_teacher_reminder_log(log_data)
     return {"date": today_iso, **res}
+
+
+@app.route("/api/teacher/edit-names", methods=["PATCH"])
+def teacher_edit_names():
+    """Allow teachers to edit ONLY student name and family guardian_name (never fees, phones, passwords, or other fields)."""
+    data = request.json or {}
+    student_id = (data.get("student_id") or "").strip()
+    family_id = (data.get("family_id") or "").strip()
+    student_name = (data.get("student_name") or "").strip()
+    guardian_name = (data.get("guardian_name") or "").strip()
+
+    if not student_id and not family_id:
+        return jsonify({"error": "student_id or family_id is required."}), 400
+    if student_id and not student_name:
+        return jsonify({"error": "Student name cannot be empty."}), 400
+    if family_id and "guardian_name" in data and not guardian_name:
+        return jsonify({"error": "Family name cannot be empty."}), 400
+
+    headers = get_headers()
+    updated = {}
+    if student_id and student_name:
+        r_st = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/students",
+            headers=headers,
+            params={"id": f"eq.{student_id}"},
+            json={"name": student_name},
+            timeout=15,
+        )
+        if not r_st.ok:
+            return jsonify({"error": "Could not update student name."}), r_st.status_code
+        updated["student_name"] = student_name
+
+    if family_id and guardian_name:
+        r_fam = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/families",
+            headers=headers,
+            params={"id": f"eq.{family_id}"},
+            json={"guardian_name": guardian_name},
+            timeout=15,
+        )
+        if not r_fam.ok:
+            return jsonify({"error": "Could not update family name."}), r_fam.status_code
+        updated["guardian_name"] = guardian_name
+
+    return jsonify({"success": True, **updated})
 
 
 @app.route("/api/teacher/notifications")

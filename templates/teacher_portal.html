@@ -124,6 +124,14 @@
           </select>
         </div>
 
+        <!-- Quick Student / Family Search with Clear (×) -->
+        <div class="relative">
+          <input type="text" id="teacher-att-search" oninput="onTeacherSearchInput()" placeholder="Search student, family, or class..." class="w-full border border-slate-200 rounded-lg pl-3 pr-8 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+          <button type="button" id="teacher-att-search-clear" onclick="clearTeacherSearch()" title="Clear search" class="hidden absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-700 flex items-center">
+            <i class="fa-solid fa-xmark text-xs"></i>
+          </button>
+        </div>
+
         <div class="flex justify-between items-center text-xs pt-0.5">
           <button onclick="teacherMarkAllPresent()" class="text-xs text-emerald-700 font-bold hover:underline">
             <i class="fa-solid fa-check-double mr-1"></i> Mark All Present
@@ -235,6 +243,37 @@
 
     </main>
 
+  </div>
+
+  <!-- MODAL: EDIT STUDENT & FAMILY NAMES ONLY (No fee or private details) -->
+  <div id="modal-teacher-edit-names" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+      <div class="flex justify-between items-center pb-2 border-b border-slate-100">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">Edit Names</h3>
+          <p class="text-[11px] text-slate-400">Update student or family name spelling</p>
+        </div>
+        <button type="button" onclick="document.getElementById('modal-teacher-edit-names').classList.add('hidden')" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+          <i class="fa-solid fa-xmark text-xs"></i>
+        </button>
+      </div>
+      <form onsubmit="submitTeacherEditNames(event)" class="space-y-3">
+        <input type="hidden" id="t-edit-student-id">
+        <input type="hidden" id="t-edit-family-id">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Student Name</label>
+          <input type="text" id="t-edit-student-name" required class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <div id="t-edit-family-wrap">
+          <label class="block text-xs font-bold text-slate-700 mb-1">Family Name</label>
+          <input type="text" id="t-edit-family-name" required class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" onclick="document.getElementById('modal-teacher-edit-names').classList.add('hidden')" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">Save Names</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- MODAL: TEACHER NOTIFICATIONS & ACADEMY NOTICES -->
@@ -412,14 +451,75 @@
       return `https://wa.me/${wa}?text=${encodeURIComponent("Lene ajain")}`;
     }
 
+    function escapeTeacherHtml(str) {
+      return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function onTeacherSearchInput() {
+      const inp = document.getElementById("teacher-att-search");
+      const btn = document.getElementById("teacher-att-search-clear");
+      if (inp && btn) btn.classList.toggle("hidden", !inp.value);
+      renderTeacherAttendanceList(teacherAttendanceData);
+    }
+
+    function clearTeacherSearch() {
+      const inp = document.getElementById("teacher-att-search");
+      const btn = document.getElementById("teacher-att-search-clear");
+      if (inp) { inp.value = ""; inp.focus(); }
+      if (btn) btn.classList.add("hidden");
+      renderTeacherAttendanceList(teacherAttendanceData);
+    }
+
+    function openTeacherEditNamesModal(studentId) {
+      const s = teacherAttendanceData.find(item => item.student_id === studentId);
+      if (!s) return;
+      document.getElementById("t-edit-student-id").value = s.student_id || "";
+      document.getElementById("t-edit-family-id").value = s.family_id || "";
+      document.getElementById("t-edit-student-name").value = s.name || "";
+      document.getElementById("t-edit-family-name").value = s.guardian_name || "";
+      const famWrap = document.getElementById("t-edit-family-wrap");
+      const famInp = document.getElementById("t-edit-family-name");
+      if (famWrap && famInp) {
+        const hasFam = Boolean(s.family_id);
+        famWrap.classList.toggle("hidden", !hasFam);
+        famInp.required = hasFam;
+      }
+      document.getElementById("modal-teacher-edit-names")?.classList.remove("hidden");
+    }
+
+    async function submitTeacherEditNames(event) {
+      event.preventDefault();
+      const student_id = document.getElementById("t-edit-student-id").value;
+      const family_id = document.getElementById("t-edit-family-id").value;
+      const student_name = document.getElementById("t-edit-student-name").value.trim();
+      const guardian_name = document.getElementById("t-edit-family-name").value.trim();
+      try {
+        const res = await fetch("/api/teacher/edit-names", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_id, family_id, student_name, guardian_name })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not update names.");
+        document.getElementById("modal-teacher-edit-names")?.classList.add("hidden");
+        await loadTeacherAttendance(true);
+      } catch (err) {
+        alert(err.message || "Error updating names.");
+      }
+    }
+
     function renderTeacherAttendanceList(list) {
       const listEl = document.getElementById("teacher-attendance-list");
-      if (list.length === 0) {
-        listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">No students assigned to this hall.</p>`;
+      const q = (document.getElementById("teacher-att-search")?.value || "").trim().toLowerCase();
+      const filtered = q
+        ? list.filter(s => `${s.name || ""} ${s.guardian_name || ""} ${s.class_level || ""}`.toLowerCase().includes(q))
+        : list;
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">${q ? "No matching students found." : "No students assigned to this hall."}</p>`;
         return;
       }
 
-      listEl.innerHTML = list.map(s => {
+      listEl.innerHTML = filtered.map(s => {
         const isPresent = s.status === 'PRESENT';
         const isLeave = s.status === 'LEAVE';
         const isAbsent = s.status === 'ABSENT';
@@ -427,12 +527,17 @@
         return `
           <div class="p-3 bg-white border border-slate-200 rounded-xl shadow-sm flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <p class="text-xs font-bold text-slate-900 truncate">${s.name}</p>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <p class="text-xs font-bold text-slate-900 truncate">${escapeTeacherHtml(s.name)}</p>
+                <button type="button" onclick="openTeacherEditNamesModal('${s.student_id}')" title="Edit student / family name" class="text-slate-400 hover:text-indigo-600 p-0.5 shrink-0 transition">
+                  <i class="fa-solid fa-pen text-[10px]"></i>
+                </button>
+              </div>
               <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
-                <p class="text-[10px] text-slate-500">${s.class_level} • <span class="text-indigo-600 font-bold">${s.hall_name || 'Hall 1'}</span></p>
+                <p class="text-[10px] text-slate-500">${escapeTeacherHtml(s.class_level)} • <span class="text-indigo-600 font-bold">${escapeTeacherHtml(s.hall_name || 'Hall 1')}</span>${s.guardian_name ? ` · ${escapeTeacherHtml(s.guardian_name)}` : ''}</p>
                 ${pickupUrl ? `<a href="${pickupUrl}" target="_blank" rel="noopener" title="Send 'Lene ajain' on WhatsApp" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition"><i class="fa-brands fa-whatsapp"></i><span>Lene ajain</span></a>` : ''}
               </div>
-              ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic mt-0.5">Marked by: ${s.marked_by}</p>` : ''}
+              ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic mt-0.5">Marked by: ${escapeTeacherHtml(s.marked_by)}</p>` : ''}
             </div>
             <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
               <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">

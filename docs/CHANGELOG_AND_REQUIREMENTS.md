@@ -67,6 +67,7 @@ A persistent log of all product requirements, UX/copy rules, bug fixes, and secu
   - Default schedule: **4:35 PM Pakistan Time (`16:35` UTC+5)**, Mon–Sat plus Custom Sundays.
   - Editable in **Admin → Settings** (enable/disable toggle, time picker, subscribed teacher count, and **Send Test Ping** button).
 - **Teacher Notifications Inbox (🔔 Bell):** Bell icon with unread badge in Teacher Portal header displaying past attendance reminders and academy announcements.
+- **Teacher Search & Name-Only Edit:** Teachers can search by student/family/class (with 1-tap `×` clear) and edit **only** Student Name & Family Name via `PATCH /api/teacher/edit-names` — zero fee, phone, password, or admin details exposed.
 
 ---
 
