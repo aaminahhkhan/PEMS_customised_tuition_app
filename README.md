@@ -4,6 +4,23 @@ A web and installable PWA built to run day-to-day operations at PEMS Academy (45
 
 Built with Flask, Supabase, and vanilla JS/Tailwind so parents, teachers, and admins can install it straight onto their phones without going through an app store.
 
+## Screenshots *(sample demo data)*
+
+### Admin Dashboard
+![Admin Dashboard](docs/screenshots/admin_dashboard.png)
+
+### Parent Mobile App & Teacher Portal
+<table>
+  <tr>
+    <td align="center"><b>Parent App (PWA)</b></td>
+    <td align="center"><b>Teacher Multi-Hall Portal</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/parent_portal.png" alt="Parent Mobile App" width="320"></td>
+    <td><img src="docs/screenshots/teacher_portal.png" alt="Teacher Portal" width="340"></td>
+  </tr>
+</table>
+
 ## What It Does
 
 ### Admin Dashboard (`/`)
