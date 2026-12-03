@@ -162,6 +162,9 @@
           </select>
         </div>
 
+        <!-- Per-Hall Attendance Taken / Not Taken Confirmation Strip -->
+        <div id="admin-hall-status-strip" class="flex flex-wrap items-center gap-1.5 mb-3 text-[11px]"></div>
+
         <!-- Attendance List (Desktop Table + Mobile Cards) -->
         <div id="attendance-mobile-cards" class="md:hidden space-y-2.5">
           <p class="py-6 text-center text-slate-400 text-xs">Loading students...</p>
@@ -1213,7 +1216,10 @@
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Loading students...</td></tr>`;
       }
       try {
-        const res = await fetch(`/api/attendance?date=${d}&hall=${encodeURIComponent(hall)}`);
+        const [res, statusRes] = await Promise.all([
+          fetch(`/api/attendance?date=${d}&hall=${encodeURIComponent(hall)}`),
+          fetch(`/api/attendance/hall-status?date=${d}`)
+        ]);
         if (!res.ok) throw new Error(`Attendance request failed (${res.status})`);
         currentAttendanceList = await res.json();
         currentAttendanceList.forEach(item => {
@@ -1222,9 +1228,51 @@
           }
         });
         filterAttendanceList();
+        if (statusRes.ok) {
+          const stData = await statusRes.json();
+          renderAdminHallStatusStrip(stData.halls || [], hall);
+        }
       } catch (e) {
         if (!isSilent) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500 text-xs">Error loading attendance</td></tr>`;
       }
+    }
+
+    function renderAdminHallStatusStrip(halls, activeHall) {
+      const el = document.getElementById("admin-hall-status-strip");
+      if (!el) return;
+      if (!halls.length) {
+        el.innerHTML = "";
+        return;
+      }
+      el.innerHTML = halls.map(h => {
+        const isSelected = activeHall === h.hall_name;
+        const byText = (h.marked_by && h.marked_by.length) ? ` · ${escapeHtml(h.marked_by.join(", "))}` : "";
+        let cls = "bg-amber-50 text-amber-800 border-amber-200";
+        let icon = "fa-clock";
+        let label = `${escapeHtml(h.hall_name)}: Not taken (${h.saved}/${h.total})`;
+        if (h.status === "NO_CLASS") {
+          cls = "bg-slate-100 text-slate-500 border-slate-200";
+          icon = "fa-calendar-xmark";
+          label = `${escapeHtml(h.hall_name)}: Off`;
+        } else if (h.status === "DONE") {
+          cls = "bg-emerald-50 text-emerald-800 border-emerald-200";
+          icon = "fa-circle-check";
+          label = `${escapeHtml(h.hall_name)}: Taken (${h.saved}/${h.total}${byText})`;
+        } else if (h.status === "PARTIAL") {
+          cls = "bg-indigo-50 text-indigo-800 border-indigo-200";
+          icon = "fa-circle-half-stroke";
+          label = `${escapeHtml(h.hall_name)}: Partial (${h.saved}/${h.total}${byText})`;
+        }
+        const ring = isSelected ? "ring-2 ring-slate-500/40" : "";
+        return `<button type="button" onclick="selectAdminHallFromPill('${escapeHtml(h.hall_name).replace(/'/g, "\\'")}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${label}</span></button>`;
+      }).join("");
+    }
+
+    function selectAdminHallFromPill(hallName) {
+      const sel = document.getElementById("att-hall-filter");
+      if (!sel) return;
+      sel.value = sel.value === hallName ? "ALL" : hallName;
+      loadAttendance();
     }
 
     // Auto-sync polling every 4 seconds so multiple teachers see live updates in the same hall!

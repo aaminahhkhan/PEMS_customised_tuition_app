@@ -109,11 +109,12 @@ def enforce_staff_auth():
     teacher_allowed = (
         path == "/teacher"
         or (path == "/api/attendance" and request.method in ("GET", "POST"))
+        or (path == "/api/attendance/hall-status" and request.method == "GET")
         or (path == "/api/halls" and request.method == "GET")
         or (path == "/api/students" and request.method == "GET")
         or path == "/api/quizzes"
         or path.startswith("/api/quizzes/")
-        or path.startswith("/api/teacher/push/")
+        or path.startswith("/api/teacher/")
     )
     if role == "teacher" and teacher_allowed:
         return None
@@ -765,10 +766,83 @@ def handle_attendance():
             "guardian_name": fam.get("guardian_name", ""),
             "guardian_phone": fam.get("guardian_phone", ""),
             "status": status,
-            "marked_by": marked_by
+            "marked_by": marked_by,
+            "saved": bool(att_record)
         })
 
     return jsonify(result)
+
+
+@app.route("/api/attendance/hall-status")
+def attendance_hall_status():
+    """Return per-hall attendance completion status (Done / Partial / Not Taken) for a given date."""
+    headers = get_headers()
+    att_date = request.args.get("date", date.today().isoformat())
+    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,class_level,hall_name", headers=headers)
+    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by", headers=headers)
+    if not r_std.ok or not r_att.ok:
+        return jsonify({"error": "Could not load hall attendance status."}), 502
+
+    students = r_std.json()
+    try:
+        d_obj = date.fromisoformat(att_date)
+    except ValueError:
+        d_obj = date.today()
+    if d_obj.weekday() == 6:
+        try:
+            sun_rec = next((r for r in load_sunday_schedule() if r.get("date") == d_obj.isoformat()), None)
+        except Exception:
+            sun_rec = None
+        if sun_rec:
+            open_classes = set(sun_rec.get("classes") or [])
+            students = [s for s in students if s.get("class_level") in open_classes]
+        else:
+            students = []
+
+    att_map = {a["student_id"]: normalize_attendance_row(a) for a in r_att.json()}
+    halls_order = load_halls()
+    by_hall = {h: {"hall_name": h, "total": 0, "saved": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()} for h in halls_order}
+    for s in students:
+        h = s.get("hall_name") or "Hall 1"
+        if h not in by_hall:
+            by_hall[h] = {"hall_name": h, "total": 0, "saved": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()}
+        bucket = by_hall[h]
+        bucket["total"] += 1
+        rec = att_map.get(s["id"])
+        if rec:
+            bucket["saved"] += 1
+            st = rec.get("status")
+            if st == "PRESENT":
+                bucket["present"] += 1
+            elif st == "LEAVE":
+                bucket["leave"] += 1
+            elif st == "ABSENT":
+                bucket["absent"] += 1
+            mb = (rec.get("marked_by") or "").strip()
+            if mb:
+                bucket["marked_by"].add(mb)
+
+    out_halls = []
+    for h_name, b in by_hall.items():
+        if b["total"] == 0 and b["saved"] == 0:
+            status = "NO_CLASS"
+        elif b["saved"] == 0:
+            status = "NOT_TAKEN"
+        elif b["saved"] >= b["total"]:
+            status = "DONE"
+        else:
+            status = "PARTIAL"
+        out_halls.append({
+            "hall_name": h_name,
+            "total": b["total"],
+            "saved": b["saved"],
+            "present": b["present"],
+            "leave": b["leave"],
+            "absent": b["absent"],
+            "status": status,
+            "marked_by": sorted(b["marked_by"]),
+        })
+    return jsonify({"date": att_date, "halls": out_halls})
 
 
 @app.route("/api/attendance/history")
@@ -2675,7 +2749,27 @@ def save_teacher_reminder_log(log_data):
         pass
 
 
+def load_teacher_notif_history():
+    remote = supabase_kv_get("teacher_notif_history")
+    if isinstance(remote, list):
+        return remote
+    return []
+
+
+def append_teacher_notif_history(title, body, kind="reminder"):
+    items = load_teacher_notif_history()
+    items.insert(0, {
+        "id": secrets.token_hex(8),
+        "kind": kind,
+        "title": title,
+        "body": body,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    supabase_kv_set("teacher_notif_history", items[:100])
+
+
 def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
+    append_teacher_notif_history(title, body, kind="reminder")
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "total_devices": 0}
     subs = load_teacher_push_subscriptions()
@@ -2744,6 +2838,42 @@ def run_teacher_attendance_reminder(now_pkt=None):
         log_data["last_sent_date"] = today_iso
         save_teacher_reminder_log(log_data)
     return {"date": today_iso, **res}
+
+
+@app.route("/api/teacher/notifications")
+def teacher_notifications():
+    """Return recent teacher attendance reminders + academy announcements for the Teacher Portal bell inbox."""
+    results = []
+    for item in load_teacher_notif_history()[:40]:
+        results.append({
+            "id": item.get("id") or secrets.token_hex(4),
+            "kind": item.get("kind") or "reminder",
+            "title": item.get("title") or "Attendance Reminder",
+            "body": item.get("body") or "",
+            "created_at": item.get("created_at") or "",
+        })
+    try:
+        r_ann = requests.get(
+            f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=20",
+            headers=get_headers(),
+            timeout=10,
+        )
+        if r_ann.ok:
+            for a in r_ann.json():
+                if a.get("target_class") == SYS_STORE_CLASS:
+                    continue
+                target = a.get("target_class") or "ALL"
+                results.append({
+                    "id": f"ann-{a.get('id', '')}",
+                    "kind": "announcement",
+                    "title": f"{a.get('title', 'Announcement')}" + ("" if target == "ALL" else f" ({target})"),
+                    "body": a.get("message") or "",
+                    "created_at": a.get("created_at") or "",
+                })
+    except Exception:
+        pass
+    results.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return jsonify({"notifications": results[:40]})
 
 
 @app.route("/api/teacher/push/subscribe", methods=["POST"])
