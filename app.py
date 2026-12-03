@@ -113,6 +113,7 @@ def enforce_staff_auth():
         or (path == "/api/students" and request.method == "GET")
         or path == "/api/quizzes"
         or path.startswith("/api/quizzes/")
+        or path.startswith("/api/teacher/push/")
     )
     if role == "teacher" and teacher_allowed:
         return None
@@ -2594,6 +2595,217 @@ def trigger_auto_reminders():
     return jsonify(result)
 
 
+# ----------------- DAILY TEACHER ATTENDANCE PUSH REMINDER (PKT UTC+5) -----------------
+PKT_TZ = timezone(timedelta(hours=5))
+TEACHER_PUSH_SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teacher_push_subscriptions.json")
+TEACHER_REMINDER_SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teacher_reminder_settings.json")
+TEACHER_REMINDER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teacher_reminder_log.json")
+
+
+def load_teacher_push_subscriptions():
+    remote = supabase_kv_get("teacher_push_subscriptions")
+    if isinstance(remote, list):
+        return remote
+    if not os.path.exists(TEACHER_PUSH_SUBS_FILE):
+        return []
+    try:
+        with open(TEACHER_PUSH_SUBS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_teacher_push_subscriptions(subs):
+    supabase_kv_set("teacher_push_subscriptions", subs)
+    try:
+        with open(TEACHER_PUSH_SUBS_FILE, "w", encoding="utf-8") as f:
+            json.dump(subs, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def load_teacher_reminder_settings():
+    default = {"enabled": True, "time": "16:35"}
+    remote = supabase_kv_get("teacher_reminder_settings")
+    if isinstance(remote, dict) and remote.get("time"):
+        return {"enabled": bool(remote.get("enabled", True)), "time": str(remote.get("time", "16:35"))}
+    if os.path.exists(TEACHER_REMINDER_SETTINGS_FILE):
+        try:
+            with open(TEACHER_REMINDER_SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("time"):
+                return {"enabled": bool(data.get("enabled", True)), "time": str(data.get("time", "16:35"))}
+        except (OSError, ValueError):
+            pass
+    return default
+
+
+def save_teacher_reminder_settings(cfg):
+    clean = {"enabled": bool(cfg.get("enabled", True)), "time": str(cfg.get("time", "16:35")).strip() or "16:35"}
+    supabase_kv_set("teacher_reminder_settings", clean)
+    try:
+        with open(TEACHER_REMINDER_SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return clean
+
+
+def load_teacher_reminder_log():
+    remote = supabase_kv_get("teacher_reminder_log")
+    if isinstance(remote, dict):
+        return remote
+    if os.path.exists(TEACHER_REMINDER_LOG_FILE):
+        try:
+            with open(TEACHER_REMINDER_LOG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    return {}
+
+
+def save_teacher_reminder_log(log_data):
+    supabase_kv_set("teacher_reminder_log", log_data)
+    try:
+        with open(TEACHER_REMINDER_LOG_FILE, "w", encoding="utf-8") as f:
+            json.dump(log_data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return {"sent": 0, "failed": 0, "total_devices": 0}
+    subs = load_teacher_push_subscriptions()
+    if not subs:
+        return {"sent": 0, "failed": 0, "total_devices": 0}
+    sent = 0
+    failed = 0
+    dead_endpoints = set()
+    payload = json.dumps({"title": title, "body": body, "url": "/teacher", "tag": tag})
+    for entry in subs:
+        sub_info = entry.get("subscription")
+        if not sub_info:
+            continue
+        try:
+            webpush(
+                subscription_info=sub_info,
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_EMAIL},
+            )
+            sent += 1
+        except WebPushException as exc:
+            failed += 1
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code in (404, 410):
+                dead_endpoints.add(sub_info.get("endpoint"))
+        except Exception:
+            failed += 1
+    if dead_endpoints:
+        cleaned = [s for s in subs if (s.get("subscription") or {}).get("endpoint") not in dead_endpoints]
+        save_teacher_push_subscriptions(cleaned)
+    return {"sent": sent, "failed": failed, "total_devices": len(subs)}
+
+
+def run_teacher_attendance_reminder(now_pkt=None):
+    """Send 1 daily attendance reminder push to all subscribed teachers at the configured PKT time."""
+    now_pkt = now_pkt or datetime.now(PKT_TZ)
+    cfg = load_teacher_reminder_settings()
+    if not cfg.get("enabled", True):
+        return {"skipped": "disabled", "sent": 0}
+
+    today_iso = now_pkt.date().isoformat()
+    # Skip regular Sundays unless a Custom Sunday class is scheduled
+    if now_pkt.weekday() == 6:
+        try:
+            sun_dates = {rec.get("date") for rec in load_sunday_schedule()}
+            if today_iso not in sun_dates:
+                return {"skipped": "sunday", "sent": 0}
+        except Exception:
+            return {"skipped": "sunday", "sent": 0}
+
+    target_time = cfg.get("time", "16:35")
+    if now_pkt.strftime("%H:%M") < target_time:
+        return {"skipped": "before_time", "sent": 0}
+
+    log_data = load_teacher_reminder_log()
+    if log_data.get("last_sent_date") == today_iso:
+        return {"skipped": "already_sent_today", "sent": 0}
+
+    res = send_push_to_all_teachers(
+        title="PEMS Academy — Attendance Reminder",
+        body="Assalam-o-Alaikum, please take today's hall attendance now!",
+        tag=f"teacher-att-{today_iso}",
+    )
+    if res["sent"] > 0:
+        log_data["last_sent_date"] = today_iso
+        save_teacher_reminder_log(log_data)
+    return {"date": today_iso, **res}
+
+
+@app.route("/api/teacher/push/subscribe", methods=["POST"])
+def teacher_push_subscribe():
+    data = request.json or {}
+    subscription = data.get("subscription")
+    if not isinstance(subscription, dict) or not subscription.get("endpoint"):
+        return jsonify({"error": "Valid push subscription is required."}), 400
+    teacher_name = session.get("teacher_name") or (data.get("teacher_name") or "Teacher").strip()
+    subs = load_teacher_push_subscriptions()
+    endpoint = subscription["endpoint"]
+    subs = [s for s in subs if (s.get("subscription") or {}).get("endpoint") != endpoint]
+    subs.append({
+        "teacher_name": teacher_name,
+        "subscription": subscription,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    save_teacher_push_subscriptions(subs)
+    return jsonify({"success": True, "count": len(subs)}), 201
+
+
+@app.route("/api/teacher/push/unsubscribe", methods=["POST"])
+def teacher_push_unsubscribe():
+    data = request.json or {}
+    endpoint = (data.get("endpoint") or "").strip()
+    if not endpoint:
+        return jsonify({"error": "endpoint is required."}), 400
+    subs = load_teacher_push_subscriptions()
+    subs = [s for s in subs if (s.get("subscription") or {}).get("endpoint") != endpoint]
+    save_teacher_push_subscriptions(subs)
+    return jsonify({"success": True})
+
+
+@app.route("/api/teacher-reminder-settings", methods=["GET", "POST"])
+def handle_teacher_reminder_settings():
+    if request.method == "POST":
+        data = request.json or {}
+        t_val = str(data.get("time") or "16:35").strip()
+        if not re.match(r"^\d{2}:\d{2}$", t_val):
+            return jsonify({"error": "Time must be in HH:MM format (e.g. 16:35)."}), 400
+        hh, mm = map(int, t_val.split(":"))
+        if hh > 23 or mm > 59:
+            return jsonify({"error": "Enter a valid 24-hour time."}), 400
+        saved = save_teacher_reminder_settings({"enabled": bool(data.get("enabled", True)), "time": t_val})
+        return jsonify(saved)
+
+    cfg = load_teacher_reminder_settings()
+    subs = load_teacher_push_subscriptions()
+    teachers = sorted({s.get("teacher_name") or "Teacher" for s in subs})
+    return jsonify({**cfg, "subscribed_devices": len(subs), "subscribed_teachers": teachers})
+
+
+@app.route("/api/teacher-reminder/send-now", methods=["POST"])
+def send_teacher_reminder_now():
+    res = send_push_to_all_teachers(
+        title="PEMS Academy — Attendance Reminder",
+        body="Assalam-o-Alaikum, please take today's hall attendance now!",
+        tag=f"teacher-att-manual-{int(time.time())}",
+    )
+    return jsonify(res)
+
+
 @app.route("/health")
 def health_check():
     return jsonify({"status": "ok"})
@@ -2610,12 +2822,20 @@ def _start_auto_reminder_worker():
 
     def _loop():
         time.sleep(15)
+        last_fee_check = 0.0
         while True:
             try:
-                run_due_date_auto_reminders()
+                run_teacher_attendance_reminder()
             except Exception:
-                logging.exception("Auto fee reminder worker failed")
-            time.sleep(3600)  # check every hour; sends max once/day per due family
+                logging.exception("Teacher attendance reminder worker failed")
+            now_ts = time.time()
+            if now_ts - last_fee_check >= 3600:
+                last_fee_check = now_ts
+                try:
+                    run_due_date_auto_reminders()
+                except Exception:
+                    logging.exception("Auto fee reminder worker failed")
+            time.sleep(60)  # check every minute for teacher reminder time; fee reminders run hourly
 
     t = threading.Thread(target=_loop, daemon=True)
     t.start()
