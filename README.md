@@ -1,6 +1,6 @@
 # PEMS Academy — Tuition Management App
 
-A web and installable PWA built to run day-to-day operations at PEMS Academy (45+ families, 80+ students across multiple halls), replacing paper attendance registers and manual WhatsApp fee tracking.
+A web and installable PWA built to run day-to-day operations at PEMS Academy , replacing paper attendance registers and manual WhatsApp fee tracking.
 
 Built with Flask, Supabase, and vanilla JS/Tailwind so parents, teachers, and admins can install it straight onto their phones without going through an app store.
 
