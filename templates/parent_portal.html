@@ -951,7 +951,20 @@
         const ok = await syncParentPushSubscription();
         document.getElementById("push-optin-banner")?.classList.add("hidden");
         document.getElementById("modal-push-nudge")?.classList.add("hidden");
+        document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
         if (ok) {
+          // Immediately send a welcome test push so parent sees it pop up outside right away!
+          try {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+              fetch("/api/parent/push/test-self", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ subscription: sub.toJSON(), url: "/parent" }),
+              }).catch(() => {});
+            }
+          } catch (_) {}
           alert("Notifications enabled! Ab aapko zaroori academy updates milenge.");
         }
       } catch (err) {
@@ -1262,19 +1275,28 @@
         if (subtitle) subtitle.textContent = 'Safari mein Share (↑) dabain → "Add to Home Screen" karein.';
         if (btn) btn.classList.add("hidden");
         banner.classList.remove("hidden");
+      } else {
+        // Always show install banner in regular browser even if Chrome didn't emit beforeinstallprompt yet
+        setTimeout(() => {
+          const stillNotInstalled = !(window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true);
+          if (stillNotInstalled) banner.classList.remove("hidden");
+        }, 1200);
       }
     })();
 
     async function triggerPwaInstall() {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      try {
-        const choice = await deferredInstallPrompt.userChoice;
-        if (choice && choice.outcome === "accepted") {
-          document.getElementById("pwa-install-banner")?.classList.add("hidden");
-        }
-      } catch (e) {}
-      deferredInstallPrompt = null;
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        try {
+          const choice = await deferredInstallPrompt.userChoice;
+          if (choice && choice.outcome === "accepted") {
+            document.getElementById("pwa-install-banner")?.classList.add("hidden");
+          }
+        } catch (e) {}
+        deferredInstallPrompt = null;
+      } else {
+        alert('App install karne ke liye:\nChrome mein upar right side 3 dots (⋮) dabain → "Install app" ya "Add to Home screen" select karein.');
+      }
     }
   </script>
 </body>

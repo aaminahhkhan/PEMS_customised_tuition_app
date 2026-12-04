@@ -276,6 +276,29 @@
     </div>
   </div>
 
+  <!-- MODAL: TEACHER PUSH NOTIFICATION NUDGE (Auto-pops on open until enabled) -->
+  <div id="modal-teacher-push-nudge" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
+    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xs w-full p-6 text-center space-y-4">
+      <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shadow-sm">
+        <i class="fa-solid fa-bell text-2xl text-indigo-600"></i>
+      </div>
+      <div class="space-y-1.5">
+        <h3 id="t-nudge-title" class="text-base font-black text-slate-900">Turn On Attendance Reminders</h3>
+        <p id="t-nudge-body" class="text-xs text-slate-600 leading-relaxed">
+          Tap <b>Allow</b> so your phone rings every day at attendance time.
+        </p>
+      </div>
+      <div class="space-y-2 pt-1">
+        <button id="t-nudge-allow-btn" type="button" onclick="enableTeacherPushNotifications()" class="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold rounded-xl shadow-md flex items-center justify-center gap-2">
+          <i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>
+        </button>
+        <button type="button" onclick="document.getElementById('modal-teacher-push-nudge').classList.add('hidden')" class="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-600">
+          Maybe later
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: TEACHER NOTIFICATIONS & ACADEMY NOTICES -->
   <div id="modal-teacher-notifications" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
     <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full max-h-[82vh] flex flex-col overflow-hidden">
@@ -291,10 +314,8 @@
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
-      <div id="teacher-modal-enable-bar" class="hidden px-4 pt-3">
-        <button type="button" onclick="enableTeacherPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
-          <i class="fa-solid fa-bell"></i> <span>Turn On Daily Attendance Reminders</span>
-        </button>
+      <div id="teacher-modal-enable-bar" class="px-4 pt-3">
+        <!-- Live notification status + enable / test button injected by JS -->
       </div>
       <div id="teacher-notifications-list" class="p-4 overflow-y-auto space-y-2.5 flex-1">
         <p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>
@@ -799,16 +820,26 @@
       });
     })();
     async function triggerTeacherPwaInstall() {
-      if (!teacherDeferredInstall) return;
-      teacherDeferredInstall.prompt();
-      try {
-        const choice = await teacherDeferredInstall.userChoice;
-        if (choice && choice.outcome === "accepted") {
-          document.getElementById("teacher-install-banner")?.classList.add("hidden");
-        }
-      } catch (e) {}
-      teacherDeferredInstall = null;
+      if (teacherDeferredInstall) {
+        teacherDeferredInstall.prompt();
+        try {
+          const choice = await teacherDeferredInstall.userChoice;
+          if (choice && choice.outcome === "accepted") {
+            document.getElementById("teacher-install-banner")?.classList.add("hidden");
+          }
+        } catch (e) {}
+        teacherDeferredInstall = null;
+      } else {
+        alert('To install PEMS Teacher App:\nTap Chrome menu (⋮ 3 dots top-right) → "Add to Home screen" or "Install app".');
+      }
     }
+
+    // Show install banner in regular browser even if Chrome didn't fire beforeinstallprompt yet
+    setTimeout(() => {
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      const banner = document.getElementById("teacher-install-banner");
+      if (!isStandalone && banner) banner.classList.remove("hidden");
+    }, 1500);
 
     // --- TEACHER DAILY ATTENDANCE PUSH REMINDER ---
     function teacherUrlBase64ToUint8Array(base64String) {
@@ -818,10 +849,10 @@
       return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
     }
 
-    async function syncTeacherPushSubscription() {
+    async function getOrCreateTeacherPushSub() {
       const keyRes = await fetch("/api/parent/push/public-key");
       const keyData = await keyRes.json();
-      if (!keyData.enabled || !keyData.public_key) return false;
+      if (!keyData.enabled || !keyData.public_key) return null;
       const reg = await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
       if (!sub) {
@@ -830,6 +861,12 @@
           applicationServerKey: teacherUrlBase64ToUint8Array(keyData.public_key),
         });
       }
+      return sub;
+    }
+
+    async function syncTeacherPushSubscription() {
+      const sub = await getOrCreateTeacherPushSub();
+      if (!sub) return false;
       const teacherName = document.getElementById("teacher-name-input")?.value || "Teacher";
       const res = await fetch("/api/teacher/push/subscribe", {
         method: "POST",
@@ -839,40 +876,121 @@
       return res.ok;
     }
 
+    function renderTeacherPushStatusBar(isSubscribed) {
+      const bar = document.getElementById("teacher-modal-enable-bar");
+      if (!bar) return;
+      if (!("Notification" in window) || !("PushManager" in window)) {
+        bar.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">Open in Chrome (not WhatsApp browser) to enable phone notifications.</div>`;
+        return;
+      }
+      if (Notification.permission === "granted" && isSubscribed) {
+        bar.innerHTML = `
+          <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold text-emerald-800"><i class="fa-solid fa-circle-check mr-1"></i> Phone Notifications: ON</span>
+            <button type="button" onclick="testTeacherSelfPush()" class="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold rounded-lg">Test Phone</button>
+          </div>`;
+      } else if (Notification.permission === "denied") {
+        bar.innerHTML = `<div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">Notifications are blocked in Chrome. Tap the lock/tune icon next to the URL → <b>Permissions → Notifications → Allow</b>, then reload.</div>`;
+      } else {
+        bar.innerHTML = `
+          <button type="button" onclick="enableTeacherPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
+            <i class="fa-solid fa-bell"></i> <span>Turn On Daily Attendance Reminders</span>
+          </button>`;
+      }
+    }
+
+    async function testTeacherSelfPush() {
+      try {
+        const sub = await getOrCreateTeacherPushSub();
+        if (!sub) {
+          alert("Please tap 'Turn On Daily Attendance Reminders' first.");
+          return;
+        }
+        await syncTeacherPushSubscription();
+        const res = await fetch("/api/parent/push/test-self", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subscription: sub.toJSON(), url: "/teacher" }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          alert("Test notification sent! If you don't see it pop up at the top of your phone, check Android Phone Settings → Apps → Chrome / PEMS Teacher → Notifications → Allow.");
+        } else {
+          alert(data.error || "Could not deliver test notification.");
+        }
+      } catch (e) {
+        alert("Test failed: " + (e.message || e));
+      }
+    }
+
     async function enableTeacherPushNotifications() {
       try {
         const perm = await Notification.requestPermission();
         if (perm !== "granted") {
-          alert("Please allow notifications in your browser settings to receive attendance reminders.");
+          renderTeacherPushStatusBar(false);
+          alert("Notifications were blocked. In Chrome tap the top-left icon → Permissions → Notifications → Allow.");
           return;
         }
         const ok = await syncTeacherPushSubscription();
+        renderTeacherPushStatusBar(ok);
         if (ok) {
           document.getElementById("teacher-push-banner")?.classList.add("hidden");
-          alert("Daily attendance reminders enabled!");
+          document.getElementById("modal-teacher-push-nudge")?.classList.add("hidden");
+          // Immediately send a welcome test push so the teacher sees it pop up outside right away!
+          const sub = await getOrCreateTeacherPushSub().catch(() => null);
+          if (sub) {
+            fetch("/api/parent/push/test-self", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ subscription: sub.toJSON(), url: "/teacher" }),
+            }).catch(() => {});
+          }
+          alert("Daily attendance reminders enabled! A test notification was just sent to your phone.");
+        } else {
+          alert("Could not save notification subscription. Please refresh and try again.");
         }
       } catch (e) {
-        alert("Could not enable notifications on this browser.");
+        alert("Could not enable notifications on this browser (open in Chrome on HTTPS).");
       }
     }
 
     (function initTeacherPushBanner() {
       const banner = document.getElementById("teacher-push-banner");
-      const modalBar = document.getElementById("teacher-modal-enable-bar");
-      if (!banner || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+      const nudge = document.getElementById("modal-teacher-push-nudge");
+      if (!banner) return;
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        banner.classList.remove("hidden");
+        renderTeacherPushStatusBar(false);
+        return;
+      }
       if (Notification.permission === "granted") {
         syncTeacherPushSubscription().then(ok => {
-          if (!ok) {
-            banner.classList.remove("hidden");
-            modalBar?.classList.remove("hidden");
-          }
+          renderTeacherPushStatusBar(ok);
+          if (!ok) banner.classList.remove("hidden");
         }).catch(() => {
+          renderTeacherPushStatusBar(false);
           banner.classList.remove("hidden");
-          modalBar?.classList.remove("hidden");
         });
       } else if (Notification.permission === "default") {
         banner.classList.remove("hidden");
-        modalBar?.classList.remove("hidden");
+        renderTeacherPushStatusBar(false);
+        if (nudge) {
+          setTimeout(() => {
+            if (Notification.permission === "default") nudge.classList.remove("hidden");
+          }, 700);
+        }
+      } else {
+        banner.classList.add("hidden");
+        renderTeacherPushStatusBar(false);
+        if (nudge) {
+          const t = document.getElementById("t-nudge-title");
+          const b = document.getElementById("t-nudge-body");
+          const btn = document.getElementById("t-nudge-allow-btn");
+          if (t) t.textContent = "Notifications Blocked";
+          if (b) b.innerHTML = "Notifications are blocked on this browser. Tap Chrome's top-left icon → <b>Permissions → Notifications → Allow</b>.";
+          if (btn) btn.classList.add("hidden");
+          setTimeout(() => nudge.classList.remove("hidden"), 700);
+        }
       }
     })();
 
