@@ -2790,6 +2790,8 @@ def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
                 data=payload,
                 vapid_private_key=VAPID_PRIVATE_KEY,
                 vapid_claims={"sub": VAPID_EMAIL},
+                ttl=3600,
+                headers={"Urgency": "high"},
             )
             sent += 1
         except WebPushException as exc:
@@ -2830,14 +2832,15 @@ def run_teacher_attendance_reminder(now_pkt=None):
     if log_data.get("last_sent_date") == today_iso:
         return {"skipped": "already_sent_today", "sent": 0}
 
+    # Mark today's daily reminder right away so in-app history never duplicates every minute if 0 devices subscribed
+    log_data["last_sent_date"] = today_iso
+    save_teacher_reminder_log(log_data)
+
     res = send_push_to_all_teachers(
         title="PEMS Academy — Attendance Reminder",
         body="Assalam-o-Alaikum, please take today's hall attendance now!",
         tag=f"teacher-att-{today_iso}",
     )
-    if res["sent"] > 0:
-        log_data["last_sent_date"] = today_iso
-        save_teacher_reminder_log(log_data)
     return {"date": today_iso, **res}
 
 
