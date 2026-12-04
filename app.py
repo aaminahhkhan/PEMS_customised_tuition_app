@@ -2169,6 +2169,7 @@ def assign_students_to_hall():
 def service_worker():
     resp = send_from_directory(os.path.join(app.root_path, "static"), "sw.js", mimetype="application/javascript")
     resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return resp
 
 
@@ -2313,6 +2314,8 @@ def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee"):
                 data=payload,
                 vapid_private_key=VAPID_PRIVATE_KEY,
                 vapid_claims={"sub": VAPID_EMAIL},
+                ttl=3600,
+                headers={"Urgency": "high"},
                 timeout=10,
             )
             sent += 1
@@ -2374,6 +2377,37 @@ def push_unsubscribe():
     if removed > 0:
         save_push_subscriptions(subs)
     return jsonify({"success": True, "removed": removed})
+
+
+@app.route("/api/parent/push/test-self", methods=["POST"])
+def push_test_self():
+    """Send an immediate high-urgency test push ONLY to the caller's own browser subscription."""
+    data = request.json or {}
+    sub_info = data.get("subscription")
+    portal_url = data.get("url") or "/parent"
+    if not isinstance(sub_info, dict) or not sub_info.get("endpoint"):
+        return jsonify({"error": "No push subscription found on this device."}), 400
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return jsonify({"error": "Push notifications are not configured on the server."}), 500
+    payload = json.dumps({
+        "title": "PEMS Academy — Notifications Working!",
+        "body": "Great! Your phone will now receive academy alerts outside the app.",
+        "url": portal_url,
+        "tag": f"pems-test-{int(time.time())}",
+    })
+    try:
+        webpush(
+            subscription_info=sub_info,
+            data=payload,
+            vapid_private_key=VAPID_PRIVATE_KEY,
+            vapid_claims={"sub": VAPID_EMAIL},
+            ttl=3600,
+            headers={"Urgency": "high"},
+            timeout=10,
+        )
+        return jsonify({"success": True, "sent": 1})
+    except Exception as exc:
+        return jsonify({"error": f"Push delivery failed: {str(exc)[:160]}"}), 502
 
 
 @app.route("/api/parent/notifications")
