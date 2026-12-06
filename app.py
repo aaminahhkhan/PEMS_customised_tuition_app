@@ -563,8 +563,8 @@ def get_stats():
     if not r_att.ok:
         return jsonify({"error": "Could not load attendance statistics."}), 502
     att_list = [normalize_attendance_row(a) for a in r_att.json()]
-    present_today = len([a for a in att_list if a.get("status") == "PRESENT"])
-    absent_today = len([a for a in att_list if a.get("status") == "ABSENT"])
+    present_today = len([a for a in att_list if a.get("published_status") == "PRESENT"])
+    absent_today = len([a for a in att_list if a.get("published_status") == "ABSENT"])
     if not set_ok:
         return jsonify({"error": "Could not load academy settings."}), 502
 
@@ -764,17 +764,84 @@ def handle_students():
 
 # ----------------- SINGLE-SCREEN ATTENDANCE (2-HALL SUPPORT) -----------------
 LEAVE_MARKER_PREFIX = "[LEAVE]"
+DRAFT_MARKER_RE = re.compile(r"^\[DRAFT(?::(PRESENT|ABSENT|LEAVE))?\]\s*")
 
 
 def normalize_attendance_row(row):
-    """Translate fallback [LEAVE]-tagged attendance rows back to LEAVE status seamlessly."""
+    """Parse [DRAFT[:PREV]] and fallback [LEAVE] tags for Staff (Teacher & Admin) views."""
     if not isinstance(row, dict):
         return row
-    marked_by = str(row.get("marked_by") or "")
-    if marked_by.startswith(LEAVE_MARKER_PREFIX):
-        cleaned = marked_by[len(LEAVE_MARKER_PREFIX):].strip() or "Admin"
-        return {**row, "status": "LEAVE", "marked_by": cleaned}
-    return row
+    raw_marked_by = str(row.get("marked_by") or "")
+    rest = raw_marked_by
+    is_draft = False
+    prev_published = None
+
+    draft_match = DRAFT_MARKER_RE.match(rest)
+    if draft_match:
+        is_draft = True
+        prev_published = draft_match.group(1)  # None or 'PRESENT'|'ABSENT'|'LEAVE'
+        rest = rest[draft_match.end():]
+
+    status = row.get("status")
+    has_leave_prefix = rest.startswith(LEAVE_MARKER_PREFIX)
+    if has_leave_prefix:
+        status = "LEAVE"
+        rest = rest[len(LEAVE_MARKER_PREFIX):]
+
+    if is_draft or has_leave_prefix:
+        cleaned_mb = rest.strip() or "Admin"
+    else:
+        cleaned_mb = row.get("marked_by")
+
+    published_status = prev_published if is_draft else status
+    return {
+        **row,
+        "status": status,
+        "marked_by": cleaned_mb,
+        "is_draft": is_draft,
+        "published_status": published_status,
+    }
+
+
+def normalize_attendance_row_for_parent(row):
+    """Return ONLY finalized (Saved) attendance for Parent/Student views; hide unpublished drafts."""
+    if not isinstance(row, dict):
+        return None
+    norm = normalize_attendance_row(row)
+    pub_status = norm.get("published_status")
+    if pub_status not in ("PRESENT", "ABSENT", "LEAVE"):
+        return None
+    return {
+        **norm,
+        "status": pub_status,
+        "is_draft": False,
+        "published_status": pub_status,
+    }
+
+
+def _prune_absent_notif_history(family_id, student_name, day_iso):
+    """Remove today's in-app absent history item if a student's saved attendance was corrected to Present/Leave."""
+    if not family_id or not student_name or not day_iso:
+        return
+    sname_lower = student_name.strip().lower()
+    with _notif_history_lock:
+        items = load_notif_history()
+        filtered = [
+            item for item in items
+            if not (
+                item.get("family_id") == family_id
+                and item.get("kind") == "absent"
+                and (day_iso in str(item.get("body") or "") or str(item.get("created_at") or "")[:10] == day_iso)
+                and sname_lower in (f"{item.get('title', '')} {item.get('body', '')}").lower()
+            )
+        ]
+        if len(filtered) != len(items):
+            supabase_kv_set("parent_notif_history", filtered)
+            try:
+                with open(NOTIF_HISTORY_FILE, "w", encoding="utf-8") as f:
+                    json.dump(filtered, f, ensure_ascii=False, indent=2)
+            except OSError:
+                pass
 
 
 def _get_cached_active_students_for_attendance(headers):
@@ -828,7 +895,7 @@ def send_push_to_teacher(teacher_name, title, body, tag="teacher-save-nudge"):
 
 
 def check_and_ping_unsaved_attendance(day_iso, teacher_name):
-    """If a teacher started marking roll call but a hall they touched is still Partial 20 mins later, send a friendly nudge."""
+    """If a teacher started marking roll call (draft or partial) and hasn't finalized Save 20 mins later, send a friendly nudge."""
     key = (day_iso, (teacher_name or "").strip().lower())
     with _partial_att_timers_lock:
         _partial_att_timers.pop(key, None)
@@ -850,35 +917,41 @@ def check_and_ping_unsaved_attendance(day_iso, teacher_name):
     touched_halls = set()
     for s in students:
         h = s.get("hall_name") or "Hall 1"
-        bucket = by_hall.setdefault(h, {"total": 0, "saved": 0})
+        bucket = by_hall.setdefault(h, {"total": 0, "saved": 0, "draft": 0})
         bucket["total"] += 1
         rec = att_map.get(s["id"])
         if rec:
-            bucket["saved"] += 1
+            if rec.get("is_draft"):
+                bucket["draft"] += 1
+            else:
+                bucket["saved"] += 1
             mb = (rec.get("marked_by") or "").strip().lower()
             if mb == target_lower:
                 touched_halls.add(h)
 
     partial_halls = [
-        (h, by_hall[h]["saved"], by_hall[h]["total"])
+        (h, by_hall[h]["saved"], by_hall[h]["total"], by_hall[h]["draft"])
         for h in sorted(touched_halls)
-        if by_hall[h]["saved"] < by_hall[h]["total"]
+        if by_hall[h]["saved"] < by_hall[h]["total"] or by_hall[h]["draft"] > 0
     ]
     if not partial_halls:
         return {"sent": 0, "skipped": "all_saved"}
 
-    summary = ", ".join(f"{h} ({sv}/{tot})" for h, sv, tot in partial_halls)
+    summary = ", ".join(
+        f"{h} ({dr} unsaved draft)" if dr > 0 and sv == 0 else f"{h} ({sv}/{tot})"
+        for h, sv, tot, dr in partial_halls
+    )
     res = send_push_to_teacher(
         teacher_name,
         "PEMS Academy — Friendly Reminder",
-        f"Hi {teacher_name}! You started roll call in {summary}. Don't forget to tap 'Save Attendance' when done!",
+        f"Hi {teacher_name}! You started roll call in {summary}. Don't forget to tap 'Save Attendance' to update parents!",
         tag=f"teacher-save-nudge-{day_iso}",
     )
-    return {**res, "partial_halls": [h for h, _, _ in partial_halls]}
+    return {**res, "partial_halls": [h for h, _, _, _ in partial_halls]}
 
 
-def _schedule_or_clear_partial_attendance_ping(day_iso, teacher_name, record_count):
-    """Schedule a 20-min reminder when a teacher toggles individual students; cancel it on full hall save."""
+def _schedule_or_clear_partial_attendance_ping(day_iso, teacher_name, record_count, is_draft=False):
+    """Schedule a 20-min reminder when a teacher saves draft toggles; cancel it when attendance is finalized."""
     if app.config.get("TESTING") or day_iso != pkt_today().isoformat():
         return
     tname = (teacher_name or "").strip()
@@ -886,7 +959,7 @@ def _schedule_or_clear_partial_attendance_ping(day_iso, teacher_name, record_cou
         return
     key = (day_iso, tname.lower())
     with _partial_att_timers_lock:
-        if record_count > 5:
+        if not is_draft and record_count > 0:
             existing = _partial_att_timers.pop(key, None)
             if existing:
                 existing.cancel()
@@ -899,6 +972,17 @@ def _schedule_or_clear_partial_attendance_ping(day_iso, teacher_name, record_cou
         timer.start()
 
 
+def _with_legacy_leave_marker(marked_by_str):
+    """Insert [LEAVE] after any [DRAFT...] prefix so normalize_attendance_row parses both cleanly."""
+    raw = str(marked_by_str or "")
+    m = DRAFT_MARKER_RE.match(raw)
+    if m:
+        prefix = raw[:m.end()].strip()
+        rest = raw[m.end():].strip()
+        return f"{prefix} {LEAVE_MARKER_PREFIX} {rest}".strip()
+    return f"{LEAVE_MARKER_PREFIX} {raw}".strip()
+
+
 @app.route("/api/attendance", methods=["GET", "POST"])
 def handle_attendance():
     headers = get_headers()
@@ -908,59 +992,158 @@ def handle_attendance():
     if request.method == "POST":
         body = request.json or {}
         records = body.get("records", []) # list of {student_id, status}
+        is_draft = bool(body.get("draft", False))
         if session.get("role") == "teacher" and session.get("teacher_name"):
             marked_by = session["teacher_name"]
         else:
             marked_by = body.get("marked_by", "Teacher")
         if not records:
             return jsonify({"message": "No records provided"}), 400
-        
-        # Upsert attendance records
+
         valid_statuses = {"PRESENT", "ABSENT", "LEAVE"}
-        payload = []
+        validated_records = []
         for r in records:
             st = (r.get("status") or "PRESENT").upper()
             if st not in valid_statuses:
                 return jsonify({"error": f"Invalid attendance status: {st}"}), 400
-            payload.append({
-                "attendance_date": att_date,
-                "student_id": r["student_id"],
-                "status": st,
-                "marked_by": marked_by
-            })
+            validated_records.append((r["student_id"], st))
 
-        # Check existing statuses for today so we only push when a student is newly marked ABSENT
-        newly_absent_ids = []
-        if att_date == pkt_today().isoformat() and not app.config.get("TESTING"):
+        # 1. DRAFT MODE: Persist in Teacher & Admin Portals ONLY; never notify parents or alter Parent Portal
+        if is_draft:
+            prev_pub_map = {}
             try:
-                absent_in_payload = [row["student_id"] for row in payload if row["status"] == "ABSENT"]
-                if absent_in_payload:
+                sids = [sid for sid, _ in validated_records if sid]
+                if sids:
                     r_prev = _sb_get(
                         f"{SUPABASE_URL}/rest/v1/attendance",
                         headers=headers,
                         params={
                             "attendance_date": f"eq.{att_date}",
-                            "student_id": f"in.({','.join(absent_in_payload)})",
+                            "student_id": f"in.({','.join(sids)})",
                             "select": "student_id,status,marked_by",
                         },
                     )
-                    prev_absent = {
+                    if r_prev.ok:
+                        for raw_a in r_prev.json():
+                            norm_a = normalize_attendance_row(raw_a)
+                            if norm_a.get("student_id"):
+                                prev_pub_map[norm_a["student_id"]] = norm_a.get("published_status")
+            except Exception:
+                prev_pub_map = {}
+
+            payload = []
+            for sid, st in validated_records:
+                prev_pub = prev_pub_map.get(sid)
+                if prev_pub and prev_pub == st:
+                    # Tapped back to the exact status already published to parents -> clear draft state cleanly
+                    row_mb = marked_by
+                elif prev_pub in valid_statuses:
+                    row_mb = f"[DRAFT:{prev_pub}] {marked_by}".strip()
+                else:
+                    row_mb = f"[DRAFT] {marked_by}".strip()
+                payload.append({
+                    "attendance_date": att_date,
+                    "student_id": sid,
+                    "status": st,
+                    "marked_by": row_mb,
+                })
+
+            upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
+            resp = requests.post(
+                f"{SUPABASE_URL}/rest/v1/attendance",
+                headers=upsert_headers,
+                params={"on_conflict": "attendance_date,student_id"},
+                json=payload,
+            )
+            if resp.ok:
+                _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records), is_draft=True)
+                return jsonify({"success": True, "draft": True, "count": len(records), "marked_by": marked_by})
+            if "attendance_status_check" in (resp.text or ""):
+                compat_payload = [
+                    {**row, "status": "ABSENT", "marked_by": _with_legacy_leave_marker(row["marked_by"])}
+                    if row["status"] == "LEAVE" else row
+                    for row in payload
+                ]
+                compat_resp = requests.post(
+                    f"{SUPABASE_URL}/rest/v1/attendance",
+                    headers=upsert_headers,
+                    params={"on_conflict": "attendance_date,student_id"},
+                    json=compat_payload,
+                )
+                if compat_resp.ok:
+                    _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records), is_draft=True)
+                    return jsonify({"success": True, "draft": True, "count": len(records), "marked_by": marked_by})
+                return jsonify({"error": compat_resp.text}), compat_resp.status_code
+            return jsonify({"error": resp.text}), resp.status_code
+
+        # 2. FINAL SAVE / PUBLISH MODE: Update Parent Portal & ping parents ONLY for newly finalized ABSENT students
+        payload = [
+            {
+                "attendance_date": att_date,
+                "student_id": sid,
+                "status": st,
+                "marked_by": marked_by,
+            }
+            for sid, st in validated_records
+        ]
+
+        newly_absent_ids = []
+        corrected_from_absent_ids = []
+        should_check_push = (
+            att_date == pkt_today().isoformat()
+            and (not app.config.get("TESTING") or app.config.get("TEST_ATTENDANCE_PUSH"))
+        )
+        if should_check_push:
+            try:
+                all_sids = [row["student_id"] for row in payload if row.get("student_id")]
+                if all_sids:
+                    r_prev = _sb_get(
+                        f"{SUPABASE_URL}/rest/v1/attendance",
+                        headers=headers,
+                        params={
+                            "attendance_date": f"eq.{att_date}",
+                            "student_id": f"in.({','.join(all_sids)})",
+                            "select": "student_id,status,marked_by",
+                        },
+                    )
+                    prev_pub_absent = {
                         normalize_attendance_row(a).get("student_id")
                         for a in (r_prev.json() if r_prev.ok else [])
-                        if normalize_attendance_row(a).get("status") == "ABSENT"
+                        if normalize_attendance_row(a).get("published_status") == "ABSENT"
                     }
-                    newly_absent_ids = [sid for sid in absent_in_payload if sid not in prev_absent]
+                    newly_absent_ids = [
+                        row["student_id"] for row in payload
+                        if row["status"] == "ABSENT" and row["student_id"] not in prev_pub_absent
+                    ]
+                    corrected_from_absent_ids = [
+                        row["student_id"] for row in payload
+                        if row["status"] != "ABSENT" and row["student_id"] in prev_pub_absent
+                    ]
             except Exception:
                 newly_absent_ids = []
+                corrected_from_absent_ids = []
 
-        def _notify_newly_absent(student_ids, day_iso):
-            if not student_ids or not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        def _notify_newly_absent_and_prune_corrected(absent_ids, corrected_ids, day_iso):
+            try:
+                if corrected_ids:
+                    r_corr = _sb_get(
+                        f"{SUPABASE_URL}/rest/v1/students",
+                        headers=get_headers(),
+                        params={"id": f"in.({','.join(corrected_ids)})", "select": "id,family_id,name"},
+                    )
+                    if r_corr.ok:
+                        for stu in r_corr.json():
+                            _prune_absent_notif_history(stu.get("family_id"), stu.get("name"), day_iso)
+            except Exception:
+                logging.exception("Failed pruning corrected absent history")
+
+            if not absent_ids or not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
                 return
             try:
                 r_st = _sb_get(
                     f"{SUPABASE_URL}/rest/v1/students",
                     headers=get_headers(),
-                    params={"id": f"in.({','.join(student_ids)})", "select": "id,family_id,name,class_level"},
+                    params={"id": f"in.({','.join(absent_ids)})", "select": "id,family_id,name,class_level"},
                 )
                 if not r_st.ok:
                     return
@@ -982,6 +1165,18 @@ def handle_attendance():
             except Exception:
                 logging.exception("Failed sending absent push alerts")
 
+        def _dispatch_post_save_notifications():
+            if not (newly_absent_ids or corrected_from_absent_ids):
+                return
+            if app.config.get("TESTING"):
+                _notify_newly_absent_and_prune_corrected(newly_absent_ids, corrected_from_absent_ids, att_date)
+            else:
+                threading.Thread(
+                    target=_notify_newly_absent_and_prune_corrected,
+                    args=(newly_absent_ids, corrected_from_absent_ids, att_date),
+                    daemon=True,
+                ).start()
+
         upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
         resp = requests.post(
             f"{SUPABASE_URL}/rest/v1/attendance",
@@ -990,22 +1185,16 @@ def handle_attendance():
             json=payload,
         )
         if resp.ok:
-            if newly_absent_ids:
-                threading.Thread(target=_notify_newly_absent, args=(newly_absent_ids, att_date), daemon=True).start()
-            _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records))
-            return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
+            _dispatch_post_save_notifications()
+            _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records), is_draft=False)
+            return jsonify({"success": True, "draft": False, "count": len(records), "marked_by": marked_by})
         if "attendance_status_check" in (resp.text or ""):
             # Database still has legacy (PRESENT, ABSENT) check constraint: store LEAVE permanently via [LEAVE] tag
-            compat_payload = []
-            for row in payload:
-                if row["status"] == "LEAVE":
-                    compat_payload.append({
-                        **row,
-                        "status": "ABSENT",
-                        "marked_by": f"{LEAVE_MARKER_PREFIX} {row['marked_by']}".strip(),
-                    })
-                else:
-                    compat_payload.append(row)
+            compat_payload = [
+                {**row, "status": "ABSENT", "marked_by": _with_legacy_leave_marker(row["marked_by"])}
+                if row["status"] == "LEAVE" else row
+                for row in payload
+            ]
             compat_resp = requests.post(
                 f"{SUPABASE_URL}/rest/v1/attendance",
                 headers=upsert_headers,
@@ -1013,10 +1202,9 @@ def handle_attendance():
                 json=compat_payload,
             )
             if compat_resp.ok:
-                if newly_absent_ids:
-                    threading.Thread(target=_notify_newly_absent, args=(newly_absent_ids, att_date), daemon=True).start()
-                _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records))
-                return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
+                _dispatch_post_save_notifications()
+                _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records), is_draft=False)
+                return jsonify({"success": True, "draft": False, "count": len(records), "marked_by": marked_by})
             return jsonify({"error": compat_resp.text}), compat_resp.status_code
         return jsonify({"error": resp.text}), resp.status_code
 
@@ -2369,7 +2557,11 @@ def student_details(student_id):
 
     def _fetch_att():
         r_att = _sb_get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=366", headers=headers)
-        return [normalize_attendance_row(a) for a in (r_att.json() if r_att.ok else [])]
+        rows = r_att.json() if r_att.ok else []
+        if is_staff:
+            return [normalize_attendance_row(row) for row in rows]
+        parent_rows = [normalize_attendance_row_for_parent(row) for row in rows]
+        return [row for row in parent_rows if row is not None]
 
     def _fetch_scores():
         r_scores = _sb_get(f"{SUPABASE_URL}/rest/v1/quiz_scores?student_id=eq.{student_id}&select=*,quizzes(*)&order=created_at.desc", headers=headers)
@@ -3378,8 +3570,8 @@ def parent_notifications():
         )
         if r_abs.ok:
             for raw_row in r_abs.json():
-                row = normalize_attendance_row(raw_row)
-                if row.get("status") == "LEAVE":
+                row = normalize_attendance_row_for_parent(raw_row)
+                if not row or row.get("status") != "ABSENT":
                     continue
                 stu = kid_map.get(row.get("student_id"), {})
                 stu_name = stu.get("name", "Student")

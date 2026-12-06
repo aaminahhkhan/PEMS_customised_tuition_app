@@ -244,6 +244,121 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(post_request.call_count, 4)
         self.assertEqual(patch_request.call_count, 1)
 
+    def test_attendance_draft_stays_unpublished_until_explicit_save(self):
+        with patch.object(app, "_sb_get", return_value=response([])), patch.object(
+            app.requests,
+            "post",
+            side_effect=[response([]), response([])],
+        ) as post_request:
+            draft = self.client.post(
+                "/api/attendance?date=2026-11-30",
+                json={
+                    "draft": True,
+                    "marked_by": "Teacher A",
+                    "records": [{"student_id": "student-1", "status": "ABSENT"}],
+                },
+            )
+
+            self.assertEqual(draft.status_code, 200)
+            draft_row = post_request.call_args_list[0].kwargs["json"][0]
+            self.assertTrue(draft_row["marked_by"].startswith("[DRAFT]"))
+            self.assertIsNone(app.normalize_attendance_row_for_parent(draft_row))
+
+            saved = self.client.post(
+                "/api/attendance?date=2026-11-30",
+                json={
+                    "draft": False,
+                    "marked_by": "Teacher A",
+                    "records": [{"student_id": "student-1", "status": "ABSENT"}],
+                },
+            )
+
+        self.assertEqual(saved.status_code, 200)
+        saved_row = post_request.call_args_list[1].kwargs["json"][0]
+        self.assertEqual(saved_row["marked_by"], "Teacher A")
+        self.assertEqual(app.normalize_attendance_row_for_parent(saved_row)["status"], "ABSENT")
+
+    def test_parent_student_details_hides_drafts_and_keeps_published_status(self):
+        student = {
+            "id": "student-1",
+            "family_id": "family-1",
+            "name": "Student One",
+            "class_level": "Nursery",
+            "families": {},
+        }
+        attendance_rows = [
+            {
+                "student_id": "student-1",
+                "attendance_date": "2026-11-30",
+                "status": "ABSENT",
+                "marked_by": "[DRAFT] Teacher A",
+            },
+            {
+                "student_id": "student-1",
+                "attendance_date": "2026-11-29",
+                "status": "ABSENT",
+                "marked_by": "[DRAFT:PRESENT] Teacher A",
+            },
+            {
+                "student_id": "student-1",
+                "attendance_date": "2026-11-28",
+                "status": "ABSENT",
+                "marked_by": "Teacher A",
+            },
+        ]
+
+        def supabase_get(url, **kwargs):
+            if "/students?id=eq.student-1" in url:
+                return response([student])
+            if "/attendance?" in url:
+                return response(attendance_rows)
+            return response([])
+
+        with patch.object(app, "_sb_get", side_effect=supabase_get), patch.object(
+            app, "_cache_get", return_value=None
+        ):
+            result = self.client.get("/api/student/student-1/details")
+
+        self.assertEqual(result.status_code, 200)
+        records = result.get_json()["attendance"]
+        self.assertEqual([row["attendance_date"] for row in records], ["2026-11-29", "2026-11-28"])
+        self.assertEqual([row["status"] for row in records], ["PRESENT", "ABSENT"])
+
+    def test_parent_notification_history_does_not_report_draft_absence(self):
+        today = app.pkt_today().isoformat()
+        attendance_rows = [
+            {
+                "id": "draft-absent",
+                "student_id": "student-1",
+                "attendance_date": today,
+                "status": "ABSENT",
+                "marked_by": "[DRAFT] Teacher A",
+            },
+            {
+                "id": "saved-absent",
+                "student_id": "student-1",
+                "attendance_date": today,
+                "status": "ABSENT",
+                "marked_by": "Teacher A",
+            },
+        ]
+
+        def supabase_get(url, **kwargs):
+            if "/students" in url:
+                return response([{"id": "student-1", "name": "Student One", "class_level": "Nursery"}])
+            if "/attendance" in url:
+                return response(attendance_rows)
+            return response([])
+
+        with patch.object(app, "_sb_get", side_effect=supabase_get):
+            result = self.client.get("/api/parent/notifications?family_id=family-1")
+
+        self.assertEqual(result.status_code, 200)
+        notifications = result.get_json()["notifications"]
+        absent_notifications = [item for item in notifications if item["kind"] == "absent"]
+        self.assertEqual(len(absent_notifications), 1)
+        self.assertIn("saved-absent", absent_notifications[0]["id"])
+
     def test_custom_online_fee_is_saved_and_added_to_parent_payment_total(self):
         family = {
             "id": "family-1",

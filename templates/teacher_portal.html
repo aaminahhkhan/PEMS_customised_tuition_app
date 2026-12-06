@@ -443,6 +443,22 @@
     let teacherSaveSeq = 0;
     let teacherLoadSeq = 0;
     let teacherLastSaveCompletedAt = 0;
+    let teacherAttendanceWriteQueue = Promise.resolve();
+
+    function queueTeacherAttendanceWrite(selectedDate, payload) {
+      teacherAttendanceWriteQueue = teacherAttendanceWriteQueue.catch(() => {}).then(async () => {
+        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save attendance.");
+        teacherLastSaveCompletedAt = Date.now();
+        return res;
+      });
+      return teacherAttendanceWriteQueue;
+    }
 
     async function loadTeacherAttendance(isSilent = false) {
       const hall = document.getElementById("teacher-hall-select").value;
@@ -676,23 +692,17 @@
       pendingTeacherStatuses.set(studentId, { status: newStatus, marked_by: teacherName, seq });
       renderTeacherAttendanceList(teacherAttendanceData);
 
-      // Immediate instant save to cloud so other teacher sees it in 1 second without UI flicker
+      // Persist edits for staff while keeping them unpublished to parents until Save Attendance.
       const selectedDate = getTeacherAttendanceDate();
       try {
-        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            records: [{ student_id: studentId, status: newStatus }],
-            marked_by: teacherName
-          })
+        await queueTeacherAttendanceWrite(selectedDate, {
+          records: [{ student_id: studentId, status: newStatus }],
+          marked_by: teacherName,
+          draft: true
         });
-        if (res.ok) {
-          teacherLastSaveCompletedAt = Date.now();
-          const cur = pendingTeacherStatuses.get(studentId);
-          if (cur && cur.seq === seq) {
-            pendingTeacherStatuses.delete(studentId);
-          }
+        const cur = pendingTeacherStatuses.get(studentId);
+        if (cur && cur.seq === seq) {
+          pendingTeacherStatuses.delete(studentId);
         }
       } catch (err) {
         console.error("Failed saving single attendance toggle", err);
@@ -708,7 +718,16 @@
         pendingTeacherStatuses.set(s.student_id, { status: 'PRESENT', marked_by: teacherName, seq: batchSeq });
       });
       renderTeacherAttendanceList(teacherAttendanceData);
-      saveTeacherAttendance();
+      const selectedDate = getTeacherAttendanceDate();
+      queueTeacherAttendanceWrite(selectedDate, {
+        records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
+        marked_by: teacherName,
+        draft: true
+      }).then(() => {
+        for (const [sid, entry] of pendingTeacherStatuses.entries()) {
+          if (entry.seq === batchSeq) pendingTeacherStatuses.delete(sid);
+        }
+      }).catch(err => console.error("Failed saving attendance draft", err));
     }
 
     async function saveTeacherAttendance() {
@@ -720,24 +739,18 @@
       });
       const payload = {
         records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
-        marked_by: teacherName
+        marked_by: teacherName,
+        draft: false
       };
 
       try {
-        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        if (res.ok) {
-          teacherLastSaveCompletedAt = Date.now();
-          for (const [sid, entry] of pendingTeacherStatuses.entries()) {
-            if (entry.seq <= batchSeq) pendingTeacherStatuses.delete(sid);
-          }
-          await loadTeacherAttendance(true);
-          alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
+        await queueTeacherAttendanceWrite(selectedDate, payload);
+        for (const [sid, entry] of pendingTeacherStatuses.entries()) {
+          if (entry.seq <= batchSeq) pendingTeacherStatuses.delete(sid);
         }
-      } catch (err) { alert("Error saving attendance"); }
+        await loadTeacherAttendance(true);
+        alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
+      } catch (err) { alert(err.message || "Error saving attendance"); }
     }
 
     // QUIZZES LOGIC
