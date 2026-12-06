@@ -71,6 +71,17 @@ def _parse_teacher_accounts(raw: str) -> dict:
 TEACHER_ACCOUNTS = _parse_teacher_accounts(os.environ.get("TEACHER_ACCOUNTS", ""))
 
 
+PKT_TZ = timezone(timedelta(hours=5))
+
+
+def pkt_now():
+    return datetime.now(PKT_TZ)
+
+
+def pkt_today():
+    return pkt_now().date()
+
+
 def format_ordinal_day(day) -> str:
     n = int(day or 5)
     if 11 <= (n % 100) <= 13:
@@ -520,7 +531,7 @@ def teacher_portal():
 @app.route("/api/stats")
 def get_stats():
     headers = get_headers()
-    today_str = date.today().isoformat()
+    today_str = pkt_today().isoformat()
 
     if app.config.get("TESTING"):
         r_students = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=id,is_active", headers=headers)
@@ -764,15 +775,16 @@ def normalize_attendance_row(row):
 @app.route("/api/attendance", methods=["GET", "POST"])
 def handle_attendance():
     headers = get_headers()
-    att_date = request.args.get("date", date.today().isoformat())
+    att_date = request.args.get("date", pkt_today().isoformat())
     hall_filter = request.args.get("hall", "ALL")
 
     if request.method == "POST":
-        records = request.json.get("records", []) # list of {student_id, status}
+        body = request.json or {}
+        records = body.get("records", []) # list of {student_id, status}
         if session.get("role") == "teacher" and session.get("teacher_name"):
             marked_by = session["teacher_name"]
         else:
-            marked_by = request.json.get("marked_by", "Teacher")
+            marked_by = body.get("marked_by", "Teacher")
         if not records:
             return jsonify({"message": "No records provided"}), 400
         
@@ -792,7 +804,7 @@ def handle_attendance():
 
         # Check existing statuses for today so we only push when a student is newly marked ABSENT
         newly_absent_ids = []
-        if att_date == date.today().isoformat() and not app.config.get("TESTING"):
+        if att_date == pkt_today().isoformat() and not app.config.get("TESTING"):
             try:
                 absent_in_payload = [row["student_id"] for row in payload if row["status"] == "ABSENT"]
                 if absent_in_payload:
@@ -1179,10 +1191,10 @@ def attendance_history():
 
 # ----------------- FEES & DEFAULTERS -----------------
 def resolve_fee_month_name(raw_month):
-    """Accept 'YYYY-MM' or 'Month YYYY'; default to current month."""
+    """Accept 'YYYY-MM' or 'Month YYYY'; default to current Pakistan month."""
     val = (raw_month or "").strip()
     if not val:
-        return datetime.now().strftime("%B %Y")
+        return pkt_now().strftime("%B %Y")
     try:
         return datetime.strptime(val, "%Y-%m").strftime("%B %Y")
     except ValueError:
@@ -1877,7 +1889,7 @@ def _build_parent_portal_payload(family, headers):
         if student.get("is_active", True)
     ]
     f_id = family["id"]
-    current_month_name = datetime.now().strftime("%B %Y")
+    current_month_name = pkt_now().strftime("%B %Y")
     due_day = family.get("custom_due_day", 10)
 
     def _fetch_settings():
@@ -2330,8 +2342,11 @@ def load_sunday_schedule():
 
 def save_sunday_schedule(records):
     supabase_kv_set("sunday_schedule", records)
-    with open(SUNDAY_SCHEDULE_FILE, "w", encoding="utf-8") as file:
-        json.dump(records, file, ensure_ascii=False, indent=2)
+    try:
+        with open(SUNDAY_SCHEDULE_FILE, "w", encoding="utf-8") as file:
+            json.dump(records, file, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 @app.route("/api/sunday-schedule", methods=["GET", "POST", "DELETE"])
@@ -2429,8 +2444,11 @@ def load_halls():
 
 def save_halls(halls):
     supabase_kv_set("halls", halls)
-    with open(HALLS_FILE, "w", encoding="utf-8") as file:
-        json.dump(halls, file, ensure_ascii=False, indent=2)
+    try:
+        with open(HALLS_FILE, "w", encoding="utf-8") as file:
+            json.dump(halls, file, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 @app.route("/api/halls", methods=["GET", "POST", "PATCH", "DELETE"])
@@ -2875,8 +2893,11 @@ def _deliver_single_push(sub_info, payload):
 
 
 def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", preloaded_subs=None):
-    kind = "announcement" if str(tag or "").startswith("ann-") else "fee"
-    append_notif_history(family_id, title, body, kind=kind)
+    kind = "announcement" if str(tag or "").startswith("ann-") else ("absent" if str(tag or "").startswith("absent-") else "fee")
+    # Announcements are already read directly from Supabase's announcements table in /api/parent/notifications,
+    # so skip writing N duplicate copies into parent_notif_history during large announcement blasts.
+    if kind != "announcement":
+        append_notif_history(family_id, title, body, kind=kind)
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": ["VAPID keys not configured on server."]}
     subs = preloaded_subs if preloaded_subs is not None else load_push_subscriptions()
@@ -3235,7 +3256,7 @@ def save_reminder_log(log_data):
 
 def run_due_date_auto_reminders(today=None):
     """Send automatic fee push reminders every alternate day starting 5 days before due date until paid."""
-    today = today or date.today()
+    today = today or pkt_today()
     today_iso = today.isoformat()
     current_month = today.strftime("%B %Y")
 

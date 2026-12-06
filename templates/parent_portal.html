@@ -1482,6 +1482,7 @@
         const res = await fetch("/api/parent/submit-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
           body: JSON.stringify(payload)
         });
         if (res.ok) {
@@ -1525,34 +1526,35 @@
 
       // Load scores and notices
       try {
-        const res = await fetch(`/api/student/${student.id}/details`);
+        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, { credentials: "same-origin" });
+        if (!res.ok) return;
         const data = await res.json();
 
         // Scores
         const scoresList = document.getElementById("kid-scores-list");
-        if (data.scores.length === 0) {
+        if (!data.scores || data.scores.length === 0) {
           scoresList.innerHTML = `<p class="text-xs text-slate-400">${currentLang === 'ur' ? 'Koi test result nahi hai.' : 'No quizzes graded yet.'}</p>`;
         } else {
           scoresList.innerHTML = data.scores.map(sc => `
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center text-xs">
               <div>
-                <p class="font-bold text-slate-800">${(sc.quizzes || {}).title || 'Quiz'}</p>
-                <p class="text-[10px] text-slate-500">${(sc.quizzes || {}).subject} • ${(sc.quizzes || {}).quiz_date}</p>
+                <p class="font-bold text-slate-800">${escapeHtml((sc.quizzes || {}).title || 'Quiz')}</p>
+                <p class="text-[10px] text-slate-500">${escapeHtml((sc.quizzes || {}).subject || '')} • ${escapeHtml((sc.quizzes || {}).quiz_date || '')}</p>
               </div>
-              <span class="text-sm font-black text-indigo-700">${sc.marks_obtained} / ${(sc.quizzes || {}).total_marks || 20}</span>
+              <span class="text-sm font-black text-indigo-700">${escapeHtml(sc.marks_obtained)} / ${escapeHtml((sc.quizzes || {}).total_marks || 20)}</span>
             </div>
           `).join("");
         }
 
         // Notices
         const noticesList = document.getElementById("kid-notices-list");
-        if (data.announcements.length === 0) {
+        if (!data.announcements || data.announcements.length === 0) {
           noticesList.innerHTML = `<p class="text-xs text-slate-400">No notices for your class.</p>`;
         } else {
           noticesList.innerHTML = data.announcements.map(a => `
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs">
-              <h5 class="font-bold text-slate-900">${a.title}</h5>
-              <p class="text-slate-600 mt-1">${a.message}</p>
+              <h5 class="font-bold text-slate-900">${escapeHtml(a.title)}</h5>
+              <p class="text-slate-600 mt-1">${escapeHtml(a.message)}</p>
             </div>
           `).join("");
         }
