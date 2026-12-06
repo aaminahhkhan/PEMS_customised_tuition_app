@@ -405,21 +405,48 @@
     }
 
     // LIVE ATTENDANCE LOGIC
+    const pendingTeacherStatuses = new Map();
+    let teacherPendingDate = "";
+    let teacherSaveSeq = 0;
+    let teacherLoadSeq = 0;
+    let teacherLastSaveCompletedAt = 0;
+
     async function loadTeacherAttendance(isSilent = false) {
       const hall = document.getElementById("teacher-hall-select").value;
       const selectedDate = getTeacherAttendanceDate();
       const listEl = document.getElementById("teacher-attendance-list");
+      if (teacherPendingDate && teacherPendingDate !== selectedDate) {
+        pendingTeacherStatuses.clear();
+      }
+      teacherPendingDate = selectedDate;
 
       if (!isSilent && teacherAttendanceData.length === 0) {
         listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>`;
       }
 
+      const loadSeq = ++teacherLoadSeq;
+      const reqStartedAt = Date.now();
       try {
         const [res, statusRes] = await Promise.all([
           fetch(`/api/attendance?date=${selectedDate}&hall=${encodeURIComponent(hall)}`),
           fetch(`/api/attendance/hall-status?date=${selectedDate}`)
         ]);
-        teacherAttendanceData = await res.json();
+        if (loadSeq !== teacherLoadSeq) return;
+        if (isSilent && reqStartedAt < teacherLastSaveCompletedAt) return;
+        if (!res.ok) throw new Error(`Attendance load failed (${res.status})`);
+        const freshData = await res.json();
+        if (loadSeq !== teacherLoadSeq) return;
+        if (isSilent && reqStartedAt < teacherLastSaveCompletedAt) return;
+
+        // Preserve any statuses currently being saved so a background poll never flips a tapped button back
+        freshData.forEach(item => {
+          const pending = pendingTeacherStatuses.get(item.student_id);
+          if (pending) {
+            item.status = pending.status;
+            if (pending.marked_by) item.marked_by = pending.marked_by;
+          }
+        });
+        teacherAttendanceData = freshData;
         renderTeacherAttendanceList(teacherAttendanceData);
         if (statusRes.ok) {
           const stData = await statusRes.json();
@@ -581,17 +608,20 @@
       }).join("");
     }
 
-    function toggleTeacherStudentAtt(studentId, newStatus) {
+    async function toggleTeacherStudentAtt(studentId, newStatus) {
       const s = teacherAttendanceData.find(item => item.student_id === studentId);
-      if (s) {
-        s.status = newStatus;
-        const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
-        s.marked_by = teacherName;
-        renderTeacherAttendanceList(teacherAttendanceData);
+      if (!s) return;
+      const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+      const seq = ++teacherSaveSeq;
+      s.status = newStatus;
+      s.marked_by = teacherName;
+      pendingTeacherStatuses.set(studentId, { status: newStatus, marked_by: teacherName, seq });
+      renderTeacherAttendanceList(teacherAttendanceData);
 
-        // Immediate instant save to cloud so other teacher sees it in 1 second!
-        const selectedDate = getTeacherAttendanceDate();
-        fetch(`/api/attendance?date=${selectedDate}`, {
+      // Immediate instant save to cloud so other teacher sees it in 1 second without UI flicker
+      const selectedDate = getTeacherAttendanceDate();
+      try {
+        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -599,14 +629,25 @@
             marked_by: teacherName
           })
         });
+        if (res.ok) {
+          teacherLastSaveCompletedAt = Date.now();
+          const cur = pendingTeacherStatuses.get(studentId);
+          if (cur && cur.seq === seq) {
+            pendingTeacherStatuses.delete(studentId);
+          }
+        }
+      } catch (err) {
+        console.error("Failed saving single attendance toggle", err);
       }
     }
 
     function teacherMarkAllPresent() {
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+      const batchSeq = ++teacherSaveSeq;
       teacherAttendanceData.forEach(s => {
         s.status = 'PRESENT';
         s.marked_by = teacherName;
+        pendingTeacherStatuses.set(s.student_id, { status: 'PRESENT', marked_by: teacherName, seq: batchSeq });
       });
       renderTeacherAttendanceList(teacherAttendanceData);
       saveTeacherAttendance();
@@ -615,6 +656,10 @@
     async function saveTeacherAttendance() {
       const selectedDate = getTeacherAttendanceDate();
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
+      const batchSeq = ++teacherSaveSeq;
+      teacherAttendanceData.forEach(s => {
+        pendingTeacherStatuses.set(s.student_id, { status: s.status, marked_by: teacherName, seq: batchSeq });
+      });
       const payload = {
         records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
         marked_by: teacherName
@@ -627,6 +672,10 @@
           body: JSON.stringify(payload)
         });
         if (res.ok) {
+          teacherLastSaveCompletedAt = Date.now();
+          for (const [sid, entry] of pendingTeacherStatuses.entries()) {
+            if (entry.seq <= batchSeq) pendingTeacherStatuses.delete(sid);
+          }
           await loadTeacherAttendance(true);
           alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
         }

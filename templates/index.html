@@ -1207,6 +1207,9 @@
     }
 
     // 2. ATTENDANCE (LIVE 2-HALL SYNC)
+    let adminAttLoadSeq = 0;
+    let adminLastSaveCompletedAt = 0;
+
     async function loadAttendance(dateStr, isSilent = false) {
       const tbody = document.getElementById("attendance-tbody");
       const d = dateStr || document.getElementById("att-date-picker").value;
@@ -1220,13 +1223,20 @@
       if (!isSilent) {
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Loading students...</td></tr>`;
       }
+      const loadSeq = ++adminAttLoadSeq;
+      const reqStartedAt = Date.now();
       try {
         const [res, statusRes] = await Promise.all([
           fetch(`/api/attendance?date=${d}&hall=${encodeURIComponent(hall)}`),
           fetch(`/api/attendance/hall-status?date=${d}`)
         ]);
+        if (loadSeq !== adminAttLoadSeq) return;
+        if (isSilent && reqStartedAt < adminLastSaveCompletedAt) return;
         if (!res.ok) throw new Error(`Attendance request failed (${res.status})`);
-        currentAttendanceList = await res.json();
+        const freshList = await res.json();
+        if (loadSeq !== adminAttLoadSeq) return;
+        if (isSilent && reqStartedAt < adminLastSaveCompletedAt) return;
+        currentAttendanceList = freshList;
         currentAttendanceList.forEach(item => {
           if (pendingAttendanceStatuses.has(item.student_id)) {
             item.status = pendingAttendanceStatuses.get(item.student_id);
@@ -1461,6 +1471,7 @@
           body: JSON.stringify(payload)
         });
         if (res.ok) {
+          adminLastSaveCompletedAt = Date.now();
           toSave.forEach(s => pendingAttendanceStatuses.delete(s.student_id));
           const scopeText = cls !== "ALL" ? `${cls} (${toSave.length} students)` : `${toSave.length} students`;
           alert(`Attendance saved for ${scopeText}! Other classes were not changed.`);
