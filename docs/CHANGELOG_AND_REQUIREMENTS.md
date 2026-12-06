@@ -75,3 +75,33 @@ A persistent log of all product requirements, UX/copy rules, bug fixes, and secu
 - **Row Level Security (RLS):** Enabled RLS on all 8 Supabase tables with zero public `anon` policies; verified live that the old publishable key returns `0` rows across all 8 tables. Backend uses server-side Secret key (`SUPABASE_KEY`) in Render Environment Variables only (never exposed to browser/frontend).
 - **Clean Git History:** Verified 0 commits containing `.env`, keys, passwords, or runtime JSON files across all commits and remotes (`origin` & `upstream`).
 - **24/7 Uptime & Portfolio:** Deployed on Render Free tier with UptimeRobot 5-minute `/health` monitoring; updated `README.md` with human-written overview and fake-data screenshots (`docs/screenshots/`).
+
+---
+
+## 7. Reliability, PWA, Performance & Security Upgrades (Latest)
+- **Parent Portal Data Accuracy & Offline Resilience:**
+  - Filtered Parent Dashboard **Academy Notice Board** by the family's active children's classes (`ALL` + matching classes) so other classes' notices never push a child's notices off the dashboard.
+  - Fixed rapid sibling-switching race condition (`AbortController` + request sequence) and added visible Retry UI on network failure.
+  - Added per-child offline caching (`pems_child_cache_<id>`) in `localStorage` so attendance calendars and quiz scores render offline too (and clear on Logout).
+  - Added automatic background session refresh on `window.online` reconnect, offline Retry UI on `#view-splash`, and offline TID preservation on JazzCash payment submission.
+  - Fixed PKT (`UTC+5`) timezone consistency on parent payment submission, overdue checks, absence windows, and Teacher/Admin date pickers (`Asia/Karachi`).
+  - Added 7-day "Maybe later" cooldown on the push nudge modal and stopped auto-popping blocking modals for users with `denied` permission.
+- **Notification History & Push Hardening:**
+  - Tagged quiz score pushes as `kind="quiz"` (indigo award icon instead of fee receipt icon), deduplicated absent alerts, added `_notif_history_lock`, fixed `Date.parse()` unread badge comparisons, and escaped all notification/Kid Mode HTML.
+  - Scoped `/api/parent/push/unsubscribe` and `/api/parent/push/test-self` to the authenticated caller's registered endpoints.
+  - Made `upsert_push_subscription()` verify durable persistence and return `502` on save failure (no false `201`).
+  - Fixed absent push notifications on the legacy DB constraint fallback path.
+  - Fixed daily 4:35 PM teacher reminder so it only marks today as sent after push delivery actually succeeds (`sent > 0`).
+  - Added bounded network timeouts on Parent and Teacher logout, plus Teacher push unsubscribe on Teacher Logout.
+- **Role-Isolated PWA & Multi-Portal Offline (`static/sw.js` + Manifests):**
+  - Split navigation caches into `pems-parent-v4`, `pems-teacher-v4`, `pems-admin-v4`, and `pems-static-v4` with branded per-role offline fallback pages (never falling back to `/parent` for staff) and `MessageChannel`-awaited cache wipes on logout.
+  - Fixed `notificationclick` to route/focus the exact target portal path (`/parent` vs `/teacher`).
+  - Added `Cache-Control: private, no-cache, must-revalidate` on HTML routes and `cache: "no-store"` in `sw.js` navigations; added explicit `id`, `display_override`, separated `any`/`maskable` icon entries, tablet `orientation: "any"` on Admin manifest, `<link rel="manifest">` on `/login`, and iPhone `viewport-fit=cover` safe-area padding on Admin mobile nav.
+- **Glitch-Free Roll Call, Friendly Save Reminders & Speed Boost:**
+  - Fixed Teacher & Admin roll call button flicker by locking pending tapped statuses and ignoring stale 3s/4s polls that started before the latest save completed; paused polling when offline or tab is hidden.
+  - Added cute sticky floating **"Save Attendance"** reminder bar on Teacher Portal when a hall is `Partial`, plus an automatic **20-minute friendly push ping** to that specific teacher if any hall they started marking is still `Partial` after 20 minutes.
+  - Boosted Admin & Teacher student loading speed via pooled `_sb_get()` connections, parallel student + attendance fetches, 30s auto-invalidating active-student cache, Roll-Call-first Admin startup, and parallel Halls + Attendance Teacher startup.
+- **Security, Git Hygiene & Test Suite (`30/30` passing):**
+  - Added gentle per-IP login rate limiting on `/api/parent/login` and removed `(default: 123456)` from the password placeholder.
+  - Isolated `test_app.py` (30 tests) from workspace JSON files and live Supabase KV (`_supabase_kv_enabled()` returns `False` in `TESTING`), and guarded local `python app.py` background reminder loops behind `ENABLE_LOCAL_REMINDERS=1`.
+  - Added `seed_data.py` to `.gitignore` and cleaned it from local Git history.
