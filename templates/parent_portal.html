@@ -2,16 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PEMS ACADEMY — Parent & Student Portal</title>
   <!-- PWA & Mobile App Support -->
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" type="image/png" href="/static/favicon.png">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <meta name="theme-color" content="#4f5470">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="PEMS ACADEMY">
+  <meta name="apple-mobile-web-app-title" content="PEMS">
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
@@ -45,8 +46,8 @@
 
   <div class="mobile-frame shadow-2xl relative flex flex-col min-h-screen">
 
-    <!-- LANGUAGE SWITCHER BAR (Sticky at Top) -->
-    <div class="bg-slate-900 text-white px-4 py-2 flex justify-between items-center text-xs border-b border-slate-800">
+    <!-- LANGUAGE SWITCHER BAR (Sticky at Top, safe-area aware for iPhone notch/Dynamic Island) -->
+    <div class="bg-slate-900 text-white px-4 py-2 flex justify-between items-center text-xs border-b border-slate-800" style="padding-top: max(0.5rem, env(safe-area-inset-top));">
       <div class="flex items-center space-x-1.5 font-bold">
         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
         <span class="text-[11px] tracking-wide text-slate-300">PEMS ACADEMY SECURE</span>
@@ -62,6 +63,11 @@
       <i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — showing last saved data
     </div>
 
+    <!-- RENDER WAKE-UP / BACKGROUND SYNC BANNER -->
+    <div id="sync-status-banner" class="hidden bg-indigo-50 border-b border-indigo-200 text-indigo-800 px-4 py-1.5 text-[11px] font-bold text-center">
+      <i class="fa-solid fa-rotate fa-spin mr-1"></i> Connecting to PEMS Academy for latest updates...
+    </div>
+
     <!-- ==================== SPLASH LOADER (Shown instead of login for returning users) ==================== -->
     <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
       <img src="/static/icon-192.png" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
@@ -73,7 +79,7 @@
     <section id="view-login" class="flex-1 p-6 flex flex-col justify-between">
       <script>
         try {
-          if (localStorage.getItem("pems_parent_auth")) {
+          if (localStorage.getItem("pems_parent_logged_in") || localStorage.getItem("pems_parent_auth")) {
             document.getElementById("view-login").classList.add("hidden");
             document.getElementById("view-splash").classList.remove("hidden");
           }
@@ -143,7 +149,46 @@
 
       <div class="flex-1 p-5 space-y-5 overflow-y-auto pb-10">
 
-        <!-- INSTALL APP BANNER (Auto-shows in browser, hides once installed) -->
+        <!-- IN-APP BROWSER WARNING (WhatsApp / Facebook / Instagram) -->
+        <div id="inapp-browser-banner" class="hidden bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 shadow-sm space-y-2.5">
+          <div class="flex items-start gap-2.5">
+            <span class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
+              <i class="fa-solid fa-arrow-up-right-from-square text-sm"></i>
+            </span>
+            <div class="min-w-0 flex-1">
+              <p id="inapp-browser-title" class="text-xs font-extrabold text-amber-950">Open in Chrome / Safari</p>
+              <p id="inapp-browser-steps" class="text-[11px] text-amber-900 mt-1 leading-relaxed"></p>
+            </div>
+          </div>
+          <button type="button" onclick="copyPortalLink()" class="w-full py-2 px-3 bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-1.5">
+            <i class="fa-regular fa-copy"></i> <span>Copy App Link</span>
+          </button>
+        </div>
+
+        <!-- iPHONE / iPAD INSTALL & NOTIFICATION STEP-BY-STEP GUIDE (Shown in iOS browser before install) -->
+        <div id="ios-install-guide" class="hidden bg-blue-600 text-white rounded-2xl p-4 shadow-md space-y-3">
+          <div class="flex items-center gap-2.5">
+            <img src="/static/icon-192.png" alt="PEMS" class="w-10 h-10 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+            <div class="min-w-0">
+              <p id="ios-guide-title" class="text-xs font-extrabold leading-tight">Install PEMS App on iPhone</p>
+              <p id="ios-guide-sub" class="text-[11px] text-blue-100 leading-snug mt-0.5">iPhone par notifications ke liye app ko Home Screen par add karna zaroori hai:</p>
+            </div>
+          </div>
+          <div id="ios-guide-steps" class="bg-white/10 rounded-xl p-3 text-[11px] font-semibold leading-relaxed space-y-1.5">
+            <p>1. Tap <b>Share (↑)</b> at the bottom of Safari <span class="opacity-80">(or tap <b>•••</b> → Share)</span></p>
+            <p class="pl-3 text-blue-100">↓</p>
+            <p>2. Tap <b>Add to Home Screen</b></p>
+            <p class="pl-3 text-blue-100">↓</p>
+            <p>3. Open <b>PEMS</b> from your Home Screen icon</p>
+            <p class="pl-3 text-blue-100">↓</p>
+            <p>4. Tap <b>Enable Notifications</b> inside the app</p>
+          </div>
+          <button id="ios-copy-link-btn" type="button" onclick="copyPortalLink()" class="hidden w-full py-2 px-3 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shadow-sm flex items-center justify-center gap-1.5">
+            <i class="fa-regular fa-copy"></i> <span>Copy Link for Safari</span>
+          </button>
+        </div>
+
+        <!-- INSTALL APP BANNER (Android / Desktop Chrome — hides once installed or on iOS/in-app) -->
         <div id="pwa-install-banner" class="hidden bg-blue-600 text-white rounded-2xl p-3.5 shadow-md flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
             <img src="/static/icon-192.png" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
@@ -153,23 +198,23 @@
             </div>
           </div>
           <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="cta-install-anim px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
-            <i class="fa-solid fa-download text-[11px]"></i> <span>Install</span>
+            <i class="fa-solid fa-download text-[11px]"></i> <span>Install App</span>
           </button>
         </div>
 
-        <!-- PUSH NOTIFICATION OPT-IN BANNER -->
+        <!-- PUSH NOTIFICATION OPT-IN / DENIED / STATUS BANNER -->
         <div id="push-optin-banner" class="hidden bg-indigo-50 border-2 border-indigo-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
               <i class="fa-solid fa-bell text-sm bell-wiggle"></i>
             </span>
-            <div>
-              <p class="text-xs font-extrabold text-indigo-950">Academy Updates &amp; Results</p>
-              <p class="text-[11px] text-indigo-700">Attendance, test results aur zaroori notices ke liye Allow karein.</p>
+            <div class="min-w-0">
+              <p id="push-banner-title" class="text-xs font-extrabold text-indigo-950">Enable Notifications</p>
+              <p id="push-banner-body" class="text-[11px] text-indigo-700 leading-snug">Attendance, test results aur zaroori notices ke liye Enable karein.</p>
             </div>
           </div>
-          <button type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
-            <i class="fa-solid fa-bell text-[11px]"></i> <span>Allow</span>
+          <button id="push-banner-btn" type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+            <i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>
           </button>
         </div>
 
@@ -666,50 +711,106 @@
       inp.type = inp.type === "password" ? "text" : "password";
     }
 
-    const PARENT_AUTH_STORAGE_KEY = "pems_parent_auth";
+    const PARENT_LEGACY_AUTH_KEY = "pems_parent_auth";
+    const PARENT_LOGGED_IN_KEY = "pems_parent_logged_in";
     const PARENT_CACHE_STORAGE_KEY = "pems_parent_cache";
 
-    // 1. SECURE ONE-TIME LOGIN (STAYS SIGNED IN ON DEVICE)
-    async function handleParentLogin(e, savedCreds = null) {
+    function showParentLoginScreen() {
+      currentFamilyData = null;
+      try {
+        localStorage.removeItem(PARENT_LEGACY_AUTH_KEY);
+        localStorage.removeItem(PARENT_LOGGED_IN_KEY);
+        localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
+      } catch (_) {}
+      document.getElementById("view-splash")?.classList.add("hidden");
+      document.getElementById("view-parent-dashboard")?.classList.add("hidden");
+      document.getElementById("view-kid-mode")?.classList.add("hidden");
+      document.getElementById("view-login")?.classList.remove("hidden");
+    }
+
+    // 1. SECURE ONE-TIME LOGIN (STAYS SIGNED IN VIA HttpOnly COOKIE — NO PASSWORD IN localStorage)
+    async function handleParentLogin(e, legacyCreds = null) {
       if (e) e.preventDefault();
-      const phone = savedCreds ? savedCreds.phone : document.getElementById("login-phone").value.trim();
-      const password = savedCreds ? savedCreds.password : document.getElementById("login-password").value.trim();
-      if (!phone) return;
+      const phone = legacyCreds ? legacyCreds.phone : document.getElementById("login-phone").value.trim();
+      const password = legacyCreds ? legacyCreds.password : document.getElementById("login-password").value.trim();
+      if (!phone || !password) {
+        if (!legacyCreds) alert("Baraye meharbani mobile number aur password dono darj karein.");
+        return;
+      }
+
+      const syncBanner = document.getElementById("sync-status-banner");
+      let syncTimer = null;
+      if (legacyCreds && syncBanner && navigator.onLine) {
+        syncTimer = setTimeout(() => syncBanner.classList.remove("hidden"), 1200);
+      }
 
       try {
         const res = await fetch("/api/parent/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
           body: JSON.stringify({ phone: phone, password: password })
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
+          const alreadyShowingDashboard = !document.getElementById("view-parent-dashboard")?.classList.contains("hidden");
           currentFamilyData = data;
           try {
-            localStorage.setItem(PARENT_AUTH_STORAGE_KEY, JSON.stringify({ phone, password }));
+            // Never store plaintext password in localStorage; remove legacy copy immediately now that cookie is set
+            localStorage.removeItem(PARENT_LEGACY_AUTH_KEY);
+            localStorage.setItem(PARENT_LOGGED_IN_KEY, "1");
             localStorage.setItem(PARENT_CACHE_STORAGE_KEY, JSON.stringify(data));
           } catch (_) {}
-          document.getElementById("login-phone").value = phone;
-          document.getElementById("login-password").value = password;
-          showParentDashboard();
-        } else if (res.status === 401 || res.status === 404) {
-          if (savedCreds) {
-            try {
-              localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
-              localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
-            } catch (_) {}
-            document.getElementById("view-splash")?.classList.add("hidden");
-            document.getElementById("view-parent-dashboard")?.classList.add("hidden");
-            document.getElementById("view-login")?.classList.remove("hidden");
+          const pwEl = document.getElementById("login-password");
+          if (pwEl) pwEl.value = "";
+          showParentDashboard({ isRefresh: Boolean(legacyCreds && alreadyShowingDashboard) });
+        } else if (res.status === 400 || res.status === 401 || res.status === 404) {
+          if (legacyCreds) {
+            showParentLoginScreen();
           } else {
             alert(data.error || "Ghalat details! Baraye meharbani check karein.");
           }
-        } else if (!savedCreds) {
+        } else if (!legacyCreds) {
           alert(data.error || "Server busy hai, thori dair baad dubara try karein.");
         }
       } catch (err) {
-        if (!savedCreds) alert("Server se rabta nahi ho saka.");
+        // If legacy upgrade failed due to offline/cold-start, keep legacy creds intact so next open retries seamlessly
+        if (!legacyCreds) alert("Server se rabta nahi ho saka.");
+      } finally {
+        if (syncTimer) clearTimeout(syncTimer);
+        if (syncBanner) syncBanner.classList.add("hidden");
       }
+    }
+
+    async function refreshParentSession(isBackground = false) {
+      const syncBanner = document.getElementById("sync-status-banner");
+      let syncTimer = null;
+      if (isBackground && syncBanner && navigator.onLine) {
+        // Only show "Connecting..." if server takes > 1.2s (e.g. Render free-tier cold start)
+        syncTimer = setTimeout(() => syncBanner.classList.remove("hidden"), 1200);
+      }
+      try {
+        const res = await fetch("/api/parent/session", { credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.family) {
+          currentFamilyData = data;
+          try {
+            localStorage.setItem(PARENT_LOGGED_IN_KEY, "1");
+            localStorage.setItem(PARENT_CACHE_STORAGE_KEY, JSON.stringify(data));
+          } catch (_) {}
+          showParentDashboard({ isRefresh: isBackground && !document.getElementById("view-parent-dashboard")?.classList.contains("hidden") });
+          return true;
+        }
+        if (res.status === 401 || res.status === 404) {
+          showParentLoginScreen();
+        }
+      } catch (_) {
+        // Offline or Render cold start — keep cached dashboard visible if present
+      } finally {
+        if (syncTimer) clearTimeout(syncTimer);
+        if (syncBanner) syncBanner.classList.add("hidden");
+      }
+      return false;
     }
 
     async function logout() {
@@ -722,6 +823,7 @@
             await fetch("/api/parent/push/unsubscribe", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
               body: JSON.stringify({ endpoint: sub.endpoint }),
             }).catch(() => {});
             await sub.unsubscribe().catch(() => {});
@@ -729,19 +831,19 @@
         }
       } catch (_) {}
 
-      currentFamilyData = null;
-      pushNudgeShownThisLoad = false;
+      await fetch("/api/parent/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+      // Clear cached private API data in service worker so another family on the same phone never sees it
       try {
-        localStorage.removeItem(PARENT_AUTH_STORAGE_KEY);
-        localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
+        if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PRIVATE_CACHE" });
+        }
       } catch (_) {}
-      document.getElementById("view-splash")?.classList.add("hidden");
-      document.getElementById("view-parent-dashboard").classList.add("hidden");
-      document.getElementById("view-kid-mode").classList.add("hidden");
-      document.getElementById("view-login").classList.remove("hidden");
+
+      pushNudgeShownThisLoad = false;
+      showParentLoginScreen();
     }
 
-    // Auto-login immediately if parent already signed in once on this phone
+    // Auto-login immediately via secure HttpOnly cookie (and migrate any legacy localStorage creds once)
     document.addEventListener("DOMContentLoaded", () => {
       const updateOnlineBanner = () => {
         const b = document.getElementById("offline-status-banner");
@@ -752,27 +854,35 @@
       window.addEventListener("offline", updateOnlineBanner);
 
       if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
       }
       try {
-        const raw = localStorage.getItem(PARENT_AUTH_STORAGE_KEY);
-        if (raw) {
-          const saved = JSON.parse(raw);
-          if (saved && saved.phone && saved.password) {
-            // Render cached dashboard instantly (0ms) so Login screen NEVER flashes!
-            const cachedRaw = localStorage.getItem(PARENT_CACHE_STORAGE_KEY);
-            if (cachedRaw) {
-              try {
-                const cached = JSON.parse(cachedRaw);
-                if (cached && cached.family) {
-                  currentFamilyData = cached;
-                  showParentDashboard();
-                }
-              } catch (_) {}
-            }
-            // Quietly refresh fresh data in background
-            handleParentLogin(null, saved);
+        const isLoggedIn = localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1";
+        const legacyRaw = localStorage.getItem(PARENT_LEGACY_AUTH_KEY);
+        if (isLoggedIn || legacyRaw) {
+          // Render cached dashboard instantly (0ms) so Login screen NEVER flashes!
+          const cachedRaw = localStorage.getItem(PARENT_CACHE_STORAGE_KEY);
+          if (cachedRaw) {
+            try {
+              const cached = JSON.parse(cachedRaw);
+              if (cached && cached.family) {
+                currentFamilyData = cached;
+                showParentDashboard({ fromCache: true });
+              }
+            } catch (_) {}
           }
+          if (legacyRaw) {
+            // One-time silent upgrade: trade old saved creds for an HttpOnly cookie, then erase them
+            try {
+              const saved = JSON.parse(legacyRaw);
+              if (saved && saved.phone && saved.password) {
+                handleParentLogin(null, saved);
+                return;
+              }
+            } catch (_) {}
+            localStorage.removeItem(PARENT_LEGACY_AUTH_KEY);
+          }
+          refreshParentSession(true);
         }
       } catch (_) {}
     });
@@ -784,83 +894,267 @@
       return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
     }
 
-    let pushNudgeShownThisLoad = false;
+    function detectPlatformEnv() {
+      const ua = navigator.userAgent || "";
+      const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const isAndroid = /android/i.test(ua);
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      const isInAppBrowser = /WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Messenger|Line\/|Snapchat|BytedanceWebview|musical_ly|; wv\)/i.test(ua);
+      const isIOSSafari = isIOS && /safari/i.test(ua) && !/crios|fxios|edgios|opios|duckduckgo/i.test(ua) && !isInAppBrowser;
+      const isIOSOtherBrowser = isIOS && !isIOSSafari && !isInAppBrowser;
+      const supportsPush = ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
+      return { isIOS, isAndroid, isStandalone, isInAppBrowser, isIOSSafari, isIOSOtherBrowser, supportsPush };
+    }
 
-    async function checkPushNotificationBanner() {
-      const banner = document.getElementById("push-optin-banner");
-      const nudge = document.getElementById("modal-push-nudge");
-      const modalEnableBar = document.getElementById("modal-notif-enable-bar");
-      if (!banner) return;
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-        banner.classList.remove("hidden");
-        if (modalEnableBar) modalEnableBar.classList.add("hidden");
-        const titleP = banner.querySelector("p.font-extrabold");
-        const subP = banner.querySelector("p.text-\\[11px\\]");
-        const btn = banner.querySelector("button");
-        if (titleP) titleP.textContent = "Open in Chrome for Notifications";
-        if (subP) subP.textContent = "WhatsApp browser ki bajaye Chrome mein open karein aur Install karein.";
-        if (btn) btn.classList.add("hidden");
-        return;
-      }
-      if (Notification.permission === "granted") {
-        // Ensure subscription is synced for this family; if sync fails, keep banner visible to retry
-        const synced = await syncParentPushSubscription().catch(() => false);
-        if (synced) {
-          banner.classList.add("hidden");
-          if (nudge) nudge.classList.add("hidden");
-          if (modalEnableBar) modalEnableBar.classList.add("hidden");
-        } else {
-          banner.classList.remove("hidden");
-          if (modalEnableBar) modalEnableBar.classList.remove("hidden");
-        }
-      } else if (Notification.permission === "default") {
-        banner.classList.remove("hidden");
-        if (modalEnableBar) modalEnableBar.classList.remove("hidden");
-        if (nudge && !pushNudgeShownThisLoad) {
-          pushNudgeShownThisLoad = true;
-          const titleEl = document.getElementById("push-nudge-title");
-          const bodyEl = document.getElementById("push-nudge-body");
-          const allowBtn = document.getElementById("push-nudge-allow-btn");
-          if (titleEl) titleEl.textContent = "Turn On Notifications";
-          if (bodyEl) bodyEl.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow</b> dabain.";
-          if (allowBtn) allowBtn.classList.remove("hidden");
-          setTimeout(() => {
-            if (Notification.permission === "default") nudge.classList.remove("hidden");
-          }, 600);
-        }
+    function copyPortalLink() {
+      const url = window.location.origin + "/parent";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          alert("App link copied! Paste it in " + (detectPlatformEnv().isIOS ? "Safari" : "Chrome") + ".");
+        }).catch(() => {
+          prompt("Copy this link:", url);
+        });
       } else {
-        banner.classList.add("hidden");
-        if (modalEnableBar) modalEnableBar.classList.remove("hidden");
-        if (nudge && !pushNudgeShownThisLoad) {
-          pushNudgeShownThisLoad = true;
-          const titleEl = document.getElementById("push-nudge-title");
-          const bodyEl = document.getElementById("push-nudge-body");
-          const allowBtn = document.getElementById("push-nudge-allow-btn");
-          if (titleEl) titleEl.textContent = "Notifications Blocked";
-          if (bodyEl) bodyEl.innerHTML = "Aap ne notifications block ki hui hain. Browser ke top-left icon → <b>Permissions → Notifications → Allow</b> karein.";
-          if (allowBtn) allowBtn.classList.add("hidden");
-          setTimeout(() => nudge.classList.remove("hidden"), 600);
-        }
+        prompt("Copy this link:", url);
       }
     }
 
-    async function syncParentPushSubscription() {
-      if (!currentFamilyData?.family?.id) return false;
-      const keyRes = await fetch("/api/parent/push/public-key");
-      const keyData = await keyRes.json();
-      if (!keyData.enabled || !keyData.public_key) return false;
+    async function getReadyServiceWorker(timeoutMs = 6000) {
+      if (!("serviceWorker" in navigator)) return null;
+      let reg = await navigator.serviceWorker.getRegistration("/sw.js");
+      if (!reg) {
+        reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
+      }
+      if (!reg) return null;
+      return await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(reg), timeoutMs))
+      ]);
+    }
 
-      const reg = await navigator.serviceWorker.ready;
+    function keysMatchVapid(sub, publicKeyBase64) {
+      try {
+        const rawKey = sub && sub.options && sub.options.applicationServerKey;
+        if (!rawKey || !publicKeyBase64) return true;
+        const current = new Uint8Array(rawKey);
+        const expected = urlBase64ToUint8Array(publicKeyBase64);
+        if (current.length !== expected.length) return false;
+        for (let i = 0; i < current.length; i++) {
+          if (current[i] !== expected[i]) return false;
+        }
+        return true;
+      } catch (_) {
+        return true;
+      }
+    }
+
+    let pushNudgeShownThisLoad = false;
+
+    function updateInstallAndBrowserGuides() {
+      const env = detectPlatformEnv();
+      const inAppEl = document.getElementById("inapp-browser-banner");
+      const inAppTitle = document.getElementById("inapp-browser-title");
+      const inAppSteps = document.getElementById("inapp-browser-steps");
+      const iosGuide = document.getElementById("ios-install-guide");
+      const iosTitle = document.getElementById("ios-guide-title");
+      const iosSub = document.getElementById("ios-guide-sub");
+      const iosCopyBtn = document.getElementById("ios-copy-link-btn");
+      const pwaBanner = document.getElementById("pwa-install-banner");
+
+      // Hide all install/browser guides first, then show ONLY the exact right one for this phone
+      inAppEl?.classList.add("hidden");
+      iosGuide?.classList.add("hidden");
+      pwaBanner?.classList.add("hidden");
+
+      if (env.isStandalone) {
+        return env;
+      }
+
+      if (env.isInAppBrowser) {
+        if (inAppEl) {
+          if (env.isIOS) {
+            if (inAppTitle) inAppTitle.textContent = "Open in Safari to Install & Get Notifications";
+            if (inAppSteps) inAppSteps.innerHTML = "WhatsApp/in-app browser mein install aur notifications kaam nahi karte. Neeche ya upar <b>Safari / Compass icon</b> (ya <b>••• → Open in Safari</b>) dabain, ya link copy karke Safari mein kholein.";
+          } else {
+            if (inAppTitle) inAppTitle.textContent = "Open in Chrome to Install & Get Notifications";
+            if (inAppSteps) inAppSteps.innerHTML = "WhatsApp/in-app browser mein install aur notifications kaam nahi karte. Upar right side <b>3 dots (⋮) → Open in Chrome</b> dabain, ya link copy karke Chrome mein kholein.";
+          }
+          inAppEl.classList.remove("hidden");
+        }
+        return env;
+      }
+
+      if (env.isIOS) {
+        if (iosGuide) {
+          if (env.isIOSOtherBrowser) {
+            if (iosTitle) iosTitle.textContent = "Open in Safari for iPhone Notifications";
+            if (iosSub) iosSub.textContent = "iPhone par notifications sirf Safari se Home Screen install karne par chalti hain. Link copy karke Safari mein open karein:";
+            iosCopyBtn?.classList.remove("hidden");
+          } else {
+            if (iosTitle) iosTitle.textContent = "Install PEMS App on iPhone";
+            if (iosSub) iosSub.textContent = "iPhone par notifications ke liye app ko Home Screen par add karein:";
+            iosCopyBtn?.classList.add("hidden");
+          }
+          iosGuide.classList.remove("hidden");
+        }
+        return env;
+      }
+
+      // Android / Desktop browser (not yet installed)
+      if (pwaBanner) {
+        pwaBanner.classList.remove("hidden");
+      }
+      return env;
+    }
+
+    async function checkPushNotificationBanner() {
+      const env = updateInstallAndBrowserGuides();
+      const banner = document.getElementById("push-optin-banner");
+      const titleEl = document.getElementById("push-banner-title");
+      const bodyEl = document.getElementById("push-banner-body");
+      const btnEl = document.getElementById("push-banner-btn");
+      const nudge = document.getElementById("modal-push-nudge");
+      const modalEnableBar = document.getElementById("modal-notif-enable-bar");
+      if (!banner) return;
+
+      // In-app browser or iPhone browser (not installed yet): the dedicated guide above already explains next steps
+      if (env.isInAppBrowser || (env.isIOS && !env.isStandalone)) {
+        banner.classList.add("hidden");
+        nudge?.classList.add("hidden");
+        modalEnableBar?.classList.add("hidden");
+        return;
+      }
+
+      // Unsupported browser (e.g. very old iOS < 16.4 or unsupported desktop browser)
+      if (!env.supportsPush) {
+        banner.classList.remove("hidden");
+        modalEnableBar?.classList.add("hidden");
+        if (titleEl) titleEl.textContent = "Notifications Not Supported Here";
+        if (bodyEl) {
+          bodyEl.textContent = env.isIOS
+            ? "iPhone par notifications ke liye iOS 16.4 ya naya version zaroori hai (Settings → General → Software Update)."
+            : "Is browser mein push notifications available nahi hain. Baraye meharbani Google Chrome use karein.";
+        }
+        btnEl?.classList.add("hidden");
+        return;
+      }
+
+      // Browser supports push! Check REAL state: Notification.permission AND active subscription saved in Supabase
+      if (Notification.permission === "granted") {
+        let verifiedInDb = false;
+        try {
+          const reg = await getReadyServiceWorker();
+          const existingSub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+          if (existingSub && existingSub.endpoint) {
+            const stRes = await fetch("/api/parent/push/status", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify({ endpoint: existingSub.endpoint }),
+            });
+            const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
+            if (stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
+              verifiedInDb = true;
+            } else {
+              // Missing in Supabase or stale VAPID key -> silently re-subscribe & save!
+              verifiedInDb = await syncParentPushSubscription(stData.public_key || null).catch(() => false);
+            }
+          } else {
+            // Permission is granted, but browser subscription expired/missing -> silently re-subscribe!
+            verifiedInDb = await syncParentPushSubscription().catch(() => false);
+          }
+        } catch (_) {
+          verifiedInDb = false;
+        }
+
+        if (verifiedInDb) {
+          banner.classList.add("hidden");
+          nudge?.classList.add("hidden");
+          modalEnableBar?.classList.add("hidden");
+        } else {
+          // Could not confirm saved in DB -> keep banner visible so parent can tap to retry
+          if (titleEl) titleEl.textContent = "Enable Notifications";
+          if (bodyEl) bodyEl.textContent = "Notifications sync nahi ho sakin — dobara tap karke active karein.";
+          btnEl?.classList.remove("hidden");
+          banner.classList.remove("hidden");
+          modalEnableBar?.classList.remove("hidden");
+        }
+        return;
+      }
+
+      if (Notification.permission === "default") {
+        if (titleEl) titleEl.textContent = "Enable Notifications";
+        if (bodyEl) bodyEl.textContent = "Attendance, test results aur zaroori notices ke liye Enable karein.";
+        btnEl?.classList.remove("hidden");
+        banner.classList.remove("hidden");
+        modalEnableBar?.classList.remove("hidden");
+        if (nudge && !pushNudgeShownThisLoad) {
+          pushNudgeShownThisLoad = true;
+          const mTitle = document.getElementById("push-nudge-title");
+          const mBody = document.getElementById("push-nudge-body");
+          const mAllowBtn = document.getElementById("push-nudge-allow-btn");
+          if (mTitle) mTitle.textContent = "Enable Notifications";
+          if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Enable Notifications</b> dabain.";
+          mAllowBtn?.classList.remove("hidden");
+          setTimeout(() => {
+            if (Notification.permission === "default") nudge.classList.remove("hidden");
+          }, 500);
+        }
+        return;
+      }
+
+      // Notification.permission === "denied"
+      const deniedSteps = env.isIOS
+        ? "Notifications blocked hain. <b>iPhone Settings → Notifications → PEMS → Allow Notifications</b> ON karein, phir app dubara kholein."
+        : "Notifications blocked hain. Chrome mein upar <b>lock/tune icon → Permissions → Notifications → Allow</b> karein (ya Phone Settings → Apps → PEMS / Chrome → Notifications → Allow).";
+
+      if (titleEl) titleEl.textContent = "Notifications Blocked — How to Enable";
+      if (bodyEl) bodyEl.innerHTML = deniedSteps;
+      btnEl?.classList.add("hidden");
+      banner.classList.remove("hidden");
+      modalEnableBar?.classList.add("hidden");
+
+      if (nudge && !pushNudgeShownThisLoad) {
+        pushNudgeShownThisLoad = true;
+        const mTitle = document.getElementById("push-nudge-title");
+        const mBody = document.getElementById("push-nudge-body");
+        const mAllowBtn = document.getElementById("push-nudge-allow-btn");
+        if (mTitle) mTitle.textContent = "Notifications Blocked";
+        if (mBody) mBody.innerHTML = deniedSteps;
+        mAllowBtn?.classList.add("hidden");
+        setTimeout(() => nudge.classList.remove("hidden"), 600);
+      }
+    }
+
+    async function syncParentPushSubscription(knownPublicKey = null) {
+      if (!currentFamilyData?.family?.id) return false;
+      let publicKey = knownPublicKey;
+      if (!publicKey) {
+        const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
+        const keyData = await keyRes.json().catch(() => ({}));
+        if (!keyData.enabled || !keyData.public_key) return false;
+        publicKey = keyData.public_key;
+      }
+
+      const reg = await getReadyServiceWorker();
+      if (!reg || !reg.pushManager) return false;
+
       let sub = await reg.pushManager.getSubscription();
+      if (sub && !keysMatchVapid(sub, publicKey)) {
+        // VAPID key changed on server -> drop stale subscription and create a fresh one
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
+          applicationServerKey: urlBase64ToUint8Array(publicKey)
         });
       }
       const res = await fetch("/api/parent/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({
           family_id: currentFamilyData.family.id,
           subscription: sub.toJSON()
@@ -942,38 +1236,50 @@
     }
 
     async function enableParentPushNotifications() {
+      const env = detectPlatformEnv();
+      if (!env.supportsPush) {
+        checkPushNotificationBanner();
+        return;
+      }
       try {
+        // Must be triggered directly by a user tap (required on iOS Safari PWA and Chrome)
         const perm = await Notification.requestPermission();
         if (perm !== "granted") {
-          alert("Please allow notifications in your browser settings to receive academy updates.");
+          await checkPushNotificationBanner();
           return;
         }
         const ok = await syncParentPushSubscription();
-        document.getElementById("push-optin-banner")?.classList.add("hidden");
-        document.getElementById("modal-push-nudge")?.classList.add("hidden");
-        document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
         if (ok) {
+          document.getElementById("push-optin-banner")?.classList.add("hidden");
+          document.getElementById("modal-push-nudge")?.classList.add("hidden");
+          document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
           // Immediately send a welcome test push so parent sees it pop up outside right away!
           try {
-            const reg = await navigator.serviceWorker.ready;
-            const sub = await reg.pushManager.getSubscription();
+            const reg = await getReadyServiceWorker();
+            const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
             if (sub) {
               fetch("/api/parent/push/test-self", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
                 body: JSON.stringify({ subscription: sub.toJSON(), url: "/parent" }),
               }).catch(() => {});
             }
           } catch (_) {}
           alert("Notifications enabled! Ab aapko zaroori academy updates milenge.");
+        } else {
+          // Save to database failed -> keep banners visible so parent can retry!
+          alert("Notifications save nahi ho sakin. Internet check karke dobara Enable dabain.");
+          await checkPushNotificationBanner();
         }
       } catch (err) {
-        alert("Could not enable notifications on this browser/connection (HTTPS required on live phones).");
+        alert("Notifications enable nahi ho sakin (HTTPS aur Chrome/Safari zaroori hai).");
+        await checkPushNotificationBanner();
       }
     }
 
     // 2. DASHBOARD DISPLAY
-    function showParentDashboard() {
+    function showParentDashboard(opts = {}) {
       document.getElementById("view-splash")?.classList.add("hidden");
       document.getElementById("view-login").classList.add("hidden");
       document.getElementById("view-kid-mode").classList.add("hidden");
@@ -981,8 +1287,13 @@
 
       const fam = currentFamilyData.family;
       const fee = currentFamilyData.fee_info;
-      checkPushNotificationBanner();
-      loadParentNotifications();
+      // Avoid firing duplicate network checks when refreshing over an already-rendered cached view
+      if (!opts.fromCache) {
+        checkPushNotificationBanner();
+        loadParentNotifications();
+      } else {
+        updateInstallAndBrowserGuides();
+      }
       const settings = currentFamilyData.settings;
       const students = currentFamilyData.students;
       const partialPayment = fee.status === "PARTIALLY_PAID";
@@ -1005,7 +1316,7 @@
       document.getElementById("disp-easypaisa-num").innerText = settings.easypaisa_number || "03451234567";
       document.getElementById("disp-easypaisa-title").innerText = settings.easypaisa_title || "PEMS ACADEMY";
 
-      renderSiblingTabs();
+      renderSiblingTabs(Boolean(opts.isRefresh));
       renderParentNotices();
     }
 
@@ -1035,39 +1346,56 @@
       balanceNotice.innerText = `Paid: Rs. ${fee.amount_paid || 0} · Remaining: Rs. ${fee.balance_due || 0}`;
     }
 
-    function renderSiblingTabs() {
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    let lastLoadedChildId = null;
+
+    function renderSiblingTabs(skipReloadIfSame = false) {
       const students = currentFamilyData.students || [];
-      document.getElementById("siblings-count-label").innerText = `${students.length} Siblings`;
+      document.getElementById("siblings-count-label").innerText = students.length === 1 ? "1 Student" : `${students.length} Siblings`;
 
       const bar = document.getElementById("sibling-tabs-bar");
       if (students.length === 0) {
         bar.innerHTML = `<p class="text-xs text-slate-400">No children linked to this family.</p>`;
         return;
       }
+      if (selectedStudentIndex >= students.length) selectedStudentIndex = 0;
 
       bar.innerHTML = students.map((s, idx) => `
         <button onclick="selectChild(${idx})" class="child-tab px-3.5 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap ${idx === selectedStudentIndex ? 'active' : 'bg-slate-200 text-slate-700'}">
-          ${s.name} <span class="text-[10px] opacity-80">(${s.class_level})</span>
+          ${escapeHtml(s.name)} <span class="text-[10px] opacity-80">(${escapeHtml(s.class_level)})</span>
         </button>
       `).join("");
 
-      loadSelectedChildDetails(students[selectedStudentIndex]);
+      const activeStudent = students[selectedStudentIndex];
+      if (!skipReloadIfSame || activeStudent.id !== lastLoadedChildId) {
+        loadSelectedChildDetails(activeStudent);
+      }
     }
 
     function selectChild(idx) {
       selectedStudentIndex = idx;
-      renderSiblingTabs();
+      renderSiblingTabs(false);
     }
 
     async function loadSelectedChildDetails(student) {
       if (!student) return;
+      lastLoadedChildId = student.id;
       document.getElementById("child-card-name").innerText = student.name;
       document.getElementById("child-card-school").innerText = student.school_name || "PEMS Academy";
       document.getElementById("child-card-class").innerText = student.class_level;
       document.getElementById("child-card-hall").innerText = student.hall_name || "Hall 1";
 
       try {
-        const res = await fetch(`/api/student/${student.id}/details`);
+        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, { credentials: "same-origin" });
+        if (!res.ok) return;
         const data = await res.json();
 
         // Attendance Monthly Calendar
@@ -1088,16 +1416,16 @@
 
         // Quizzes
         const quizContainer = document.getElementById("child-quiz-list");
-        if (data.scores.length === 0) {
+        if (!data.scores || data.scores.length === 0) {
           quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Abhi koi test result nahi aaya." : "No quiz records posted yet."}</p>`;
         } else {
           quizContainer.innerHTML = data.scores.map(sc => `
             <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs">
               <div class="flex justify-between items-center font-bold text-slate-800">
-                <span>${(sc.quizzes || {}).title || 'Quiz'}</span>
-                <span class="text-indigo-700 font-extrabold">${sc.marks_obtained} / ${(sc.quizzes || {}).total_marks || 20}</span>
+                <span>${escapeHtml((sc.quizzes || {}).title || 'Quiz')}</span>
+                <span class="text-indigo-700 font-extrabold">${escapeHtml(sc.marks_obtained)} / ${escapeHtml((sc.quizzes || {}).total_marks || 20)}</span>
               </div>
-              ${sc.teacher_remark ? `<p class="text-[11px] text-slate-500 mt-1 italic">"${sc.teacher_remark}"</p>` : ''}
+              ${sc.teacher_remark ? `<p class="text-[11px] text-slate-500 mt-1 italic">"${escapeHtml(sc.teacher_remark)}"</p>` : ''}
             </div>
           `).join("");
         }
@@ -1115,12 +1443,12 @@
       feed.innerHTML = list.map(a => `
         <div class="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-xs">
           <div class="flex justify-between items-start mb-1">
-            <h4 class="font-bold text-slate-900">${a.title}</h4>
+            <h4 class="font-bold text-slate-900">${escapeHtml(a.title)}</h4>
             <span class="px-2 py-0.5 rounded text-[9px] font-bold ${a.target_class === 'ALL' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}">
-              ${a.target_class === 'ALL' ? 'All Classes' : a.target_class}
+              ${a.target_class === 'ALL' ? 'All Classes' : escapeHtml(a.target_class)}
             </span>
           </div>
-          <p class="text-slate-600">${a.message}</p>
+          <p class="text-slate-600">${escapeHtml(a.message)}</p>
         </div>
       `).join("");
     }
@@ -1158,7 +1486,7 @@
         });
         if (res.ok) {
           alert(currentLang === "ur" ? "Payment proof jama ho gaya! Admin tasdeeq karega." : "Payment proof submitted! Admin will verify.");
-          handleParentLogin();
+          refreshParentSession(false);
         } else {
           alert("Error submitting payment");
         }
@@ -1249,39 +1577,18 @@
     // --- AUTO PWA INSTALL PROMPT ---
     let deferredInstallPrompt = null;
     (function initPwaInstallBanner() {
-      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
-      if (isStandalone) return;
-
-      const banner = document.getElementById("pwa-install-banner");
-      const subtitle = document.getElementById("pwa-install-subtitle");
-      const btn = document.getElementById("pwa-install-btn");
-      if (!banner) return;
-
-      // Android / Chrome native 1-tap install prompt
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
-        banner.classList.remove("hidden");
+        updateInstallAndBrowserGuides();
       });
 
       window.addEventListener("appinstalled", () => {
         deferredInstallPrompt = null;
-        banner.classList.add("hidden");
+        document.getElementById("pwa-install-banner")?.classList.add("hidden");
       });
 
-      // iPhone / iPad Safari helper (iOS doesn't support beforeinstallprompt)
-      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      if (isIOS) {
-        if (subtitle) subtitle.textContent = 'Safari mein Share (↑) dabain → "Add to Home Screen" karein.';
-        if (btn) btn.classList.add("hidden");
-        banner.classList.remove("hidden");
-      } else {
-        // Always show install banner in regular browser even if Chrome didn't emit beforeinstallprompt yet
-        setTimeout(() => {
-          const stillNotInstalled = !(window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true);
-          if (stillNotInstalled) banner.classList.remove("hidden");
-        }, 1200);
-      }
+      updateInstallAndBrowserGuides();
     })();
 
     async function triggerPwaInstall() {

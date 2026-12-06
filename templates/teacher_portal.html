@@ -880,7 +880,11 @@
       const bar = document.getElementById("teacher-modal-enable-bar");
       if (!bar) return;
       if (!("Notification" in window) || !("PushManager" in window)) {
-        bar.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">Open in Chrome (not WhatsApp browser) to enable phone notifications.</div>`;
+        const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const msg = isIOS
+          ? "On iPhone, open in Safari → tap Share (↑) → Add to Home Screen, then open PEMS Teacher from your Home Screen to enable notifications."
+          : "Open in Chrome (not WhatsApp in-app browser) to enable phone notifications.";
+        bar.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">${msg}</div>`;
         return;
       }
       if (Notification.permission === "granted" && isSubscribed) {
