@@ -6,6 +6,7 @@
   "start_url": "/parent",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#f8f1e1",
   "theme_color": "#4f5470",
   "orientation": "portrait",

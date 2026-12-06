@@ -1,37 +1,108 @@
-// PEMS Academy PWA Service Worker (Fast Static Cache + Network-First Shell + Web Push Notifications)
-const CACHE_NAME = "pems-offline-v3";
-const STATIC_CACHE_NAME = "pems-static-v3";
-const PRECACHE_URLS = [
-  "/parent",
+// PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
+const STATIC_CACHE_NAME = "pems-static-v4";
+const PARENT_CACHE_NAME = "pems-parent-v4";
+const TEACHER_CACHE_NAME = "pems-teacher-v4";
+const ADMIN_CACHE_NAME = "pems-admin-v4";
+const ALL_ACTIVE_CACHES = new Set([
+  STATIC_CACHE_NAME,
+  PARENT_CACHE_NAME,
+  TEACHER_CACHE_NAME,
+  ADMIN_CACHE_NAME,
+]);
+
+const REQUIRED_PRECACHE_URLS = [
   "/static/pems-theme.css",
   "/static/icon-192.png",
   "/static/icon-512.png",
   "/static/apple-touch-icon.png",
   "/static/favicon.png",
-  "/static/manifest.json"
+  "/static/manifest.json",
+  "/static/manifest-teacher.json",
+  "/static/manifest-admin.json"
 ];
+
+function roleCacheForPath(pathname) {
+  if (pathname === "/parent" || pathname === "/portal") return PARENT_CACHE_NAME;
+  if (pathname === "/teacher") return TEACHER_CACHE_NAME;
+  if (pathname === "/") return ADMIN_CACHE_NAME;
+  return null;
+}
+
+function buildOfflineFallbackResponse(pathname) {
+  const roleLabel = pathname === "/teacher"
+    ? "Teacher Portal"
+    : pathname === "/"
+      ? "Admin Dashboard"
+      : "Parent Portal";
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Offline — PEMS Academy</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f8f1e1; color: #2e3244; font-family: system-ui, -apple-system, sans-serif; padding: 24px; }
+    .card { max-width: 360px; width: 100%; background: #fffdf8; border: 1px solid #e6decb; border-radius: 20px; padding: 28px 22px; text-align: center; box-shadow: 0 10px 25px rgba(47,51,71,.08); }
+    img { width: 64px; height: 64px; border-radius: 16px; border: 2px solid #e6decb; margin-bottom: 12px; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #5b6178; line-height: 1.5; margin: 0 0 18px; }
+    button { background: #4f5470; color: #fff; border: 0; border-radius: 12px; padding: 11px 20px; font-weight: 700; font-size: 13px; cursor: pointer; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="/static/icon-192.png" alt="PEMS Academy">
+    <h1>You're Offline</h1>
+    <p>PEMS Academy ${roleLabel} needs an internet connection to load right now. Reconnect to Wi-Fi or mobile data and tap Retry.</p>
+    <button onclick="window.location.reload()">Retry</button>
+  </div>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 503,
+    statusText: "Offline",
+    headers: { "Content-Type": "text/html; charset=utf-8" }
+  });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
-      .then(() => self.skipWaiting())
+    Promise.all([
+      caches.open(STATIC_CACHE_NAME).then((cache) => cache.addAll(REQUIRED_PRECACHE_URLS)),
+      caches.open(PARENT_CACHE_NAME).then((cache) => cache.add("/parent")).catch(() => {}),
+    ]).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([CACHE_NAME, STATIC_CACHE_NAME]);
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys
+          .filter((k) => k.startsWith("pems-") && !ALL_ACTIVE_CACHES.has(k))
+          .map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "CLEAR_PRIVATE_CACHE") {
-    caches.delete(CACHE_NAME).catch(() => {});
-  }
+  if (!event.data || event.data.type !== "CLEAR_PRIVATE_CACHE") return;
+  const role = event.data.role || "parent";
+  const targets = role === "teacher"
+    ? [TEACHER_CACHE_NAME]
+    : role === "admin"
+      ? [ADMIN_CACHE_NAME]
+      : role === "all"
+        ? [PARENT_CACHE_NAME, TEACHER_CACHE_NAME, ADMIN_CACHE_NAME]
+        : [PARENT_CACHE_NAME];
+  const done = Promise.all(targets.map((name) => caches.delete(name))).catch(() => {});
+  if (event.waitUntil) event.waitUntil(done);
+  done.finally(() => {
+    if (event.ports && event.ports[0]) {
+      try { event.ports[0].postMessage({ cleared: true }); } catch (_) {}
+    }
+  });
 });
 
 function isStaticAsset(url) {
@@ -68,23 +139,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. HTML page navigations (e.g. /parent): Network-First with offline shell fallback
+  // 2. Role-isolated HTML page navigations (/parent, /teacher, /): Network-First with own-role offline fallback
   if (url.origin === self.location.origin && request.mode === "navigate") {
+    const roleCache = roleCacheForPath(url.pathname);
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.ok) {
+          // Only cache direct, non-redirected 200 responses into their own role cache
+          if (roleCache && response && response.ok && !response.redirected) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+            caches.open(roleCache).then((cache) => cache.put(request, clone)).catch(() => {});
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
-          const fallback = await caches.match("/parent");
-          if (fallback) return fallback;
-          return new Response("Offline", { status: 503, statusText: "Offline" });
+          if (roleCache) {
+            const cache = await caches.open(roleCache);
+            const cached = await cache.match(request) || await cache.match(url.pathname);
+            if (cached) return cached;
+          }
+          return buildOfflineFallbackResponse(url.pathname);
         })
     );
   }
@@ -121,16 +195,19 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/parent";
+  const targetUrl = new URL((event.notification.data && event.notification.data.url) || "/parent", self.location.origin);
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if (client.url.includes("/parent") && "focus" in client) {
-          return client.focus();
-        }
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin === targetUrl.origin && clientUrl.pathname === targetUrl.pathname && "focus" in client) {
+            return client.focus();
+          }
+        } catch (_) {}
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(targetUrl.href);
       }
     })
   );

@@ -72,7 +72,15 @@
     <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
       <img src="/static/icon-192.png" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
       <p class="text-sm font-extrabold text-slate-800 tracking-tight">PEMS ACADEMY</p>
-      <p class="text-xs text-slate-500">Opening your portal...</p>
+      <p id="splash-status-text" class="text-xs text-slate-500">Opening your portal...</p>
+      <div id="splash-offline-retry" class="hidden mt-2 space-y-2 max-w-[240px]">
+        <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-semibold">
+          Internet connection nahi hai. Reconnect karke Retry dabain.
+        </p>
+        <button type="button" onclick="retryFromSplash()" class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-sm">
+          Retry
+        </button>
+      </div>
     </section>
 
     <!-- ==================== VIEW 1: PARENT LOGIN SCREEN ==================== -->
@@ -297,9 +305,10 @@
                   </select>
                   <input type="text" id="parent-tx-ref" required placeholder="e.g. 1234567890" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
                 </div>
-                <button type="submit" class="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition" data-key="btn_submit_tid">
+                <button type="submit" id="btn-submit-tid" class="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition" data-key="btn_submit_tid">
                   Payment Verification Jama Karein
                 </button>
+                <p id="payment-submit-status" class="hidden text-[11px] font-semibold rounded-lg px-2.5 py-2"></p>
               </form>
             </div>
           </div>
@@ -810,6 +819,14 @@
       }
     }
 
+    function retryFromSplash() {
+      const retryBox = document.getElementById("splash-offline-retry");
+      const statusTxt = document.getElementById("splash-status-text");
+      if (retryBox) retryBox.classList.add("hidden");
+      if (statusTxt) statusTxt.innerText = "Connecting to PEMS Academy...";
+      refreshParentSession(false);
+    }
+
     async function refreshParentSession(isBackground = false) {
       const syncBanner = document.getElementById("sync-status-banner");
       let syncTimer = null;
@@ -833,7 +850,14 @@
           showParentLoginScreen();
         }
       } catch (_) {
-        // Offline or Render cold start — keep cached dashboard visible if present
+        // Offline or Render cold start — keep cached dashboard visible if present;
+        // if splash is still showing (cache evicted), show offline Retry instead of spinning forever
+        if (!currentFamilyData) {
+          const retryBox = document.getElementById("splash-offline-retry");
+          const statusTxt = document.getElementById("splash-status-text");
+          if (statusTxt) statusTxt.innerText = "Offline";
+          if (retryBox) retryBox.classList.remove("hidden");
+        }
       } finally {
         if (syncTimer) clearTimeout(syncTimer);
         if (syncBanner) syncBanner.classList.add("hidden");
@@ -841,11 +865,23 @@
       return false;
     }
 
+    async function clearSwPrivateCache(role = "parent") {
+      try {
+        if (!("serviceWorker" in navigator) || !navigator.serviceWorker.controller) return;
+        await new Promise((resolve) => {
+          const ch = new MessageChannel();
+          const timer = setTimeout(resolve, 400);
+          ch.port1.onmessage = () => { clearTimeout(timer); resolve(); };
+          navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PRIVATE_CACHE", role }, [ch.port2]);
+        });
+      } catch (_) {}
+    }
+
     async function logout() {
       // Unsubscribe this device from push notifications so logged-out phones stop receiving alerts
       try {
         if ("serviceWorker" in navigator && "PushManager" in window) {
-          const reg = await navigator.serviceWorker.getRegistration("/sw.js") || await navigator.serviceWorker.ready;
+          const reg = await navigator.serviceWorker.getRegistration("/") || await navigator.serviceWorker.ready;
           const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
           if (sub) {
             await fetch("/api/parent/push/unsubscribe", {
@@ -860,12 +896,8 @@
       } catch (_) {}
 
       await fetch("/api/parent/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
-      // Clear cached private API data in service worker so another family on the same phone never sees it
-      try {
-        if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
-          navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PRIVATE_CACHE" });
-        }
-      } catch (_) {}
+      // Wait for service worker to clear cached private parent page before returning to login screen
+      await clearSwPrivateCache("parent");
 
       pushNudgeShownThisLoad = false;
       showParentLoginScreen();
@@ -873,12 +905,22 @@
 
     // Auto-login immediately via secure HttpOnly cookie (and migrate any legacy localStorage creds once)
     document.addEventListener("DOMContentLoaded", () => {
+      let lastReconnectRefresh = 0;
       const updateOnlineBanner = () => {
         const b = document.getElementById("offline-status-banner");
         if (b) b.classList.toggle("hidden", navigator.onLine);
       };
       updateOnlineBanner();
-      window.addEventListener("online", updateOnlineBanner);
+      window.addEventListener("online", () => {
+        updateOnlineBanner();
+        const now = Date.now();
+        if (now - lastReconnectRefresh > 3000) {
+          lastReconnectRefresh = now;
+          if (currentFamilyData || localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1") {
+            refreshParentSession(true);
+          }
+        }
+      });
       window.addEventListener("offline", updateOnlineBanner);
 
       if ("serviceWorker" in navigator) {
@@ -949,7 +991,7 @@
 
     async function getReadyServiceWorker(timeoutMs = 6000) {
       if (!("serviceWorker" in navigator)) return null;
-      let reg = await navigator.serviceWorker.getRegistration("/sw.js");
+      let reg = await navigator.serviceWorker.getRegistration("/");
       if (!reg) {
         reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
       }
@@ -1548,11 +1590,33 @@
 
     async function submitParentPayment(e) {
       e.preventDefault();
+      const statusEl = document.getElementById("payment-submit-status");
+      const btnEl = document.getElementById("btn-submit-tid");
+      const showPayStatus = (msg, isError) => {
+        if (!statusEl) return;
+        statusEl.className = isError
+          ? "text-[11px] font-semibold rounded-lg px-2.5 py-2 bg-amber-50 border border-amber-200 text-amber-900"
+          : "text-[11px] font-semibold rounded-lg px-2.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-800";
+        statusEl.innerText = msg;
+        statusEl.classList.remove("hidden");
+      };
+
+      if (!navigator.onLine) {
+        showPayStatus(
+          currentLang === "ur"
+            ? "Internet band hai — payment proof abhi jama nahi hua. Aap ka TID yahan mehfooz hai, internet aane par dubara Submit dabain."
+            : "Offline — payment proof was NOT sent yet. Your TID is preserved above; tap Submit again once connected.",
+          true
+        );
+        return;
+      }
+
       const payload = {
         family_id: currentFamilyData.family.id,
         payment_method: document.getElementById("parent-pay-method").value,
         transaction_ref: document.getElementById("parent-tx-ref").value.trim()
       };
+      if (btnEl) btnEl.disabled = true;
       try {
         const res = await fetch("/api/parent/submit-payment", {
           method: "POST",
@@ -1562,12 +1626,21 @@
         });
         const resData = await res.json().catch(() => ({}));
         if (res.ok) {
-          alert(currentLang === "ur" ? "Payment proof jama ho gaya! Admin tasdeeq karega." : "Payment proof submitted! Admin will verify.");
+          showPayStatus(currentLang === "ur" ? "Payment proof jama ho gaya! Admin tasdeeq karega." : "Payment proof submitted! Admin will verify.", false);
           refreshParentSession(false);
         } else {
-          alert(resData.error || (currentLang === "ur" ? "Payment submit nahi ho saki." : "Error submitting payment"));
+          showPayStatus(resData.error || (currentLang === "ur" ? "Payment submit nahi ho saki." : "Error submitting payment"), true);
         }
-      } catch (err) { alert("Error submitting payment proof"); }
+      } catch (err) {
+        showPayStatus(
+          currentLang === "ur"
+            ? "Network masla — payment proof abhi jama nahi hua. Aap ka TID mehfooz hai, internet check karke dubara Submit dabain."
+            : "Network error — payment proof was NOT sent. Your TID is preserved above; please retry once connected.",
+          true
+        );
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
     }
 
     // 3. KID MODE LOGIC
