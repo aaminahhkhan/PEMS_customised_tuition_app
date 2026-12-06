@@ -197,8 +197,7 @@
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
           <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pb-4 border-b border-slate-100">
             <div>
-              <h2 class="text-lg font-bold text-slate-900">Class-Wise Attendance History</h2>
-              <p class="text-xs text-slate-500">Every class has its own separate attendance register below, including Custom Sunday classes. Click any date column to open it in Roll Call.</p>
+              <h2 class="text-lg font-bold text-slate-900">Attendance History</h2>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="flex items-center gap-1.5">
@@ -211,6 +210,9 @@
               <select id="att-hist-hall" onchange="loadAttendanceHistory()" class="border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2.5 py-1.5 text-xs outline-none">
                 <option value="ALL">All Halls</option>
               </select>
+              <select id="att-hist-class" onchange="renderAttendanceHistory()" class="border border-slate-200 bg-white text-slate-700 font-semibold rounded-lg px-2.5 py-1.5 text-xs outline-none" aria-label="Class">
+                <option value="">Loading classes...</option>
+              </select>
               <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold cursor-pointer">
                 <input type="checkbox" id="att-hist-sundays-only" onchange="renderAttendanceHistory()" class="accent-amber-600">
                 <span>Custom Sundays Only</span>
@@ -221,9 +223,8 @@
             </div>
           </div>
 
-          <!-- Summary Strip & Quick Class Jump -->
+          <!-- Attendance Summary -->
           <div id="att-hist-summary" class="flex flex-wrap items-center gap-3 text-xs text-slate-600"></div>
-          <div id="att-hist-class-jumps" class="flex flex-wrap gap-2"></div>
         </div>
 
         <!-- Separate Register Card for Each Class -->
@@ -3339,7 +3340,7 @@
       const data = currentAttendanceHistoryData;
       const container = document.getElementById("att-hist-classes-container");
       const summaryEl = document.getElementById("att-hist-summary");
-      const jumpsEl = document.getElementById("att-hist-class-jumps");
+      const classSelect = document.getElementById("att-hist-class");
       const sundaysOnly = Boolean(document.getElementById("att-hist-sundays-only")?.checked);
       if (!data) return;
 
@@ -3349,28 +3350,27 @@
         : `<span class="px-2.5 py-1 rounded-lg ${t.attendance_rate >= 80 ? "bg-emerald-100 text-emerald-800" : t.attendance_rate >= 60 ? "bg-amber-100 text-amber-800" : "bg-rose-100 text-rose-800"} font-bold">Overall: ${t.attendance_rate}%</span>`;
 
       summaryEl.innerHTML = `
-        <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">${t.total_classes || 0} Classes</span>
         <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold">${t.total_students || 0} Students</span>
         <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">${t.total_present || 0} Present</span>
         <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">${t.total_absent || 0} Absent</span>
         ${rateBadge}
-        <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold"><i class="fa-solid fa-sun mr-1"></i>${t.custom_sundays_count || 0} Custom Sunday${(t.custom_sundays_count || 0) === 1 ? "" : "s"}</span>
       `;
 
-      const classes = data.classes || [];
+      const allClasses = data.classes || [];
+      const previousClass = classSelect.value;
+      classSelect.innerHTML = `<option value="ALL">All Classes</option>` + allClasses.map(cls =>
+        `<option value="${escapeHtml(cls.class_level)}">${escapeHtml(cls.class_level)}</option>`
+      ).join("");
+      classSelect.value = allClasses.some(cls => cls.class_level === previousClass)
+        ? previousClass
+        : (allClasses[0]?.class_level || "ALL");
+      const classes = classSelect.value === "ALL"
+        ? allClasses
+        : allClasses.filter(cls => cls.class_level === classSelect.value);
       if (!classes.length) {
-        jumpsEl.innerHTML = "";
         container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">No active students found for this filter.</div>`;
         return;
       }
-
-      jumpsEl.innerHTML = classes.map((cls, idx) => {
-        const sunTag = cls.custom_sundays_count > 0 ? ` · <span class="text-amber-700">${cls.custom_sundays_count} Sun</span>` : "";
-        return `
-          <a href="#hist-class-card-${idx}" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 text-xs font-bold transition border border-slate-200">
-            ${escapeHtml(cls.class_level)} (${cls.student_count})${sunTag}
-          </a>`;
-      }).join("");
 
       container.innerHTML = classes.map((cls, idx) => {
         const visibleDates = sundaysOnly

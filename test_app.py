@@ -740,6 +740,33 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(cls9["students"][0]["sunday_absent"], 1)
         self.assertEqual(cls10["students"][0]["sunday_present"], 1)
 
+    def test_attendance_history_uses_only_published_statuses(self):
+        students_data = [
+            {"id": "s1", "name": "Ali", "class_level": "Class 1", "hall_name": "Hall 1", "families": {}},
+        ]
+        attendance_data = [
+            {"attendance_date": "2026-11-24", "student_id": "s1", "status": "ABSENT", "marked_by": "[DRAFT] Teacher"},
+            {"attendance_date": "2026-11-25", "student_id": "s1", "status": "ABSENT", "marked_by": "[DRAFT:PRESENT] Teacher"},
+            {"attendance_date": "2026-11-26", "student_id": "s1", "status": "ABSENT", "marked_by": "Teacher"},
+        ]
+
+        def fake_get(url, headers=None, params=None):
+            if url.endswith("/students"):
+                return response(students_data)
+            if url.endswith("/attendance"):
+                return response(attendance_data)
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch.object(app.requests, "get", side_effect=fake_get), \
+             patch.object(app, "load_sunday_schedule", return_value=[]):
+            result = self.client.get("/api/attendance/history?start_date=2026-11-24&end_date=2026-11-26")
+
+        self.assertEqual(result.status_code, 200)
+        student = result.get_json()["classes"][0]["students"][0]
+        self.assertEqual(student["records"], {"2026-11-25": "PRESENT", "2026-11-26": "ABSENT"})
+        self.assertEqual(student["present_days"], 1)
+        self.assertEqual(student["absent_days"], 1)
+
     def test_staff_auth_protects_admin_and_teacher_routes_and_keeps_parent_public(self):
         app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
         try:
@@ -749,6 +776,10 @@ class AcademyApiTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/").status_code, 302)
                 self.assertEqual(self.client.get("/teacher").status_code, 302)
                 self.assertEqual(self.client.get("/api/families").status_code, 401)
+                self.assertEqual(
+                    self.client.get("/api/attendance/history?start_date=2026-11-24&end_date=2026-11-26").status_code,
+                    401,
+                )
                 # Parent portal remains public
                 self.assertEqual(self.client.get("/parent").status_code, 200)
 
@@ -762,7 +793,14 @@ class AcademyApiTests(unittest.TestCase):
                 teacher_page = self.client.get("/teacher")
                 self.assertEqual(teacher_page.status_code, 200)
                 self.assertIn(b"Amina", teacher_page.data)
+                self.assertIn(b"Attendance History", teacher_page.data)
                 self.assertEqual(self.client.get("/api/families").status_code, 401)
+                with patch.object(app.requests, "get", side_effect=[response([]), response([])]):
+                    teacher_history = self.client.get(
+                        "/api/attendance/history?start_date=2026-11-24&end_date=2026-11-26"
+                    )
+                self.assertEqual(teacher_history.status_code, 200)
+                self.assertEqual(self.client.get("/teacher").status_code, 200)
 
                 # Attendance marked by Amina is stamped as Amina regardless of client body
                 with patch.object(app.requests, "post", return_value=response([])) as post_req:

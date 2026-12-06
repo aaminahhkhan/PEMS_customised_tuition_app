@@ -225,6 +225,7 @@ def enforce_staff_auth():
         path == "/teacher"
         or (path == "/api/attendance" and request.method in ("GET", "POST"))
         or (path == "/api/attendance/hall-status" and request.method == "GET")
+        or (path == "/api/attendance/history" and request.method == "GET")
         or (path == "/api/halls" and request.method == "GET")
         or (path == "/api/students" and request.method == "GET")
         or path == "/api/quizzes"
@@ -1422,7 +1423,7 @@ def attendance_history():
         row = normalize_attendance_row(raw_row)
         sid = row.get("student_id")
         dstr = row.get("attendance_date")
-        status = row.get("status")
+        status = row.get("published_status")
         if not sid or not dstr or status not in ("PRESENT", "ABSENT", "LEAVE"):
             continue
         att_by_student.setdefault(sid, {})[dstr] = status

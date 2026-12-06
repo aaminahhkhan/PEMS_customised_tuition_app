@@ -94,11 +94,14 @@
     </div>
 
     <!-- NAVIGATION TABS -->
-    <div class="flex border-b border-slate-200 bg-white px-4 text-xs font-semibold">
-      <button onclick="switchTeacherTab('attendance')" id="tab-btn-att" class="t-tab active py-3 px-3 transition flex items-center space-x-1.5">
+    <div class="flex overflow-x-auto border-b border-slate-200 bg-white px-4 text-xs font-semibold">
+      <button onclick="switchTeacherTab('attendance')" id="tab-btn-att" class="t-tab active shrink-0 py-3 px-3 transition flex items-center space-x-1.5">
         <i class="fa-solid fa-clipboard-user"></i> <span>Hall Attendance (Live)</span>
       </button>
-      <button onclick="switchTeacherTab('quizzes')" id="tab-btn-quiz" class="t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5">
+      <button onclick="switchTeacherTab('history')" id="tab-btn-history" class="t-tab shrink-0 py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5">
+        <i class="fa-solid fa-clock-rotate-left"></i> <span>History</span>
+      </button>
+      <button onclick="switchTeacherTab('quizzes')" id="tab-btn-quiz" class="t-tab shrink-0 py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5">
         <i class="fa-solid fa-file-pen"></i> <span>Quizzes & Marks</span>
       </button>
     </div>
@@ -174,7 +177,45 @@
 
     </main>
 
-    <!-- ==================== TAB 2: QUIZZES & MARKS ==================== -->
+    <!-- ==================== TAB 2: ATTENDANCE HISTORY ==================== -->
+    <main id="section-history" class="flex-1 p-3.5 sm:p-5 space-y-3 overflow-y-auto pb-10 hidden">
+      <section class="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-extrabold text-slate-900">Attendance History</h2>
+          <button type="button" onclick="loadTeacherAttendanceHistory()" title="Refresh history" aria-label="Refresh history" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <label class="text-[10px] font-semibold text-slate-500">From
+            <input id="teacher-history-start" type="date" onchange="loadTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
+          </label>
+          <label class="text-[10px] font-semibold text-slate-500">To
+            <input id="teacher-history-end" type="date" onchange="loadTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
+          </label>
+          <label class="text-[10px] font-semibold text-slate-500">Hall
+            <select id="teacher-history-hall" onchange="loadTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
+              <option value="ALL">All Halls</option>
+            </select>
+          </label>
+          <label class="text-[10px] font-semibold text-slate-500">Class
+            <select id="teacher-history-class" onchange="renderTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
+              <option value="">Loading classes...</option>
+            </select>
+          </label>
+          <label class="col-span-2 sm:col-span-1 flex items-center gap-2 self-end min-h-9 text-xs font-semibold text-slate-600">
+            <input id="teacher-history-sundays" type="checkbox" onchange="renderTeacherAttendanceHistory()" class="accent-amber-600">
+            Sundays only
+          </label>
+        </div>
+        <div id="teacher-history-summary" class="flex flex-wrap gap-2 text-[11px] text-slate-700"></div>
+      </section>
+      <section id="teacher-history-results" class="space-y-3">
+        <p class="py-8 text-center text-xs text-slate-400">Choose a date range to view saved attendance.</p>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 3: QUIZZES & MARKS ==================== -->
     <main id="section-quizzes" class="flex-1 p-5 space-y-5 overflow-y-auto pb-10 hidden">
 
       <!-- QUICK CREATE QUIZ CARD -->
@@ -416,25 +457,118 @@
         } else {
           sel.value = (prev === "ALL" || halls.includes(prev)) ? prev : halls[0];
         }
+        const historyHall = document.getElementById("teacher-history-hall");
+        if (historyHall) {
+          const previousHistoryHall = historyHall.value;
+          historyHall.innerHTML = halls.map(h => `<option value="${h.replace(/"/g, '&quot;')}">${escapeTeacherHtml(h)}</option>`).join("") +
+            `<option value="ALL">All Halls</option>`;
+          historyHall.value = previousHistoryHall === "ALL" || halls.includes(previousHistoryHall)
+            ? previousHistoryHall
+            : (sel.value || "ALL");
+        }
       } catch (e) {
         console.error("Error loading halls", e);
       }
     }
 
     function switchTeacherTab(tab) {
+      const attendanceSection = document.getElementById("section-attendance");
+      const historySection = document.getElementById("section-history");
+      const quizzesSection = document.getElementById("section-quizzes");
+      const activeClass = "t-tab active shrink-0 py-3 px-3 transition flex items-center space-x-1.5";
+      const inactiveClass = "t-tab shrink-0 py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5";
+      attendanceSection.classList.toggle("hidden", tab !== "attendance");
+      historySection.classList.toggle("hidden", tab !== "history");
+      quizzesSection.classList.toggle("hidden", tab !== "quizzes");
+      document.getElementById("tab-btn-att").className = tab === "attendance" ? activeClass : inactiveClass;
+      document.getElementById("tab-btn-history").className = tab === "history" ? activeClass : inactiveClass;
+      document.getElementById("tab-btn-quiz").className = tab === "quizzes" ? activeClass : inactiveClass;
+
       if (tab === 'attendance') {
-        document.getElementById("section-attendance").classList.remove("hidden");
-        document.getElementById("section-quizzes").classList.add("hidden");
-        document.getElementById("tab-btn-att").className = "t-tab active py-3 px-3 transition flex items-center space-x-1.5";
-        document.getElementById("tab-btn-quiz").className = "t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5";
         loadTeacherAttendance();
-      } else {
-        document.getElementById("section-attendance").classList.add("hidden");
-        document.getElementById("section-quizzes").classList.remove("hidden");
-        document.getElementById("tab-btn-quiz").className = "t-tab active py-3 px-3 transition flex items-center space-x-1.5";
-        document.getElementById("tab-btn-att").className = "t-tab py-3 px-3 text-slate-500 hover:text-slate-800 transition flex items-center space-x-1.5";
+      } else if (tab === 'history') {
+        loadTeacherAttendanceHistory();
+      } else if (tab === 'quizzes') {
         loadRecentQuizzes();
       }
+    }
+
+    let teacherAttendanceHistoryData = null;
+
+    async function loadTeacherAttendanceHistory() {
+      const startEl = document.getElementById("teacher-history-start");
+      const endEl = document.getElementById("teacher-history-end");
+      const resultsEl = document.getElementById("teacher-history-results");
+      if (!startEl || !endEl || !resultsEl) return;
+      const today = getPktTodayIso();
+      if (!startEl.value) startEl.value = `${today.slice(0, 7)}-01`;
+      if (!endEl.value) endEl.value = today;
+      resultsEl.innerHTML = `<p class="py-8 text-center text-xs text-slate-400">Loading attendance history...</p>`;
+      const params = new URLSearchParams({
+        start_date: startEl.value,
+        end_date: endEl.value,
+        hall: document.getElementById("teacher-history-hall")?.value || "ALL"
+      });
+      try {
+        const res = await fetch(`/api/attendance/history?${params}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load attendance history.");
+        teacherAttendanceHistoryData = data;
+        renderTeacherAttendanceHistory();
+      } catch (err) {
+        resultsEl.innerHTML = `<p class="p-4 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700">${escapeTeacherHtml(err.message || "Could not load attendance history.")}</p>`;
+      }
+    }
+
+    function renderTeacherAttendanceHistory() {
+      const data = teacherAttendanceHistoryData;
+      if (!data) return;
+      const classSelect = document.getElementById("teacher-history-class");
+      const summaryEl = document.getElementById("teacher-history-summary");
+      const resultsEl = document.getElementById("teacher-history-results");
+      const allClasses = data.classes || [];
+      const previousClass = classSelect.value;
+      classSelect.innerHTML = `<option value="ALL">All Classes</option>` + allClasses.map(cls =>
+        `<option value="${escapeTeacherHtml(cls.class_level)}">${escapeTeacherHtml(cls.class_level)}</option>`
+      ).join("");
+      classSelect.value = allClasses.some(cls => cls.class_level === previousClass)
+        ? previousClass
+        : (allClasses[0]?.class_level || "ALL");
+      const classes = classSelect.value === "ALL"
+        ? allClasses
+        : allClasses.filter(cls => cls.class_level === classSelect.value);
+      const totals = data.totals || {};
+      summaryEl.innerHTML = `
+        <span class="px-2 py-1 rounded bg-slate-100">${totals.total_students || 0} students</span>
+        <span class="px-2 py-1 rounded bg-emerald-50 text-emerald-800">${totals.total_present || 0} present</span>
+        <span class="px-2 py-1 rounded bg-rose-50 text-rose-800">${totals.total_absent || 0} absent</span>
+        <span class="px-2 py-1 rounded bg-slate-100">${totals.attendance_rate ?? "—"}% attendance</span>`;
+      if (!classes.length) {
+        resultsEl.innerHTML = `<p class="p-6 rounded-lg border border-slate-200 text-center text-xs text-slate-400">No attendance history for this range.</p>`;
+        return;
+      }
+      const sundaysOnly = document.getElementById("teacher-history-sundays").checked;
+      resultsEl.innerHTML = classes.map(cls => {
+        const dates = sundaysOnly ? (cls.dates || []).filter(d => d.is_custom_sunday) : (cls.dates || []);
+        const dateHeaders = dates.map(d => {
+          const [year, month, day] = d.date.split("-").map(Number);
+          const dateObj = new Date(year, month - 1, day);
+          const dayName = dateObj.toLocaleDateString("en-US", { weekday: "short" });
+          const monthName = dateObj.toLocaleDateString("en-US", { month: "short" });
+          return `<th class="px-2 py-2 text-center whitespace-nowrap ${d.is_custom_sunday ? "bg-amber-50 text-amber-900" : "bg-slate-50 text-slate-600"}"><span class="block text-[9px] uppercase">${d.is_custom_sunday ? "Sun" : dayName}</span>${day} ${monthName}</th>`;
+        }).join("");
+        const studentRows = (cls.students || []).map(student => {
+          const cells = dates.map(d => {
+            const value = student.records?.[d.date];
+            const label = value === "PRESENT" ? "P" : value === "ABSENT" ? "A" : value === "LEAVE" ? "L" : "·";
+            const color = value === "PRESENT" ? "text-emerald-700" : value === "ABSENT" ? "text-rose-700" : value === "LEAVE" ? "text-amber-700" : "text-slate-300";
+            return `<td class="px-2 py-2 text-center font-bold ${color}">${label}</td>`;
+          }).join("");
+          return `<tr class="border-t border-slate-100"><td class="sticky left-0 bg-white px-3 py-2 min-w-36"><span class="block text-xs font-bold text-slate-800">${escapeTeacherHtml(student.name)}</span><span class="text-[10px] text-slate-400">${escapeTeacherHtml(student.hall_name)}${student.guardian_name ? ` · ${escapeTeacherHtml(student.guardian_name)}` : ""}</span></td><td class="px-2 py-2 text-xs whitespace-nowrap"><span class="text-emerald-700">${student.present_days}P</span> / <span class="text-rose-700">${student.absent_days}A</span>${student.leave_days ? ` / <span class="text-amber-700">${student.leave_days}L</span>` : ""}</td>${cells}</tr>`;
+        }).join("");
+        const emptyText = sundaysOnly ? "No custom Sunday attendance in this range." : "No saved attendance in this range.";
+        return `<article class="overflow-hidden rounded-lg border border-slate-200 bg-white"><div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2"><h3 class="text-xs font-extrabold text-slate-800">${escapeTeacherHtml(cls.class_level)}</h3><span class="text-[10px] text-slate-500">${cls.student_count} students · ${cls.attendance_rate ?? "—"}% present</span></div>${dates.length ? `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-left"><thead><tr class="text-[9px] uppercase"><th class="sticky left-0 min-w-36 bg-slate-50 px-3 py-2 text-slate-500">Student</th><th class="bg-slate-50 px-2 py-2 text-slate-500">Summary</th>${dateHeaders}</tr></thead><tbody>${studentRows}</tbody></table></div>` : `<p class="p-4 text-xs text-slate-400">${emptyText}</p>`}</article>`;
+      }).join("");
     }
 
     // LIVE ATTENDANCE LOGIC
