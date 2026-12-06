@@ -1,0 +1,38 @@
+[
+  {
+    "id": "rain",
+    "label": "🌧️ Rainy Day Off",
+    "title": "Rainy Day — Academy Closed Today",
+    "message": "Assalam-o-Alaikum, due to heavy rain, PEMS Academy is closed today. Stay safe at home!"
+  },
+  {
+    "id": "off_today",
+    "label": "🏠 Academy Off Today",
+    "title": "Academy Closed Today",
+    "message": "Assalam-o-Alaikum, PEMS Academy is off today. Classes will resume as per normal schedule tomorrow."
+  },
+  {
+    "id": "holiday",
+    "label": "🏫 Academy Off Tomorrow",
+    "title": "Holiday Notice — Academy Off Tomorrow",
+    "message": "Assalam-o-Alaikum, PEMS Academy will remain closed tomorrow. Classes will resume as per normal schedule."
+  },
+  {
+    "id": "test",
+    "label": "📝 Test Reminder",
+    "title": "Class Test Reminder",
+    "message": "Assalam-o-Alaikum, there is an important class test tomorrow. Please ensure your child comes prepared and on time."
+  },
+  {
+    "id": "timing",
+    "label": "⏰ Timing Change",
+    "title": "Academy Timing Update",
+    "message": "Assalam-o-Alaikum, please note that academy timings have been updated. Kindly send and pick up your child according to the new schedule."
+  },
+  {
+    "id": "sunday",
+    "label": "☀️ Sunday Class",
+    "title": "Special Sunday Class",
+    "message": "Assalam-o-Alaikum, a special class is scheduled for this Sunday at PEMS Academy. Attendance is mandatory."
+  }
+]
