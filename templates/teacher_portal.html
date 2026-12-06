@@ -339,8 +339,16 @@
       return (picker && picker.value) ? picker.value : new Date().toISOString().split("T")[0];
     }
 
+    function getPktTodayIso() {
+      try {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi" }).format(new Date());
+      } catch (_) {
+        return new Date().toISOString().split("T")[0];
+      }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
-      const todayIso = new Date().toISOString().split("T")[0];
+      const todayIso = getPktTodayIso();
       const attDate = document.getElementById("teacher-att-date");
       if (attDate && !attDate.value) attDate.value = todayIso;
       document.getElementById("t-quiz-date").value = todayIso;
@@ -348,8 +356,9 @@
       loadRecentQuizzes();
       loadTeacherNotifications();
 
-      // Live Sync every 3 seconds for attendance!
+      // Live Sync every 3 seconds for attendance (paused when offline or tab is hidden)
       setInterval(() => {
+        if (document.hidden || !navigator.onLine) return;
         const attSec = document.getElementById("section-attendance");
         if (attSec && !attSec.classList.contains("hidden")) {
           loadTeacherAttendance(true);
@@ -864,21 +873,41 @@
       updateBanner();
       window.addEventListener("online", () => {
         updateBanner();
-        if (typeof loadAttendance === "function") loadAttendance();
+        if (typeof loadTeacherAttendance === "function") loadTeacherAttendance(true);
       });
       window.addEventListener("offline", updateBanner);
       document.querySelectorAll('a[href="/logout"]').forEach((link) => {
         link.addEventListener("click", async (ev) => {
-          if (!("serviceWorker" in navigator) || !navigator.serviceWorker.controller) return;
           ev.preventDefault();
+          // Unsubscribe this device from teacher push notifications (bounded timeout so logout never hangs)
           try {
-            await new Promise((resolve) => {
-              const ch = new MessageChannel();
-              const t = setTimeout(resolve, 400);
-              ch.port1.onmessage = () => { clearTimeout(t); resolve(); };
-              navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PRIVATE_CACHE", role: "teacher" }, [ch.port2]);
-            });
+            if ("serviceWorker" in navigator && "PushManager" in window) {
+              const reg = await navigator.serviceWorker.getRegistration("/");
+              const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+              if (sub) {
+                const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+                const t = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
+                await fetch("/api/teacher/push/unsubscribe", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  credentials: "same-origin",
+                  signal: ctrl ? ctrl.signal : undefined,
+                  body: JSON.stringify({ endpoint: sub.endpoint }),
+                }).catch(() => {}).finally(() => { if (t) clearTimeout(t); });
+                await sub.unsubscribe().catch(() => {});
+              }
+            }
           } catch (_) {}
+          if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+            try {
+              await new Promise((resolve) => {
+                const ch = new MessageChannel();
+                const t = setTimeout(resolve, 400);
+                ch.port1.onmessage = () => { clearTimeout(t); resolve(); };
+                navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PRIVATE_CACHE", role: "teacher" }, [ch.port2]);
+              });
+            } catch (_) {}
+          }
           window.location.href = "/logout";
         });
       });
@@ -910,7 +939,13 @@
         } catch (e) {}
         teacherDeferredInstall = null;
       } else {
-        alert('To install PEMS Teacher App:\nTap Chrome menu (⋮ 3 dots top-right) → "Add to Home screen" or "Install app".');
+        const ua = navigator.userAgent || "";
+        const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        if (isIOS) {
+          alert('To install PEMS Teacher App on iPhone:\nTap Share (↑) in Safari → "Add to Home Screen", then open PEMS Teacher from your Home Screen.');
+        } else {
+          alert('To install PEMS Teacher App:\nTap Chrome menu (⋮ 3 dots top-right) → "Add to Home screen" or "Install app".');
+        }
       }
     }
 

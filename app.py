@@ -163,6 +163,8 @@ def optimize_response_headers_and_compression(response):
         response.headers.setdefault("Cache-Control", "public, max-age=86400")
     elif path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "private, no-store")
+    elif path != "/sw.js":
+        response.headers.setdefault("Cache-Control", "private, no-cache, must-revalidate")
 
     if (
         not app.config.get("TESTING")
@@ -2878,13 +2880,17 @@ def upsert_push_subscription(family_id, subscription):
             "subscription": subscription,
             "updated_at": now_iso,
         })
-        supabase_kv_set("push_subscriptions", subs)
+        kv_enabled = _supabase_kv_enabled()
+        kv_ok = supabase_kv_set("push_subscriptions", subs) if kv_enabled else False
+        file_ok = False
         try:
             with open(PUSH_SUBS_FILE, "w", encoding="utf-8") as f:
                 json.dump(subs, f, ensure_ascii=False, indent=2)
+            file_ok = True
         except OSError:
-            pass
-    return True
+            logging.exception("Could not write push_subscriptions.json")
+        # In cloud/Supabase mode, require durable Supabase persistence; in local/test mode, local file suffices
+        return bool(kv_ok if kv_enabled else file_ok)
 
 
 def delete_push_endpoints(endpoints, family_id=None):
@@ -3068,7 +3074,8 @@ def push_subscribe():
     if not family_id or not isinstance(subscription, dict) or not subscription.get("endpoint"):
         return jsonify({"error": "family_id and valid push subscription are required."}), 400
 
-    upsert_push_subscription(family_id, subscription)
+    if not upsert_push_subscription(family_id, subscription):
+        return jsonify({"error": "Could not save push subscription. Please try again."}), 502
     subs = load_push_subscriptions()
     return jsonify({"success": True, "count": len([s for s in subs if s.get("family_id") == family_id])}), 201
 

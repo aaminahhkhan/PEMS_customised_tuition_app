@@ -888,6 +888,47 @@ class AcademyApiTests(unittest.TestCase):
         finally:
             app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
 
+    def test_push_subscribe_returns_502_when_persistence_fails(self):
+        with patch.object(app, "upsert_push_subscription", return_value=False):
+            res = self.client.post(
+                "/api/parent/push/subscribe",
+                json={
+                    "family_id": "fam-1",
+                    "subscription": {"endpoint": "https://push.example/fail", "keys": {"p256dh": "a", "auth": "b"}},
+                },
+            )
+        self.assertEqual(res.status_code, 502)
+        self.assertIn("Could not save", res.get_json()["error"])
+
+    def test_html_routes_set_private_no_cache_and_parent_session_works(self):
+        page = self.client.get("/parent")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("no-cache", page.headers.get("Cache-Control", ""))
+
+        family = {
+            "id": "fam-session-1",
+            "guardian_phone": "03001112222",
+            "guardian_name": "Session Parent",
+            "password": "ABCD-1234",
+            "custom_monthly_fee": 2000,
+            "custom_due_day": 10,
+            "students": [{"id": "s1", "name": "Kid", "class_level": "Class 5", "is_active": True}],
+        }
+
+        def supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            login_res = self.client.post("/api/parent/login", json={"phone": "03001112222", "password": "abcd-1234"})
+            self.assertEqual(login_res.status_code, 200)
+            sess_res = self.client.get("/api/parent/session")
+            self.assertEqual(sess_res.status_code, 200)
+            self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -472,7 +472,7 @@
         <button id="push-nudge-allow-btn" type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold rounded-xl shadow-md flex items-center justify-center gap-2">
           <i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>
         </button>
-        <button type="button" onclick="closeModal('modal-push-nudge')" class="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-600">
+        <button type="button" onclick="dismissPushNudge()" class="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-600">
           Maybe later
         </button>
       </div>
@@ -747,7 +747,7 @@
         localStorage.removeItem(PARENT_LOGGED_IN_KEY);
         localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
         Object.keys(localStorage).forEach(k => {
-          if (k.startsWith("pems_notif_seen_")) localStorage.removeItem(k);
+          if (k.startsWith("pems_notif_seen_") || k.startsWith("pems_child_cache_")) localStorage.removeItem(k);
         });
       } catch (_) {}
       const clearIds = ["parent-name-display", "child-card-name", "child-card-school", "child-card-class", "child-card-hall"];
@@ -877,25 +877,35 @@
       } catch (_) {}
     }
 
+    function _fetchWithTimeout(url, opts = {}, timeoutMs = 2500) {
+      if (typeof AbortController === "undefined") return fetch(url, opts);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+    }
+
     async function logout() {
-      // Unsubscribe this device from push notifications so logged-out phones stop receiving alerts
+      // Unsubscribe this device from push notifications (bounded timeout so logout never hangs offline)
       try {
         if ("serviceWorker" in navigator && "PushManager" in window) {
-          const reg = await navigator.serviceWorker.getRegistration("/") || await navigator.serviceWorker.ready;
+          const reg = await navigator.serviceWorker.getRegistration("/") || await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise((r) => setTimeout(() => r(null), 1000))
+          ]);
           const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
           if (sub) {
-            await fetch("/api/parent/push/unsubscribe", {
+            await _fetchWithTimeout("/api/parent/push/unsubscribe", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "same-origin",
               body: JSON.stringify({ endpoint: sub.endpoint }),
-            }).catch(() => {});
+            }, 2500).catch(() => {});
             await sub.unsubscribe().catch(() => {});
           }
         }
       } catch (_) {}
 
-      await fetch("/api/parent/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+      await _fetchWithTimeout("/api/parent/logout", { method: "POST", credentials: "same-origin" }, 2500).catch(() => {});
       // Wait for service worker to clear cached private parent page before returning to login screen
       await clearSwPrivateCache("parent");
 
@@ -1016,6 +1026,19 @@
       } catch (_) {
         return true;
       }
+    }
+
+    function dismissPushNudge() {
+      try { localStorage.setItem("pems_push_nudge_dismissed_at", String(Date.now())); } catch (_) {}
+      closeModal("modal-push-nudge");
+    }
+
+    function _canAutoShowPushNudge() {
+      try {
+        const dismissedAt = Number(localStorage.getItem("pems_push_nudge_dismissed_at") || "0");
+        if (dismissedAt && (Date.now() - dismissedAt) < 7 * 24 * 60 * 60 * 1000) return false;
+      } catch (_) {}
+      return true;
     }
 
     let pushNudgeShownThisLoad = false;
@@ -1158,7 +1181,7 @@
         btnEl?.classList.remove("hidden");
         banner.classList.remove("hidden");
         modalEnableBar?.classList.remove("hidden");
-        if (nudge && !pushNudgeShownThisLoad) {
+        if (nudge && !pushNudgeShownThisLoad && _canAutoShowPushNudge()) {
           pushNudgeShownThisLoad = true;
           const mTitle = document.getElementById("push-nudge-title");
           const mBody = document.getElementById("push-nudge-body");
@@ -1173,7 +1196,7 @@
         return;
       }
 
-      // Notification.permission === "denied"
+      // Notification.permission === "denied" — keep inline instructions banner visible without blocking modal nag on every open
       const deniedSteps = env.isIOS
         ? "Notifications blocked hain. <b>iPhone Settings → Notifications → PEMS → Allow Notifications</b> ON karein, phir app dubara kholein."
         : "Notifications blocked hain. Chrome mein upar <b>lock/tune icon → Permissions → Notifications → Allow</b> karein (ya Phone Settings → Apps → PEMS / Chrome → Notifications → Allow).";
@@ -1183,17 +1206,6 @@
       btnEl?.classList.add("hidden");
       banner.classList.remove("hidden");
       modalEnableBar?.classList.add("hidden");
-
-      if (nudge && !pushNudgeShownThisLoad) {
-        pushNudgeShownThisLoad = true;
-        const mTitle = document.getElementById("push-nudge-title");
-        const mBody = document.getElementById("push-nudge-body");
-        const mAllowBtn = document.getElementById("push-nudge-allow-btn");
-        if (mTitle) mTitle.textContent = "Notifications Blocked";
-        if (mBody) mBody.innerHTML = deniedSteps;
-        mAllowBtn?.classList.add("hidden");
-        setTimeout(() => nudge.classList.remove("hidden"), 600);
-      }
     }
 
     async function syncParentPushSubscription(knownPublicKey = null) {
@@ -1490,25 +1502,9 @@
       const attContainer = document.getElementById("child-attendance-list");
       const summaryEl = document.getElementById("child-attendance-summary");
       const quizContainer = document.getElementById("child-quiz-list");
-      if (summaryEl) summaryEl.innerHTML = "";
-      if (attContainer) attContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Attendance load ho rahi hai..." : "Loading attendance..."}</p>`;
-      if (quizContainer) quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Test scores load ho rahe hain..." : "Loading test scores..."}</p>`;
+      const childCacheKey = `pems_child_cache_${student.id}`;
 
-      try {
-        const fetchOpts = { credentials: "same-origin" };
-        if (childDetailsAbortCtrl) fetchOpts.signal = childDetailsAbortCtrl.signal;
-        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, fetchOpts);
-        // Ignore stale response if parent already tapped another sibling
-        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
-        if (!res.ok) {
-          const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Record load nahi ho saka." : "Could not load student record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
-          if (attContainer) attContainer.innerHTML = errHtml;
-          if (quizContainer) quizContainer.innerHTML = "";
-          return;
-        }
-        const data = await res.json();
-        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
-
+      const renderChildPayload = (data) => {
         // Attendance Monthly Calendar
         currentChildAttendanceRecords = Array.isArray(data.attendance) ? data.attendance : [];
         const now = new Date();
@@ -1539,14 +1535,54 @@
             </div>
           `).join("");
         }
+      };
+
+      let hasCachedChild = false;
+      try {
+        const cachedRaw = localStorage.getItem(childCacheKey);
+        if (cachedRaw) {
+          const cachedData = JSON.parse(cachedRaw);
+          if (cachedData && typeof cachedData === "object") {
+            renderChildPayload(cachedData);
+            hasCachedChild = true;
+          }
+        }
+      } catch (_) {}
+
+      if (!hasCachedChild) {
+        if (summaryEl) summaryEl.innerHTML = "";
+        if (attContainer) attContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Attendance load ho rahi hai..." : "Loading attendance..."}</p>`;
+        if (quizContainer) quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Test scores load ho rahe hain..." : "Loading test scores..."}</p>`;
+      }
+
+      try {
+        const fetchOpts = { credentials: "same-origin" };
+        if (childDetailsAbortCtrl) fetchOpts.signal = childDetailsAbortCtrl.signal;
+        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, fetchOpts);
+        // Ignore stale response if parent already tapped another sibling
+        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
+        if (!res.ok) {
+          if (!hasCachedChild) {
+            const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Record load nahi ho saka." : "Could not load student record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
+            if (attContainer) attContainer.innerHTML = errHtml;
+            if (quizContainer) quizContainer.innerHTML = "";
+          }
+          return;
+        }
+        const data = await res.json();
+        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
+        try { localStorage.setItem(childCacheKey, JSON.stringify(data)); } catch (_) {}
+        renderChildPayload(data);
 
       } catch (err) {
         if (err && err.name === "AbortError") return;
         if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
         console.error("Error loading child details", err);
-        const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Internet masla — record load nahi ho saka." : "Network error — could not load record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
-        if (attContainer) attContainer.innerHTML = errHtml;
-        if (quizContainer) quizContainer.innerHTML = "";
+        if (!hasCachedChild) {
+          const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Internet masla — record load nahi ho saka." : "Network error — could not load record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
+          if (attContainer) attContainer.innerHTML = errHtml;
+          if (quizContainer) quizContainer.innerHTML = "";
+        }
       }
     }
 

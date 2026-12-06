@@ -142,23 +142,24 @@ self.addEventListener("fetch", (event) => {
   // 2. Role-isolated HTML page navigations (/parent, /teacher, /): Network-First with own-role offline fallback
   if (url.origin === self.location.origin && request.mode === "navigate") {
     const roleCache = roleCacheForPath(url.pathname);
+    const navKey = url.pathname === "/portal" ? "/parent" : url.pathname;
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
           // Only cache direct, non-redirected 200 responses into their own role cache
           if (roleCache && response && response.ok && !response.redirected) {
             const clone = response.clone();
-            caches.open(roleCache).then((cache) => cache.put(request, clone)).catch(() => {});
+            caches.open(roleCache).then((cache) => cache.put(navKey, clone)).catch(() => {});
           }
           return response;
         })
         .catch(async () => {
           if (roleCache) {
             const cache = await caches.open(roleCache);
-            const cached = await cache.match(request) || await cache.match(url.pathname);
+            const cached = await cache.match(navKey) || await cache.match(request);
             if (cached) return cached;
           }
-          return buildOfflineFallbackResponse(url.pathname);
+          return buildOfflineFallbackResponse(navKey);
         })
     );
   }

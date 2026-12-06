@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PEMS ACADEMY — Management Dashboard</title>
   <!-- Admin PWA Support -->
   <link rel="manifest" href="/static/manifest-admin.json">
@@ -1038,7 +1038,7 @@
   </div>
 
   <!-- MOBILE BOTTOM NAVIGATION BAR -->
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]" style="padding-bottom: env(safe-area-inset-bottom);">
     <div class="grid grid-cols-6 h-16 text-[10px] font-semibold text-slate-500">
       <button type="button" onclick="switchTab('attendance')" id="mob-btn-attendance" class="mob-nav-btn active flex flex-col items-center justify-center gap-1 transition">
         <i class="fa-solid fa-clipboard-user text-base"></i>
@@ -1130,9 +1130,17 @@
       return `${n}${suf}`;
     }
 
+    function getPktTodayIso() {
+      try {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi" }).format(new Date());
+      } catch (_) {
+        return new Date().toISOString().split("T")[0];
+      }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
-      // Set current date
-      const today = new Date().toISOString().split("T")[0];
+      // Set current date in Pakistan Standard Time (UTC+5)
+      const today = getPktTodayIso();
       document.getElementById("att-date-picker").value = today;
       document.getElementById("att-date-picker").addEventListener("change", () => {
         loadAttendance(document.getElementById("att-date-picker").value);
@@ -1290,8 +1298,9 @@
       loadAttendance();
     }
 
-    // Auto-sync polling every 4 seconds so multiple teachers see live updates in the same hall!
+    // Auto-sync polling every 4 seconds (paused when offline or tab is hidden)
     setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
       const attTab = document.getElementById("tab-attendance");
       if (attTab && !attTab.classList.contains("hidden")) {
         loadAttendance(document.getElementById("att-date-picker").value, true);
