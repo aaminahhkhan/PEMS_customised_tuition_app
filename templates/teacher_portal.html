@@ -849,12 +849,19 @@
       return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
     }
 
-    async function getOrCreateTeacherPushSub() {
-      const keyRes = await fetch("/api/parent/push/public-key");
+    async function getOrCreateTeacherPushSub(forceRefresh = false) {
+      const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
       const keyData = await keyRes.json();
       if (!keyData.enabled || !keyData.public_key) return null;
-      const reg = await navigator.serviceWorker.ready;
+      let reg = await navigator.serviceWorker.getRegistration("/sw.js");
+      if (!reg) reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
+      if (!reg) return null;
+      reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(reg), 6000))]);
       let sub = await reg.pushManager.getSubscription();
+      if (sub && forceRefresh) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
@@ -864,13 +871,14 @@
       return sub;
     }
 
-    async function syncTeacherPushSubscription() {
-      const sub = await getOrCreateTeacherPushSub();
+    async function syncTeacherPushSubscription(forceRefresh = false) {
+      const sub = await getOrCreateTeacherPushSub(forceRefresh);
       if (!sub) return false;
       const teacherName = document.getElementById("teacher-name-input")?.value || "Teacher";
       const res = await fetch("/api/teacher/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({ teacher_name: teacherName, subscription: sub.toJSON() }),
       });
       return res.ok;
@@ -968,13 +976,34 @@
         return;
       }
       if (Notification.permission === "granted") {
-        syncTeacherPushSubscription().then(ok => {
-          renderTeacherPushStatusBar(ok);
-          if (!ok) banner.classList.remove("hidden");
-        }).catch(() => {
-          renderTeacherPushStatusBar(false);
-          banner.classList.remove("hidden");
-        });
+        (async () => {
+          try {
+            const existing = await getOrCreateTeacherPushSub(false);
+            let ok = false;
+            if (existing && existing.endpoint) {
+              const stRes = await fetch("/api/teacher/push/status", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({ endpoint: existing.endpoint }),
+              });
+              const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
+              if (stData.subscribed) {
+                ok = true;
+              } else {
+                // Missing or expired in Supabase -> silently create a fresh subscription & save!
+                ok = await syncTeacherPushSubscription(true);
+              }
+            } else {
+              ok = await syncTeacherPushSubscription(false);
+            }
+            renderTeacherPushStatusBar(ok);
+            if (!ok) banner.classList.remove("hidden");
+          } catch (_) {
+            renderTeacherPushStatusBar(false);
+            banner.classList.remove("hidden");
+          }
+        })();
       } else if (Notification.permission === "default") {
         banner.classList.remove("hidden");
         renderTeacherPushStatusBar(false);

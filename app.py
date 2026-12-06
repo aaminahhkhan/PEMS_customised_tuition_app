@@ -790,6 +790,59 @@ def handle_attendance():
                 "marked_by": marked_by
             })
 
+        # Check existing statuses for today so we only push when a student is newly marked ABSENT
+        newly_absent_ids = []
+        if att_date == date.today().isoformat() and not app.config.get("TESTING"):
+            try:
+                absent_in_payload = [row["student_id"] for row in payload if row["status"] == "ABSENT"]
+                if absent_in_payload:
+                    r_prev = _sb_get(
+                        f"{SUPABASE_URL}/rest/v1/attendance",
+                        headers=headers,
+                        params={
+                            "attendance_date": f"eq.{att_date}",
+                            "student_id": f"in.({','.join(absent_in_payload)})",
+                            "select": "student_id,status,marked_by",
+                        },
+                    )
+                    prev_absent = {
+                        normalize_attendance_row(a).get("student_id")
+                        for a in (r_prev.json() if r_prev.ok else [])
+                        if normalize_attendance_row(a).get("status") == "ABSENT"
+                    }
+                    newly_absent_ids = [sid for sid in absent_in_payload if sid not in prev_absent]
+            except Exception:
+                newly_absent_ids = []
+
+        def _notify_newly_absent(student_ids, day_iso):
+            if not student_ids or not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+                return
+            try:
+                r_st = _sb_get(
+                    f"{SUPABASE_URL}/rest/v1/students",
+                    headers=get_headers(),
+                    params={"id": f"in.({','.join(student_ids)})", "select": "id,family_id,name,class_level"},
+                )
+                if not r_st.ok:
+                    return
+                all_subs = load_push_subscriptions()
+                for stu in r_st.json():
+                    fid = stu.get("family_id")
+                    if not fid:
+                        continue
+                    sname = stu.get("name") or "Student"
+                    scls = stu.get("class_level") or ""
+                    send_push_to_family(
+                        fid,
+                        f"PEMS Academy — {sname} Absent",
+                        f"Assalam-o-Alaikum, {sname} ({scls}) was marked Absent today ({day_iso}).",
+                        url="/parent",
+                        tag=f"absent-{stu.get('id')}-{day_iso}",
+                        preloaded_subs=all_subs,
+                    )
+            except Exception:
+                logging.exception("Failed sending absent push alerts")
+
         upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
         resp = requests.post(
             f"{SUPABASE_URL}/rest/v1/attendance",
@@ -798,6 +851,8 @@ def handle_attendance():
             json=payload,
         )
         if resp.ok:
+            if newly_absent_ids:
+                threading.Thread(target=_notify_newly_absent, args=(newly_absent_ids, att_date), daemon=True).start()
             return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
         if "attendance_status_check" in (resp.text or ""):
             # Database still has legacy (PRESENT, ABSENT) check constraint: store LEAVE permanently via [LEAVE] tag
@@ -1681,6 +1736,39 @@ def save_quiz_scores(quiz_id):
         json=payload,
     )
     if r.ok:
+        if not app.config.get("TESTING") and webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY:
+            def _notify_quiz_scores(q_id, score_rows):
+                try:
+                    hdrs = get_headers()
+                    r_q = _sb_get(f"{SUPABASE_URL}/rest/v1/quizzes", headers=hdrs, params={"id": f"eq.{q_id}", "select": "title,subject,total_marks"})
+                    quiz = (r_q.json()[0] if (r_q.ok and r_q.json()) else {})
+                    sids = [row["student_id"] for row in score_rows if row.get("student_id")]
+                    if not sids:
+                        return
+                    r_st = _sb_get(f"{SUPABASE_URL}/rest/v1/students", headers=hdrs, params={"id": f"in.({','.join(sids)})", "select": "id,family_id,name"})
+                    stu_map = {s["id"]: s for s in (r_st.json() if r_st.ok else [])}
+                    all_subs = load_push_subscriptions()
+                    q_title = quiz.get("title") or "Class Test"
+                    q_subj = quiz.get("subject") or ""
+                    q_total = quiz.get("total_marks") or 20
+                    for row in score_rows:
+                        stu = stu_map.get(row["student_id"])
+                        if not stu or not stu.get("family_id"):
+                            continue
+                        marks = row["marks_obtained"]
+                        marks_str = int(marks) if float(marks).is_integer() else marks
+                        total_str = int(q_total) if float(q_total).is_integer() else q_total
+                        send_push_to_family(
+                            stu["family_id"],
+                            f"PEMS Academy — Test Result ({stu.get('name', 'Student')})",
+                            f"{stu.get('name', 'Student')} scored {marks_str}/{total_str} in {q_title}" + (f" ({q_subj})" if q_subj else "") + ".",
+                            url="/parent",
+                            tag=f"quiz-{q_id}-{stu['id']}",
+                            preloaded_subs=all_subs,
+                        )
+                except Exception:
+                    logging.exception("Failed sending quiz score push alerts")
+            threading.Thread(target=_notify_quiz_scores, args=(quiz_id, payload), daemon=True).start()
         return jsonify({"success": True, "count": len(scores)})
     return jsonify({"error": r.text}), r.status_code
 
@@ -3462,6 +3550,19 @@ def teacher_notifications():
         pass
     results.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
     return jsonify({"notifications": results[:40]})
+
+
+@app.route("/api/teacher/push/status", methods=["POST"])
+def teacher_push_status():
+    """Verify whether this teacher device endpoint is saved in Supabase."""
+    data = request.json or {}
+    endpoint = (data.get("endpoint") or "").strip()
+    enabled = bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY)
+    if not endpoint:
+        return jsonify({"subscribed": False, "enabled": enabled, "public_key": VAPID_PUBLIC_KEY})
+    subs = load_teacher_push_subscriptions()
+    is_saved = any((s.get("subscription") or {}).get("endpoint") == endpoint for s in subs)
+    return jsonify({"subscribed": is_saved, "enabled": enabled, "public_key": VAPID_PUBLIC_KEY})
 
 
 @app.route("/api/teacher/push/subscribe", methods=["POST"])
