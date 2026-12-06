@@ -1,5 +1,6 @@
 .env
 .env.*
+seed_data.py
 push_subscriptions.json
 fee_reminder_log.json
 notifications_history.json
