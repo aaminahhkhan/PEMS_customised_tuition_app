@@ -1853,7 +1853,8 @@
         if (data.total_devices === 0) {
           alert("No teachers have enabled notifications yet. Ask teachers to open Teacher Portal and tap Allow on the Attendance Reminder banner.");
         } else {
-          alert(`Sent attendance reminder to ${data.sent} teacher device(s)! (${data.failed} failed)`);
+          const errDetail = (data.errors && data.errors.length) ? `\n\nError details:\n${data.errors.join("\n")}` : "";
+          alert(`Sent attendance reminder to ${data.sent} teacher device(s)! (${data.failed} failed)${errDetail}`);
         }
       } catch (e) {
         alert(e.message || "Error sending reminder.");
@@ -2877,7 +2878,8 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not send reminder.");
-        alert(`Fee Push Reminders: ${data.sent} sent, ${data.no_subscription} not subscribed yet, ${data.failed} failed.`);
+        const errDetail = (data.errors && data.errors.length) ? `\n\nError details:\n${data.errors.join("\n")}` : "";
+        alert(`Fee Push Reminders: ${data.sent} sent, ${data.no_subscription} not subscribed yet, ${data.failed} failed.${errDetail}`);
       } catch (err) {
         alert(err.message || "Could not send reminder.");
       }

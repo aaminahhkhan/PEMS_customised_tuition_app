@@ -50,7 +50,10 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 TEACHER_PASSWORD = os.environ.get("TEACHER_PASSWORD", "").strip()
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
 VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
-VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:admin@pemsacademy.local").strip()
+_raw_vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@pemsacademy.local").strip()
+if _raw_vapid_email and "@" in _raw_vapid_email and not _raw_vapid_email.startswith(("mailto:", "https://", "http://")):
+    _raw_vapid_email = f"mailto:{_raw_vapid_email}"
+VAPID_EMAIL = _raw_vapid_email
 
 
 def _parse_teacher_accounts(raw: str) -> dict:
@@ -2525,6 +2528,9 @@ def supabase_kv_set(key, value):
 
 
 def load_notif_history():
+    remote = supabase_kv_get("parent_notif_history")
+    if isinstance(remote, list):
+        return remote
     if not os.path.exists(NOTIF_HISTORY_FILE):
         return []
     try:
@@ -2547,10 +2553,12 @@ def append_notif_history(family_id, title, body, kind="fee"):
         "body": body,
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
-    # Keep last 400 notifications total
+    trimmed = items[:250]
+    # Persist to Supabase so in-app parent fee reminders survive Render sleeps/restarts
+    supabase_kv_set("parent_notif_history", trimmed)
     try:
         with open(NOTIF_HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(items[:400], f, ensure_ascii=False, indent=2)
+            json.dump(trimmed, f, ensure_ascii=False, indent=2)
     except OSError:
         logging.exception("Could not save notification history")
 
@@ -2728,7 +2736,7 @@ def delete_push_endpoints(endpoints):
 
 
 def _deliver_single_push(sub_info, payload):
-    """Send one web push; returns ('sent'|'expired'|'failed', endpoint)."""
+    """Send one web push; returns ('sent'|'expired'|'failed', endpoint, error_detail)."""
     endpoint = sub_info.get("endpoint")
     try:
         webpush(
@@ -2740,59 +2748,74 @@ def _deliver_single_push(sub_info, payload):
             headers={"Urgency": "high"},
             timeout=10,
         )
-        return "sent", endpoint
+        return "sent", endpoint, None
     except WebPushException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
+        body_txt = ""
+        try:
+            body_txt = (getattr(exc, "response", None).text or "").strip()[:120]
+        except Exception:
+            pass
+        detail = f"HTTP {status}: {body_txt or str(exc)[:120]}" if status else str(exc)[:140]
         if status in (404, 410):
-            return "expired", endpoint
-        logging.warning("WebPushException (%s) for endpoint %s: %s", status, str(endpoint)[:60], str(exc)[:160])
-        return "failed", endpoint
-    except Exception:
+            return "expired", endpoint, f"Expired device ({detail})"
+        logging.warning("WebPushException (%s) for endpoint %s: %s", status, str(endpoint)[:60], detail)
+        return "failed", endpoint, detail
+    except Exception as exc:
         logging.exception("Web push failed")
-        return "failed", endpoint
+        return "failed", endpoint, str(exc)[:140]
 
 
 def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", preloaded_subs=None):
     kind = "announcement" if str(tag or "").startswith("ann-") else "fee"
     append_notif_history(family_id, title, body, kind=kind)
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
-        return {"sent": 0, "failed": 0, "no_subscription": 1}
+        return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": ["VAPID keys not configured on server."]}
     subs = preloaded_subs if preloaded_subs is not None else load_push_subscriptions()
     family_subs = [s for s in subs if s.get("family_id") == family_id and s.get("subscription")]
     if not family_subs:
-        return {"sent": 0, "failed": 0, "no_subscription": 1}
+        return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": []}
 
     sent = 0
     failed = 0
     expired_endpoints = set()
+    errors = []
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
 
     if len(family_subs) == 1:
-        outcome, ep = _deliver_single_push(family_subs[0]["subscription"], payload)
+        outcome, ep, err = _deliver_single_push(family_subs[0]["subscription"], payload)
         if outcome == "sent":
             sent += 1
         elif outcome == "expired":
             expired_endpoints.add(ep)
             failed += 1
+            if err:
+                errors.append(err)
         else:
             failed += 1
+            if err:
+                errors.append(err)
     else:
         with ThreadPoolExecutor(max_workers=min(6, len(family_subs))) as pool:
             futures = [pool.submit(_deliver_single_push, item["subscription"], payload) for item in family_subs]
             for fut in futures:
-                outcome, ep = fut.result()
+                outcome, ep, err = fut.result()
                 if outcome == "sent":
                     sent += 1
                 elif outcome == "expired":
                     expired_endpoints.add(ep)
                     failed += 1
+                    if err:
+                        errors.append(err)
                 else:
                     failed += 1
+                    if err:
+                        errors.append(err)
 
     if expired_endpoints:
         delete_push_endpoints(expired_endpoints)
 
-    return {"sent": sent, "failed": failed, "no_subscription": 0}
+    return {"sent": sent, "failed": failed, "no_subscription": 0, "errors": errors[:5]}
 
 
 @app.route("/api/parent/push/public-key")
@@ -3022,6 +3045,7 @@ def send_fee_push_reminder():
     total_sent = 0
     total_failed = 0
     total_no_sub = 0
+    all_errors = []
     for fam in targets:
         fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
         due_day = int(fam.get("custom_due_day") or 10)
@@ -3031,12 +3055,15 @@ def send_fee_push_reminder():
         total_sent += res["sent"]
         total_failed += res["failed"]
         total_no_sub += res["no_subscription"]
+        if res.get("errors"):
+            all_errors.extend(res["errors"])
 
     return jsonify({
         "targets": len(targets),
         "sent": total_sent,
         "failed": total_failed,
         "no_subscription": total_no_sub,
+        "errors": all_errors[:5],
     })
 
 
@@ -3288,39 +3315,35 @@ def append_teacher_notif_history(title, body, kind="reminder"):
 def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
     append_teacher_notif_history(title, body, kind="reminder")
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
-        return {"sent": 0, "failed": 0, "total_devices": 0}
+        return {"sent": 0, "failed": 0, "total_devices": 0, "errors": ["VAPID keys not configured on server."]}
     subs = load_teacher_push_subscriptions()
     if not subs:
-        return {"sent": 0, "failed": 0, "total_devices": 0}
+        return {"sent": 0, "failed": 0, "total_devices": 0, "errors": []}
     sent = 0
     failed = 0
     dead_endpoints = set()
+    errors = []
     payload = json.dumps({"title": title, "body": body, "url": "/teacher", "tag": tag})
     for entry in subs:
         sub_info = entry.get("subscription")
         if not sub_info:
             continue
-        try:
-            webpush(
-                subscription_info=sub_info,
-                data=payload,
-                vapid_private_key=VAPID_PRIVATE_KEY,
-                vapid_claims={"sub": VAPID_EMAIL},
-                ttl=3600,
-                headers={"Urgency": "high"},
-            )
+        outcome, ep, err = _deliver_single_push(sub_info, payload)
+        if outcome == "sent":
             sent += 1
-        except WebPushException as exc:
+        elif outcome == "expired":
             failed += 1
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if status_code in (404, 410):
-                dead_endpoints.add(sub_info.get("endpoint"))
-        except Exception:
+            dead_endpoints.add(ep)
+            if err:
+                errors.append(err)
+        else:
             failed += 1
+            if err:
+                errors.append(err)
     if dead_endpoints:
         cleaned = [s for s in subs if (s.get("subscription") or {}).get("endpoint") not in dead_endpoints]
         save_teacher_push_subscriptions(cleaned)
-    return {"sent": sent, "failed": failed, "total_devices": len(subs)}
+    return {"sent": sent, "failed": failed, "total_devices": len(subs), "errors": errors[:5]}
 
 
 def run_teacher_attendance_reminder(now_pkt=None):
@@ -3501,8 +3524,46 @@ def send_teacher_reminder_now():
     return jsonify(res)
 
 
+_last_health_reminder_ts = 0.0
+_last_health_fee_ts = 0.0
+_health_reminder_lock = threading.Lock()
+
+
+def _run_scheduled_reminders_async():
+    global _last_health_reminder_ts, _last_health_fee_ts
+    if app.config.get("TESTING"):
+        return
+    now_ts = time.time()
+    run_teacher = False
+    run_fee = False
+    with _health_reminder_lock:
+        if now_ts - _last_health_reminder_ts >= 60:
+            _last_health_reminder_ts = now_ts
+            run_teacher = True
+        if now_ts - _last_health_fee_ts >= 1800:
+            _last_health_fee_ts = now_ts
+            run_fee = True
+    if not (run_teacher or run_fee):
+        return
+
+    def _task():
+        if run_teacher:
+            try:
+                run_teacher_attendance_reminder()
+            except Exception:
+                logging.exception("Health-triggered teacher reminder failed")
+        if run_fee:
+            try:
+                run_due_date_auto_reminders()
+            except Exception:
+                logging.exception("Health-triggered fee reminder failed")
+
+    threading.Thread(target=_task, daemon=True).start()
+
+
 @app.route("/health")
 def health_check():
+    _run_scheduled_reminders_async()
     return jsonify({"status": "ok"})
 
 
