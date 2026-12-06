@@ -1575,6 +1575,9 @@ DEFAULT_ANN_TEMPLATES = [
 
 
 def load_ann_templates():
+    remote = supabase_kv_get("announcement_templates")
+    if isinstance(remote, list) and remote:
+        return remote
     if not os.path.exists(ANN_TEMPLATES_FILE):
         return [dict(t) for t in DEFAULT_ANN_TEMPLATES]
     try:
@@ -1588,8 +1591,12 @@ def load_ann_templates():
 
 
 def save_ann_templates(templates):
-    with open(ANN_TEMPLATES_FILE, "w", encoding="utf-8") as f:
-        json.dump(templates, f, ensure_ascii=False, indent=2)
+    supabase_kv_set("announcement_templates", templates)
+    try:
+        with open(ANN_TEMPLATES_FILE, "w", encoding="utf-8") as f:
+            json.dump(templates, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 @app.route("/api/announcement-templates", methods=["GET", "POST"])
@@ -2298,11 +2305,7 @@ def update_student(student_id):
 SUNDAY_SCHEDULE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sunday_schedule.json")
 
 
-def load_sunday_schedule():
-    if not os.path.exists(SUNDAY_SCHEDULE_FILE):
-        return []
-    with open(SUNDAY_SCHEDULE_FILE, "r", encoding="utf-8") as file:
-        data = json.load(file)
+def _validate_sunday_records(data):
     if not isinstance(data, list) or any(
         not isinstance(record, dict)
         or not isinstance(record.get("date"), str)
@@ -2314,7 +2317,19 @@ def load_sunday_schedule():
     return data
 
 
+def load_sunday_schedule():
+    remote = supabase_kv_get("sunday_schedule")
+    if isinstance(remote, list):
+        return _validate_sunday_records(remote)
+    if not os.path.exists(SUNDAY_SCHEDULE_FILE):
+        return []
+    with open(SUNDAY_SCHEDULE_FILE, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    return _validate_sunday_records(data)
+
+
 def save_sunday_schedule(records):
+    supabase_kv_set("sunday_schedule", records)
     with open(SUNDAY_SCHEDULE_FILE, "w", encoding="utf-8") as file:
         json.dump(records, file, ensure_ascii=False, indent=2)
 
@@ -2392,12 +2407,16 @@ DEFAULT_HALLS = ["Hall 1", "Hall 2"]
 
 
 def load_halls():
-    if not os.path.exists(HALLS_FILE):
-        return list(DEFAULT_HALLS)
-    with open(HALLS_FILE, "r", encoding="utf-8") as file:
-        data = json.load(file)
-    if not isinstance(data, list) or not all(isinstance(h, str) and h.strip() for h in data):
-        raise ValueError("Halls data must be a list of non-empty strings.")
+    remote = supabase_kv_get("halls")
+    if isinstance(remote, list) and all(isinstance(h, str) and h.strip() for h in remote):
+        data = remote
+    else:
+        if not os.path.exists(HALLS_FILE):
+            return list(DEFAULT_HALLS)
+        with open(HALLS_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+        if not isinstance(data, list) or not all(isinstance(h, str) and h.strip() for h in data):
+            raise ValueError("Halls data must be a list of non-empty strings.")
     cleaned = []
     seen = set()
     for h in data:
@@ -2409,6 +2428,7 @@ def load_halls():
 
 
 def save_halls(halls):
+    supabase_kv_set("halls", halls)
     with open(HALLS_FILE, "w", encoding="utf-8") as file:
         json.dump(halls, file, ensure_ascii=False, indent=2)
 
