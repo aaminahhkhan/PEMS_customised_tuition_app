@@ -3717,8 +3717,7 @@ def append_teacher_notif_history(title, body, kind="reminder"):
     supabase_kv_set("teacher_notif_history", items[:100])
 
 
-def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
-    append_teacher_notif_history(title, body, kind="reminder")
+def send_push_to_all_teachers(title, body, tag="teacher-att-reminder", record_history=True):
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "total_devices": 0, "errors": ["VAPID keys not configured on server."]}
     subs = load_teacher_push_subscriptions()
@@ -3748,6 +3747,8 @@ def send_push_to_all_teachers(title, body, tag="teacher-att-reminder"):
     if dead_endpoints:
         cleaned = [s for s in subs if (s.get("subscription") or {}).get("endpoint") not in dead_endpoints]
         save_teacher_push_subscriptions(cleaned)
+    if record_history and sent > 0:
+        append_teacher_notif_history(title, body, kind="reminder")
     return {"sent": sent, "failed": failed, "total_devices": len(subs), "errors": errors[:5]}
 
 
@@ -3776,15 +3777,18 @@ def run_teacher_attendance_reminder(now_pkt=None):
     if log_data.get("last_sent_date") == today_iso:
         return {"skipped": "already_sent_today", "sent": 0}
 
-    # Mark today's daily reminder right away so in-app history never duplicates every minute if 0 devices subscribed
-    log_data["last_sent_date"] = today_iso
-    save_teacher_reminder_log(log_data)
+    subs = load_teacher_push_subscriptions()
+    if not subs:
+        return {"skipped": "no_subscriptions", "sent": 0}
 
     res = send_push_to_all_teachers(
         title="PEMS Academy — Attendance Reminder",
         body="Assalam-o-Alaikum, please take today's hall attendance now!",
         tag=f"teacher-att-{today_iso}",
     )
+    if res.get("sent", 0) > 0:
+        log_data["last_sent_date"] = today_iso
+        save_teacher_reminder_log(log_data)
     return {"date": today_iso, **res}
 
 
