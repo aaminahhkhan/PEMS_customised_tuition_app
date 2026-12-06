@@ -929,6 +929,44 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(sess_res.status_code, 200)
             self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
 
+    def test_unsaved_attendance_reminder_pings_only_when_hall_still_partial(self):
+        students = [
+            {"id": "s1", "name": "Ali", "class_level": "Class 5", "hall_name": "Hall 1", "families": {}},
+            {"id": "s2", "name": "Sara", "class_level": "Class 5", "hall_name": "Hall 1", "families": {}},
+        ]
+        att_state = {"rows": [{"student_id": "s1", "status": "ABSENT", "marked_by": "Khadija"}]}
+
+        def supabase_get(url, **kwargs):
+            if "/students?" in url:
+                return response(students)
+            if "/attendance?" in url:
+                return response(att_state["rows"])
+            return response([])
+
+        teacher_subs = [
+            {"teacher_name": "Khadija", "subscription": {"endpoint": "https://push.example/khadija"}},
+            {"teacher_name": "Abdullah", "subscription": {"endpoint": "https://push.example/abdullah"}},
+        ]
+
+        with patch.object(app.requests, "get", side_effect=supabase_get), \
+             patch.object(app, "load_teacher_push_subscriptions", return_value=teacher_subs), \
+             patch.object(app, "VAPID_PUBLIC_KEY", "pub"), \
+             patch.object(app, "VAPID_PRIVATE_KEY", "priv"), \
+             patch.object(app, "webpush") as mock_push:
+            # Hall 1 is Partial (1/2) -> pings Khadija ONLY (not Abdullah)
+            r1 = app.check_and_ping_unsaved_attendance("2026-12-06", "Khadija")
+            self.assertEqual(r1["sent"], 1)
+            self.assertEqual(r1["partial_halls"], ["Hall 1"])
+            self.assertEqual(mock_push.call_count, 1)
+            self.assertEqual(mock_push.call_args.kwargs["subscription_info"]["endpoint"], "https://push.example/khadija")
+
+            # Once Hall 1 is completely saved (2/2) -> sends NOTHING
+            att_state["rows"].append({"student_id": "s2", "status": "PRESENT", "marked_by": "Khadija"})
+            r2 = app.check_and_ping_unsaved_attendance("2026-12-06", "Khadija")
+            self.assertEqual(r2["sent"], 0)
+            self.assertEqual(r2["skipped"], "all_saved")
+            self.assertEqual(mock_push.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

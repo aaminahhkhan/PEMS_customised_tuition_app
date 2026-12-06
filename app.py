@@ -163,6 +163,9 @@ def optimize_response_headers_and_compression(response):
         response.headers.setdefault("Cache-Control", "public, max-age=86400")
     elif path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "private, no-store")
+        if request.method in ("POST", "PATCH", "DELETE") and response.status_code < 400:
+            if path.startswith(("/api/students", "/api/families", "/api/admin/create-family-student", "/api/halls", "/api/teacher/edit-names")):
+                _cache_invalidate("active_students_att")
     elif path != "/sw.js":
         response.headers.setdefault("Cache-Control", "private, no-cache, must-revalidate")
 
@@ -774,6 +777,128 @@ def normalize_attendance_row(row):
     return row
 
 
+def _get_cached_active_students_for_attendance(headers):
+    """Fetch active students (with family contact info) using pooled HTTPS + 30s TTL cache."""
+    cached = _cache_get("active_students_att")
+    if cached is not None:
+        return cached, True
+    r_std = _sb_get(
+        f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,family_id,name,class_level,hall_name,families(guardian_name,guardian_phone)&order=hall_name.asc,class_level.asc,name.asc",
+        headers=headers,
+    )
+    if not r_std.ok:
+        return None, False
+    rows = r_std.json()
+    _cache_set("active_students_att", rows, ttl_seconds=30)
+    return rows, True
+
+
+_partial_att_timers = {}
+_partial_att_timers_lock = threading.Lock()
+
+
+def send_push_to_teacher(teacher_name, title, body, tag="teacher-save-nudge"):
+    """Send a push notification specifically to one teacher's subscribed device(s)."""
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return {"sent": 0, "failed": 0}
+    target = (teacher_name or "").strip().lower()
+    if not target:
+        return {"sent": 0, "failed": 0}
+    subs = load_teacher_push_subscriptions()
+    matched = [s for s in subs if (s.get("teacher_name") or "").strip().lower() == target and s.get("subscription")]
+    if not matched:
+        return {"sent": 0, "failed": 0}
+    sent = 0
+    failed = 0
+    dead_endpoints = set()
+    payload = json.dumps({"title": title, "body": body, "url": "/teacher", "tag": tag})
+    for entry in matched:
+        outcome, ep, _ = _deliver_single_push(entry["subscription"], payload)
+        if outcome == "sent":
+            sent += 1
+        elif outcome == "expired":
+            failed += 1
+            dead_endpoints.add(ep)
+        else:
+            failed += 1
+    if dead_endpoints:
+        cleaned = [s for s in subs if (s.get("subscription") or {}).get("endpoint") not in dead_endpoints]
+        save_teacher_push_subscriptions(cleaned)
+    return {"sent": sent, "failed": failed}
+
+
+def check_and_ping_unsaved_attendance(day_iso, teacher_name):
+    """If a teacher started marking roll call but a hall they touched is still Partial 20 mins later, send a friendly nudge."""
+    key = (day_iso, (teacher_name or "").strip().lower())
+    with _partial_att_timers_lock:
+        _partial_att_timers.pop(key, None)
+
+    headers = get_headers()
+    students, ok = _get_cached_active_students_for_attendance(headers)
+    if not ok or not students:
+        return {"sent": 0, "skipped": "no_students"}
+    r_att = _sb_get(
+        f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{day_iso}&select=student_id,status,marked_by",
+        headers=headers,
+    )
+    if not r_att.ok:
+        return {"sent": 0, "skipped": "att_fetch_failed"}
+
+    att_map = {a["student_id"]: normalize_attendance_row(a) for a in r_att.json()}
+    target_lower = (teacher_name or "").strip().lower()
+    by_hall = {}
+    touched_halls = set()
+    for s in students:
+        h = s.get("hall_name") or "Hall 1"
+        bucket = by_hall.setdefault(h, {"total": 0, "saved": 0})
+        bucket["total"] += 1
+        rec = att_map.get(s["id"])
+        if rec:
+            bucket["saved"] += 1
+            mb = (rec.get("marked_by") or "").strip().lower()
+            if mb == target_lower:
+                touched_halls.add(h)
+
+    partial_halls = [
+        (h, by_hall[h]["saved"], by_hall[h]["total"])
+        for h in sorted(touched_halls)
+        if by_hall[h]["saved"] < by_hall[h]["total"]
+    ]
+    if not partial_halls:
+        return {"sent": 0, "skipped": "all_saved"}
+
+    summary = ", ".join(f"{h} ({sv}/{tot})" for h, sv, tot in partial_halls)
+    res = send_push_to_teacher(
+        teacher_name,
+        "PEMS Academy — Friendly Reminder",
+        f"Hi {teacher_name}! You started roll call in {summary}. Don't forget to tap 'Save Attendance' when done!",
+        tag=f"teacher-save-nudge-{day_iso}",
+    )
+    return {**res, "partial_halls": [h for h, _, _ in partial_halls]}
+
+
+def _schedule_or_clear_partial_attendance_ping(day_iso, teacher_name, record_count):
+    """Schedule a 20-min reminder when a teacher toggles individual students; cancel it on full hall save."""
+    if app.config.get("TESTING") or day_iso != pkt_today().isoformat():
+        return
+    tname = (teacher_name or "").strip()
+    if not tname or tname.lower() in ("admin", "teacher"):
+        return
+    key = (day_iso, tname.lower())
+    with _partial_att_timers_lock:
+        if record_count > 5:
+            existing = _partial_att_timers.pop(key, None)
+            if existing:
+                existing.cancel()
+            return
+        if key in _partial_att_timers:
+            return
+        timer = threading.Timer(1200.0, check_and_ping_unsaved_attendance, args=(day_iso, tname))
+        timer.daemon = True
+        _partial_att_timers[key] = timer
+        timer.start()
+
+
 @app.route("/api/attendance", methods=["GET", "POST"])
 def handle_attendance():
     headers = get_headers()
@@ -867,6 +992,7 @@ def handle_attendance():
         if resp.ok:
             if newly_absent_ids:
                 threading.Thread(target=_notify_newly_absent, args=(newly_absent_ids, att_date), daemon=True).start()
+            _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records))
             return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
         if "attendance_status_check" in (resp.text or ""):
             # Database still has legacy (PRESENT, ABSENT) check constraint: store LEAVE permanently via [LEAVE] tag
@@ -889,17 +1015,31 @@ def handle_attendance():
             if compat_resp.ok:
                 if newly_absent_ids:
                     threading.Thread(target=_notify_newly_absent, args=(newly_absent_ids, att_date), daemon=True).start()
+                _schedule_or_clear_partial_attendance_ping(att_date, marked_by, len(records))
                 return jsonify({"success": True, "count": len(records), "marked_by": marked_by})
             return jsonify({"error": compat_resp.text}), compat_resp.status_code
         return jsonify({"error": resp.text}), resp.status_code
 
-    # GET: return all active students joined with attendance for given date
-    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,family_id,name,class_level,hall_name,families(guardian_name,guardian_phone)&order=hall_name.asc,class_level.asc,name.asc", headers=headers)
-    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by", headers=headers)
-    if not r_std.ok or not r_att.ok:
+    # GET: return all active students joined with attendance for given date (pooled & parallel)
+    def _fetch_att_rows():
+        return _sb_get(
+            f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by",
+            headers=headers,
+        )
+
+    if app.config.get("TESTING"):
+        students, std_ok = _get_cached_active_students_for_attendance(headers)
+        r_att = _fetch_att_rows()
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_std = pool.submit(_get_cached_active_students_for_attendance, headers)
+            f_att = pool.submit(_fetch_att_rows)
+            students, std_ok = f_std.result()
+            r_att = f_att.result()
+
+    if not std_ok or not r_att.ok:
         return jsonify({"error": "Could not load attendance records."}), 502
 
-    students = r_std.json()
     att_map = {a["student_id"]: normalize_attendance_row(a) for a in r_att.json()}
 
     result = []
@@ -951,13 +1091,26 @@ def handle_attendance():
 def attendance_hall_status():
     """Return per-hall attendance completion status (Done / Partial / Not Taken) for a given date."""
     headers = get_headers()
-    att_date = request.args.get("date", date.today().isoformat())
-    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=id,class_level,hall_name", headers=headers)
-    r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by", headers=headers)
-    if not r_std.ok or not r_att.ok:
-        return jsonify({"error": "Could not load hall attendance status."}), 502
+    att_date = request.args.get("date", pkt_today().isoformat())
 
-    students = r_std.json()
+    def _fetch_att_rows():
+        return _sb_get(
+            f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{att_date}&select=student_id,status,marked_by",
+            headers=headers,
+        )
+
+    if app.config.get("TESTING"):
+        students, std_ok = _get_cached_active_students_for_attendance(headers)
+        r_att = _fetch_att_rows()
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_std = pool.submit(_get_cached_active_students_for_attendance, headers)
+            f_att = pool.submit(_fetch_att_rows)
+            students, std_ok = f_std.result()
+            r_att = f_att.result()
+
+    if not std_ok or not r_att.ok:
+        return jsonify({"error": "Could not load hall attendance status."}), 502
     try:
         d_obj = date.fromisoformat(att_date)
     except ValueError:

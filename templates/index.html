@@ -1147,14 +1147,18 @@
       });
       document.getElementById("new-quiz-date").value = today;
 
-      loadHalls();
-      loadStats();
-      loadAttendance(today);
-      loadFamilies();
-      loadFees();
-      loadAnnouncements();
-      loadQuizzes();
-      loadSettings();
+      // Load Roll Call first so students appear immediately without competing with other tabs
+      Promise.all([
+        loadAttendance(today),
+        loadHalls(),
+        loadStats()
+      ]).finally(() => {
+        loadFamilies();
+        loadFees();
+        loadAnnouncements();
+        loadQuizzes();
+        loadSettings();
+      });
     });
 
     // Mobile More Sheet helpers

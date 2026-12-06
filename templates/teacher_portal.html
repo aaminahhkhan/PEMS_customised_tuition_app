@@ -153,8 +153,23 @@
       </div>
 
       <!-- Students Attendance Cards -->
-      <div id="teacher-attendance-list" class="space-y-2">
+      <div id="teacher-attendance-list" class="space-y-2 pb-16">
         <p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>
+      </div>
+
+      <!-- Sticky Friendly Reminder Bar (auto-shows when hall has unsaved Present students) -->
+      <div id="teacher-save-reminder-bar" class="hidden sticky bottom-3 z-20 mx-auto bg-amber-50/95 backdrop-blur border-2 border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2.5" style="margin-bottom: env(safe-area-inset-bottom);">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-7 h-7 rounded-xl bg-amber-400/30 text-amber-800 flex items-center justify-center shrink-0">
+            <i class="fa-solid fa-bell text-xs"></i>
+          </span>
+          <p id="teacher-save-reminder-text" class="text-[11px] font-bold leading-snug">
+            Don't forget to tap Save Attendance when done!
+          </p>
+        </div>
+        <button type="button" onclick="saveTeacherAttendance()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold rounded-xl shadow-sm shrink-0 transition">
+          Save Now
+        </button>
       </div>
 
     </main>
@@ -352,9 +367,18 @@
       const attDate = document.getElementById("teacher-att-date");
       if (attDate && !attDate.value) attDate.value = todayIso;
       document.getElementById("t-quiz-date").value = todayIso;
-      loadTeacherHalls().then(() => loadTeacherAttendance());
-      loadRecentQuizzes();
-      loadTeacherNotifications();
+      // Pick smart default hall immediately so student list loads in parallel with halls (no waterfall!)
+      const hallSel = document.getElementById("teacher-hall-select");
+      if (hallSel && hallSel.options.length) {
+        const initialHall = getDefaultHallForTeacher(Array.from(hallSel.options).map(o => o.value).filter(v => v !== "ALL"));
+        if (initialHall) hallSel.value = initialHall;
+      }
+      loadTeacherAttendance();
+      loadTeacherHalls();
+      setTimeout(() => {
+        loadRecentQuizzes();
+        loadTeacherNotifications();
+      }, 300);
 
       // Live Sync every 3 seconds for attendance (paused when offline or tab is hidden)
       setInterval(() => {
@@ -570,7 +594,32 @@
       }
     }
 
+    function updateTeacherSaveReminderBar(list) {
+      const bar = document.getElementById("teacher-save-reminder-bar");
+      const txt = document.getElementById("teacher-save-reminder-text");
+      if (!bar || !txt) return;
+      const items = Array.isArray(list) ? list : [];
+      if (!items.length) {
+        bar.classList.add("hidden");
+        return;
+      }
+      let savedCount = 0;
+      let unsavedCount = 0;
+      for (const s of items) {
+        if (s.saved || pendingTeacherStatuses.has(s.student_id)) savedCount++;
+        else unsavedCount++;
+      }
+      // Show friendly sticky reminder whenever teacher started marking this hall (saved > 0) and other Present students aren't saved yet
+      if (savedCount > 0 && unsavedCount > 0) {
+        txt.innerText = `Almost done! ${unsavedCount} student${unsavedCount === 1 ? "" : "s"} still unsaved — tap Save Now when finished.`;
+        bar.classList.remove("hidden");
+      } else {
+        bar.classList.add("hidden");
+      }
+    }
+
     function renderTeacherAttendanceList(list) {
+      updateTeacherSaveReminderBar(list);
       const listEl = document.getElementById("teacher-attendance-list");
       const q = (document.getElementById("teacher-att-search")?.value || "").trim().toLowerCase();
       const filtered = q
