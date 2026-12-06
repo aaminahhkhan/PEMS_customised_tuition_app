@@ -92,7 +92,7 @@
 
         <form id="parent-login-form" onsubmit="handleParentLogin(event)" class="space-y-4">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5" data-key="label_phone">Registered Mobile Number</label>
+            <label for="login-phone" class="block text-xs font-bold text-slate-700 mb-1.5" data-key="label_phone">Registered Mobile Number</label>
             <div class="relative">
               <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
                 <i class="fa-solid fa-phone text-xs"></i>
@@ -102,13 +102,13 @@
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5" data-key="label_password">Password</label>
+            <label for="login-password" class="block text-xs font-bold text-slate-700 mb-1.5" data-key="label_password">Password</label>
             <div class="relative">
               <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
                 <i class="fa-solid fa-lock text-xs"></i>
               </span>
-              <input type="password" id="login-password" required placeholder="Enter password (default: 123456)" class="w-full pl-9 pr-10 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
-              <button type="button" onclick="togglePasswordVisibility('login-password')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600">
+              <input type="password" id="login-password" required placeholder="Enter your password" class="w-full pl-9 pr-10 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
+              <button type="button" onclick="togglePasswordVisibility('login-password')" aria-label="Show or hide password" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600">
                 <i class="fa-solid fa-eye text-xs"></i>
               </button>
             </div>
@@ -133,7 +133,7 @@
 
         <div class="flex items-center space-x-2">
           <!-- Notifications Bell -->
-          <button type="button" onclick="openParentNotifications()" title="Notifications History" class="relative p-2 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 transition">
+          <button type="button" onclick="openParentNotifications()" title="Notifications History" aria-label="Notifications History" class="relative p-2 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 transition">
             <i class="fa-solid fa-bell text-sm"></i>
             <span id="parent-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow">0</span>
           </button>
@@ -141,7 +141,7 @@
           <button onclick="openKidModeModal()" class="hidden px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center space-x-1.5">
             <i class="fa-solid fa-child"></i> <span data-key="btn_student_mode">Student Mode</span>
           </button>
-          <button onclick="logout()" class="p-2 text-slate-400 hover:text-slate-600 text-xs">
+          <button type="button" onclick="logout()" title="Logout" aria-label="Logout" class="p-2 text-slate-400 hover:text-slate-600 text-xs">
             <i class="fa-solid fa-right-from-bracket"></i>
           </button>
         </div>
@@ -338,12 +338,12 @@
                   <span data-key="attendance_heading">Attendance</span>
                 </h5>
                 <div class="inline-flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
-                  <button type="button" onclick="shiftParentAttMonth(-1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Previous Month">
-                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                  <button type="button" onclick="shiftParentAttMonth(-1)" aria-label="Previous Month" class="w-8 h-8 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Previous Month">
+                    <i class="fa-solid fa-chevron-left text-[11px]"></i>
                   </button>
                   <span id="parent-att-month-label" class="text-[11px] font-extrabold text-slate-800 px-1.5 min-w-[92px] text-center">Month</span>
-                  <button type="button" onclick="shiftParentAttMonth(1)" class="w-6 h-6 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Next Month">
-                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                  <button type="button" onclick="shiftParentAttMonth(1)" aria-label="Next Month" class="w-8 h-8 rounded-md hover:bg-white text-slate-600 flex items-center justify-center transition" title="Next Month">
+                    <i class="fa-solid fa-chevron-right text-[11px]"></i>
                   </button>
                 </div>
               </div>
@@ -448,7 +448,7 @@
   </div>
 
   <!-- MODAL: PUSH NOTIFICATION NUDGE (Auto-pops on open for users who haven't enabled notifications yet) -->
-  <div id="modal-push-nudge" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
+  <div id="modal-push-nudge" role="dialog" aria-modal="true" aria-labelledby="push-nudge-title" onclick="if(event.target===this) closeModal('modal-push-nudge')" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
     <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xs w-full p-6 text-center space-y-4">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shadow-sm">
         <i class="fa-solid fa-bell text-2xl text-indigo-600 bell-wiggle"></i>
@@ -471,17 +471,17 @@
   </div>
 
   <!-- MODAL: NOTIFICATIONS HISTORY -->
-  <div id="modal-parent-notifications" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
+  <div id="modal-parent-notifications" role="dialog" aria-modal="true" aria-labelledby="notif-modal-heading" onclick="if(event.target===this) closeModal('modal-parent-notifications')" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center hidden p-0 sm:p-4">
     <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full max-h-[82vh] flex flex-col overflow-hidden">
       <div class="flex justify-between items-center p-4 border-b border-slate-100">
         <div class="flex items-center gap-2">
           <span class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fa-solid fa-bell text-sm"></i></span>
           <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Notifications</h3>
-            <p class="text-[11px] text-slate-400">Fee reminders, notices &amp; attendance alerts</p>
+            <h3 id="notif-modal-heading" class="text-sm font-extrabold text-slate-900" data-key="notif_modal_title">Notifications</h3>
+            <p class="text-[11px] text-slate-400" data-key="notif_modal_sub">Fee reminders, notices &amp; attendance alerts</p>
           </div>
         </div>
-        <button type="button" onclick="closeModal('modal-parent-notifications')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+        <button type="button" onclick="closeModal('modal-parent-notifications')" aria-label="Close notifications" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
@@ -497,11 +497,11 @@
   </div>
 
   <!-- MODAL: SWITCH TO KID MODE SELECTOR -->
-  <div id="modal-kid-select" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+  <div id="modal-kid-select" role="dialog" aria-modal="true" onclick="if(event.target===this) closeModal('modal-kid-select')" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-100">
         <h3 class="text-sm font-bold text-slate-900"><i class="fa-solid fa-child text-indigo-600 mr-1.5"></i> <span data-key="modal_kid_title">Student Mode Select Karein</span></h3>
-        <button onclick="closeModal('modal-kid-select')" class="text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+        <button type="button" onclick="closeModal('modal-kid-select')" aria-label="Close modal" class="text-slate-400"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
       <p class="text-xs text-slate-600 mb-4" data-key="modal_kid_desc">Select karein ke kon sa bacha mobile use karega. Fees ki maloomat lock rahengi.</p>
@@ -644,7 +644,9 @@
         my_scores_heading: "My Test Scores & Feedback",
         class_notices_heading: "Class Notices",
         modal_kid_title: "Switch to Student Mode",
-        modal_kid_desc: "Select which child will be using this phone. Financial details will be locked."
+        modal_kid_desc: "Select which child will be using this phone. Financial details will be locked.",
+        notif_modal_title: "Notifications",
+        notif_modal_sub: "Fee reminders, test results, notices & attendance alerts"
       },
       ur: {
         portal_subtitle: "Walidain Aur Bachon Ka Mobile Portal",
@@ -676,12 +678,21 @@
         my_scores_heading: "Mere Test Marks Aur Results",
         class_notices_heading: "Class Ke Zaroori Notices",
         modal_kid_title: "Student Mode Select Karein",
-        modal_kid_desc: "Select karein ke kon sa bacha mobile use karega. Fees ki maloomat lock rahengi."
+        modal_kid_desc: "Select karein ke kon sa bacha mobile use karega. Fees ki maloomat lock rahengi.",
+        notif_modal_title: "Notifications",
+        notif_modal_sub: "Fees, test results, notices aur attendance alerts"
       }
     };
 
     document.addEventListener("DOMContentLoaded", () => {
       applyLanguage(currentLang);
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ["modal-push-nudge", "modal-parent-notifications", "modal-kid-select"].forEach(id => {
+            document.getElementById(id)?.classList.add("hidden");
+          });
+        }
+      });
     });
 
     function toggleLanguage() {
@@ -717,11 +728,28 @@
 
     function showParentLoginScreen() {
       currentFamilyData = null;
+      selectedStudentIndex = 0;
+      lastLoadedChildId = null;
+      activeKidModeStudent = null;
+      currentChildAttendanceRecords = [];
+      parentNotificationsList = [];
       try {
         localStorage.removeItem(PARENT_LEGACY_AUTH_KEY);
         localStorage.removeItem(PARENT_LOGGED_IN_KEY);
         localStorage.removeItem(PARENT_CACHE_STORAGE_KEY);
+        Object.keys(localStorage).forEach(k => {
+          if (k.startsWith("pems_notif_seen_")) localStorage.removeItem(k);
+        });
       } catch (_) {}
+      const clearIds = ["parent-name-display", "child-card-name", "child-card-school", "child-card-class", "child-card-hall"];
+      clearIds.forEach(id => { const el = document.getElementById(id); if (el) el.innerText = ""; });
+      ["sibling-tabs-bar", "child-attendance-summary", "child-attendance-list", "child-quiz-list", "parent-notice-feed", "parent-notifications-list"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      });
+      document.getElementById("parent-notif-badge")?.classList.add("hidden");
+      document.getElementById("modal-push-nudge")?.classList.add("hidden");
+      document.getElementById("modal-parent-notifications")?.classList.add("hidden");
       document.getElementById("view-splash")?.classList.add("hidden");
       document.getElementById("view-parent-dashboard")?.classList.add("hidden");
       document.getElementById("view-kid-mode")?.classList.add("hidden");
@@ -1169,7 +1197,7 @@
       const fid = currentFamilyData?.family?.id;
       if (!fid) return;
       try {
-        const res = await fetch(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`);
+        const res = await fetch(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`, { credentials: "same-origin" });
         if (!res.ok) return;
         const data = await res.json();
         parentNotificationsList = Array.isArray(data.notifications) ? data.notifications : [];
@@ -1177,12 +1205,18 @@
       } catch (_) {}
     }
 
+    function _parseNotifTs(ts) {
+      const ms = Date.parse(String(ts || ""));
+      return Number.isFinite(ms) ? ms : 0;
+    }
+
     function updateParentNotifBadge() {
       const badge = document.getElementById("parent-notif-badge");
       const fid = currentFamilyData?.family?.id;
       if (!badge || !fid) return;
-      const lastSeen = localStorage.getItem(`pems_notif_seen_${fid}`) || "";
-      const unread = parentNotificationsList.filter(n => !lastSeen || String(n.created_at || "") > lastSeen).length;
+      const lastSeenRaw = localStorage.getItem(`pems_notif_seen_${fid}`) || "";
+      const lastSeenMs = _parseNotifTs(lastSeenRaw);
+      const unread = parentNotificationsList.filter(n => !lastSeenMs || _parseNotifTs(n.created_at) > lastSeenMs).length;
       if (unread > 0) {
         badge.innerText = unread > 9 ? "9+" : String(unread);
         badge.classList.remove("hidden");
@@ -1200,24 +1234,28 @@
 
       const fid = currentFamilyData?.family?.id;
       if (fid && parentNotificationsList.length) {
-        localStorage.setItem(`pems_notif_seen_${fid}`, String(parentNotificationsList[0].created_at || new Date().toISOString()));
+        const latestMs = Math.max(...parentNotificationsList.map(n => _parseNotifTs(n.created_at)), Date.now());
+        localStorage.setItem(`pems_notif_seen_${fid}`, new Date(latestMs).toISOString());
         updateParentNotifBadge();
       }
 
       if (!parentNotificationsList.length) {
-        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No notifications yet.</p>`;
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">${currentLang === "ur" ? "Abhi koi notification nahi hai." : "No notifications yet."}</p>`;
         return;
       }
 
       listEl.innerHTML = parentNotificationsList.map(n => {
         const isFee = n.kind === "fee";
         const isAbs = n.kind === "absent";
+        const isQuiz = n.kind === "quiz";
         const iconWrap = isFee
           ? "bg-amber-100 text-amber-700"
           : isAbs
             ? "bg-rose-100 text-rose-700"
-            : "bg-blue-100 text-blue-700";
-        const icon = isFee ? "fa-receipt" : isAbs ? "fa-user-xmark" : "fa-bullhorn";
+            : isQuiz
+              ? "bg-indigo-100 text-indigo-700"
+              : "bg-blue-100 text-blue-700";
+        const icon = isFee ? "fa-receipt" : isAbs ? "fa-user-xmark" : isQuiz ? "fa-award" : "fa-bullhorn";
         const dateLabel = n.created_at ? new Date(n.created_at).toLocaleDateString("en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
         return `
           <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start gap-3">
@@ -1226,10 +1264,10 @@
             </span>
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">
-                <p class="text-xs font-extrabold text-slate-900">${String(n.title || "").replace(/</g, "&lt;")}</p>
-                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${dateLabel}</span>
+                <p class="text-xs font-extrabold text-slate-900">${escapeHtml(n.title || "")}</p>
+                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${escapeHtml(dateLabel)}</span>
               </div>
-              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${String(n.body || "").replace(/</g, "&lt;")}</p>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${escapeHtml(n.body || "")}</p>
             </div>
           </div>`;
       }).join("");
@@ -1356,6 +1394,8 @@
     }
 
     let lastLoadedChildId = null;
+    let childDetailsReqSeq = 0;
+    let childDetailsAbortCtrl = null;
 
     function renderSiblingTabs(skipReloadIfSame = false) {
       const students = currentFamilyData.students || [];
@@ -1385,18 +1425,47 @@
       renderSiblingTabs(false);
     }
 
+    function retryLoadCurrentChild() {
+      const students = currentFamilyData?.students || [];
+      const activeStudent = students[selectedStudentIndex];
+      if (activeStudent) loadSelectedChildDetails(activeStudent);
+    }
+
     async function loadSelectedChildDetails(student) {
       if (!student) return;
+      const reqSeq = ++childDetailsReqSeq;
+      if (childDetailsAbortCtrl) {
+        try { childDetailsAbortCtrl.abort(); } catch (_) {}
+      }
+      childDetailsAbortCtrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+
       lastLoadedChildId = student.id;
       document.getElementById("child-card-name").innerText = student.name;
       document.getElementById("child-card-school").innerText = student.school_name || "PEMS Academy";
       document.getElementById("child-card-class").innerText = student.class_level;
       document.getElementById("child-card-hall").innerText = student.hall_name || "Hall 1";
 
+      const attContainer = document.getElementById("child-attendance-list");
+      const summaryEl = document.getElementById("child-attendance-summary");
+      const quizContainer = document.getElementById("child-quiz-list");
+      if (summaryEl) summaryEl.innerHTML = "";
+      if (attContainer) attContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Attendance load ho rahi hai..." : "Loading attendance..."}</p>`;
+      if (quizContainer) quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Test scores load ho rahe hain..." : "Loading test scores..."}</p>`;
+
       try {
-        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, { credentials: "same-origin" });
-        if (!res.ok) return;
+        const fetchOpts = { credentials: "same-origin" };
+        if (childDetailsAbortCtrl) fetchOpts.signal = childDetailsAbortCtrl.signal;
+        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, fetchOpts);
+        // Ignore stale response if parent already tapped another sibling
+        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
+        if (!res.ok) {
+          const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Record load nahi ho saka." : "Could not load student record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
+          if (attContainer) attContainer.innerHTML = errHtml;
+          if (quizContainer) quizContainer.innerHTML = "";
+          return;
+        }
         const data = await res.json();
+        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
 
         // Attendance Monthly Calendar
         currentChildAttendanceRecords = Array.isArray(data.attendance) ? data.attendance : [];
@@ -1415,7 +1484,6 @@
         renderParentAttendanceCalendar();
 
         // Quizzes
-        const quizContainer = document.getElementById("child-quiz-list");
         if (!data.scores || data.scores.length === 0) {
           quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Abhi koi test result nahi aaya." : "No quiz records posted yet."}</p>`;
         } else {
@@ -1430,7 +1498,14 @@
           `).join("");
         }
 
-      } catch (err) { console.error("Error loading child details", err); }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
+        console.error("Error loading child details", err);
+        const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Internet masla — record load nahi ho saka." : "Network error — could not load record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
+        if (attContainer) attContainer.innerHTML = errHtml;
+        if (quizContainer) quizContainer.innerHTML = "";
+      }
     }
 
     function renderParentNotices() {
@@ -1485,11 +1560,12 @@
           credentials: "same-origin",
           body: JSON.stringify(payload)
         });
+        const resData = await res.json().catch(() => ({}));
         if (res.ok) {
           alert(currentLang === "ur" ? "Payment proof jama ho gaya! Admin tasdeeq karega." : "Payment proof submitted! Admin will verify.");
           refreshParentSession(false);
         } else {
-          alert("Error submitting payment");
+          alert(resData.error || (currentLang === "ur" ? "Payment submit nahi ho saki." : "Error submitting payment"));
         }
       } catch (err) { alert("Error submitting payment proof"); }
     }
@@ -1501,8 +1577,8 @@
       container.innerHTML = students.map((s, idx) => `
         <button onclick="enterKidMode(${idx})" class="w-full py-3 px-4 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-xl flex justify-between items-center transition">
           <div class="text-left">
-            <p class="text-xs font-bold text-slate-800">${s.name}</p>
-            <p class="text-[10px] text-slate-400">${s.class_level} • ${s.hall_name || 'Hall 1'}</p>
+            <p class="text-xs font-bold text-slate-800">${escapeHtml(s.name)}</p>
+            <p class="text-[10px] text-slate-400">${escapeHtml(s.class_level)} • ${escapeHtml(s.hall_name || 'Hall 1')}</p>
           </div>
           <i class="fa-solid fa-chevron-right text-xs text-indigo-600"></i>
         </button>

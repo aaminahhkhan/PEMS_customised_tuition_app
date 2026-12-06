@@ -16,6 +16,20 @@ class AcademyApiTests(unittest.TestCase):
     def setUp(self):
         app.app.config["TESTING"] = True
         self.client = app.app.test_client()
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self._file_patchers = [
+            patch.object(app, "NOTIF_HISTORY_FILE", str(Path(self._tmp_dir.name) / "notifications_history.json")),
+            patch.object(app, "PARENT_ACTIVITY_FILE", str(Path(self._tmp_dir.name) / "parent_activity.json")),
+            patch.object(app, "PUSH_SUBS_FILE", str(Path(self._tmp_dir.name) / "push_subscriptions.json")),
+            patch.object(app, "FEE_REMINDER_LOG_FILE", str(Path(self._tmp_dir.name) / "fee_reminder_log.json")),
+        ]
+        for p in self._file_patchers:
+            p.start()
+
+    def tearDown(self):
+        for p in self._file_patchers:
+            p.stop()
+        self._tmp_dir.cleanup()
 
     def test_sunday_schedule_rejects_non_sunday_and_persists_removal(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -772,6 +786,107 @@ class AcademyApiTests(unittest.TestCase):
                 r6 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 14))
                 self.assertEqual(r6["sent"], 0)
                 self.assertEqual(mock_push.call_count, 2)
+
+    def test_parent_dashboard_filters_announcements_by_family_classes(self):
+        family = {
+            "id": "family-1",
+            "guardian_phone": "03000000000",
+            "guardian_name": "Nursery Parent",
+            "password": "654321",
+            "custom_monthly_fee": 1000,
+            "custom_due_day": 10,
+            "students": [{"id": "s1", "name": "Kid", "class_level": "Nursery", "is_active": True}],
+        }
+        announcements = [
+            {"id": "a1", "title": "Class 10 Mock", "message": "Only 10th", "target_class": "Class 10"},
+            {"id": "a2", "title": "Rain Holiday", "message": "All closed", "target_class": "ALL"},
+            {"id": "a3", "title": "Nursery Craft", "message": "Bring colors", "target_class": "Nursery, Prep"},
+        ]
+
+        def supabase_get(url, **kwargs):
+            if "/families?" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            if "announcements" in url:
+                return response(announcements)
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            res = self.client.post("/api/parent/login", json={"phone": "03000000000", "password": "654321"})
+        self.assertEqual(res.status_code, 200)
+        titles = [a["title"] for a in res.get_json()["announcements"]]
+        self.assertEqual(titles, ["Rain Holiday", "Nursery Craft"])
+
+    def test_parent_notifications_deduplicates_absent_and_tags_quiz_kind(self):
+        # Verify quiz push tags are saved as kind="quiz" (not "fee")
+        with patch.object(app, "VAPID_PUBLIC_KEY", "pub"), patch.object(app, "VAPID_PRIVATE_KEY", "priv"):
+            app.send_push_to_family(
+                "fam-1",
+                "PEMS Academy — Test Result (Ali)",
+                "Ali scored 18/20 in Math Quiz.",
+                tag="quiz-q1-s1",
+                preloaded_subs=[],
+            )
+            app.send_push_to_family(
+                "fam-1",
+                "PEMS Academy — Ali Absent",
+                "Assalam-o-Alaikum, Ali (Class 5) was marked Absent today (2026-12-06).",
+                tag="absent-s1-2026-12-06",
+                preloaded_subs=[],
+            )
+
+        def supabase_get(url, **kwargs):
+            if url.endswith("/students"):
+                return response([{"id": "s1", "name": "Ali", "class_level": "Class 5"}])
+            if "announcements" in url:
+                return response([])
+            if url.endswith("/attendance"):
+                return response([{"id": "att-1", "student_id": "s1", "attendance_date": "2026-12-06", "status": "ABSENT"}])
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            res = self.client.get("/api/parent/notifications?family_id=fam-1")
+        self.assertEqual(res.status_code, 200)
+        notifs = res.get_json()["notifications"]
+        kinds = [n["kind"] for n in notifs]
+        self.assertIn("quiz", kinds)
+        self.assertEqual(kinds.count("absent"), 1)
+
+    def test_parent_push_unsubscribe_and_test_self_enforce_family_ownership(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with patch.object(app, "VAPID_PUBLIC_KEY", "pub"), patch.object(app, "VAPID_PRIVATE_KEY", "priv"):
+                app.save_push_subscriptions([
+                    {"family_id": "fam-A", "subscription": {"endpoint": "https://push.example/fam-a"}},
+                    {"family_id": "fam-B", "subscription": {"endpoint": "https://push.example/fam-b"}},
+                ])
+                with self.client.session_transaction() as sess:
+                    sess["parent_family_id"] = "fam-A"
+
+                # fam-A cannot unsubscribe fam-B's endpoint
+                res_unsub = self.client.post("/api/parent/push/unsubscribe", json={"endpoint": "https://push.example/fam-b"})
+                self.assertEqual(res_unsub.status_code, 200)
+                self.assertEqual(res_unsub.get_json()["removed"], 0)
+                self.assertEqual(len(app.load_push_subscriptions()), 2)
+
+                # fam-A cannot relay test-self push to an unregistered / other family's endpoint
+                res_ssrf = self.client.post(
+                    "/api/parent/push/test-self",
+                    json={"subscription": {"endpoint": "https://push.example/fam-b"}},
+                )
+                self.assertEqual(res_ssrf.status_code, 403)
+
+                # fam-A CAN send test-self to its own registered endpoint
+                with patch.object(app, "webpush") as mock_push:
+                    res_ok = self.client.post(
+                        "/api/parent/push/test-self",
+                        json={"subscription": {"endpoint": "https://push.example/fam-a"}},
+                    )
+                self.assertEqual(res_ok.status_code, 200)
+                self.assertEqual(mock_push.call_count, 1)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
 
 
 if __name__ == "__main__":
