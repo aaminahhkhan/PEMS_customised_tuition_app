@@ -585,7 +585,10 @@
             <i class="fa-solid fa-layer-group w-4 text-center"></i> <span>Classes</span>
           </button>
           <button type="button" id="set-nav-ping" onclick="switchSettingsPanel('ping')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
-            <i class="fa-solid fa-bell w-4 text-center"></i> <span>Teacher Ping &amp; Sundays</span>
+            <i class="fa-solid fa-bell w-4 text-center"></i> <span>Teacher Reminders</span>
+          </button>
+          <button type="button" id="set-nav-sundays" onclick="switchSettingsPanel('sundays')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-sun w-4 text-center text-amber-500"></i> <span>Custom Sundays</span>
           </button>
           <button type="button" id="set-nav-permissions" onclick="switchSettingsPanel('permissions')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
             <i class="fa-solid fa-user-shield w-4 text-center"></i> <span>Permissions</span>
@@ -701,57 +704,80 @@
             <div id="classes-manager-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
           </div>
 
-          <!-- PANEL 3: TEACHER PING & CUSTOM SUNDAYS -->
-          <div id="set-panel-ping" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
-            <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <label class="block text-xs font-bold text-indigo-950">Daily Teacher Attendance Reminder</label>
-                  <p class="text-xs text-indigo-700">Automatically pings subscribed teachers every day (Mon–Sat &amp; Custom Sundays) to take attendance.</p>
-                </div>
-                <label class="inline-flex items-center gap-2 text-xs font-bold text-indigo-900 cursor-pointer select-none">
-                  <input type="checkbox" id="teacher-reminder-enabled" checked class="w-4 h-4 accent-indigo-600">
+          <!-- PANEL 3: MULTIPLE TEACHER REMINDERS -->
+          <div id="set-panel-ping" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">Teacher Push Reminders</h3>
+                <p class="text-xs text-slate-500">Schedule one or more daily reminders (Mon–Sat &amp; Custom Sundays, PKT) for subscribed teachers.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900 bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+                  <input type="checkbox" id="teacher-reminder-enabled" checked onchange="saveTeacherRemindersAll()" class="w-4 h-4 accent-indigo-600">
                   <span>Enabled</span>
                 </label>
+                <button type="button" onclick="openTeacherReminderForm()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                  <i class="fa-solid fa-plus mr-1"></i> Add Reminder
+                </button>
               </div>
-              <div class="flex flex-wrap items-center gap-2.5">
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Reminder Time (Pakistan Time)</label>
-                  <input type="time" id="teacher-reminder-time" value="16:35" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
-                </div>
-                <div class="flex items-end gap-2 pt-4">
-                  <button type="button" onclick="saveTeacherReminderSettings()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
-                    <i class="fa-solid fa-clock mr-1"></i> Save Time
-                  </button>
-                  <button type="button" onclick="sendTeacherReminderNow()" class="px-3.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-xs font-bold rounded-lg transition">
-                    <i class="fa-solid fa-bell mr-1"></i> Send Test Ping
-                  </button>
-                </div>
-              </div>
-              <p id="teacher-reminder-status" class="text-[11px] text-indigo-800 font-semibold"></p>
             </div>
 
-            <div class="space-y-3">
-              <div class="p-4 rounded-xl bg-amber-50 border border-amber-200">
-                <label class="block text-xs font-bold text-amber-900 mb-1">Custom Sunday Classes</label>
-                <p class="text-xs text-amber-700 mb-3">You can also enable/edit Sunday classes directly on the Roll Call banner whenever a Sunday is selected.</p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-600 mb-1">Sunday Date</label>
-                    <input type="date" id="sunday-date" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-600 mb-1">Note (optional)</label>
-                    <input type="text" id="sunday-note" placeholder="e.g. Paper preparation" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
-                  </div>
+            <p id="teacher-reminder-status" class="text-[11px] text-indigo-800 font-semibold"></p>
+
+            <!-- Collapsible Add / Edit Reminder Drawer -->
+            <div id="tr-form-drawer" class="hidden p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div class="flex items-center justify-between">
+                <p id="tr-form-title" class="text-xs font-extrabold text-slate-800">Add Teacher Reminder</p>
+                <button type="button" onclick="closeTeacherReminderForm()" class="text-slate-400 hover:text-slate-600 text-xs"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <input type="hidden" id="tr-edit-idx" value="-1">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div class="sm:col-span-2">
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Reminder Label</label>
+                  <input type="text" id="tr-label" placeholder="e.g. Daily Attendance / Evening Quiz Check" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
                 </div>
-                <div id="sunday-class-options" class="mt-3 flex flex-wrap gap-2 text-xs"></div>
-                <button type="button" onclick="saveSundaySchedule()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg">Save Custom Sunday</button>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Time (PKT)</label>
+                  <input type="time" id="tr-time" value="16:35" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none">
+                </div>
               </div>
-              <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <h3 class="text-xs font-bold text-slate-800 mb-2">Configured Sundays</h3>
-                <div id="sunday-schedule-list" class="space-y-2 text-xs text-slate-600">Loading...</div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-600 mb-1">Notification Message</label>
+                <input type="text" id="tr-message" placeholder="e.g. Assalam-o-Alaikum, please take today's hall attendance now!" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
               </div>
+              <div class="flex justify-end gap-2">
+                <button type="button" onclick="closeTeacherReminderForm()" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-600 text-xs font-bold rounded-lg">Cancel</button>
+                <button type="button" onclick="saveTeacherReminderItem()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg">Save Reminder</button>
+              </div>
+            </div>
+
+            <!-- Scheduled Reminders List -->
+            <div id="tr-reminders-list" class="space-y-2"></div>
+          </div>
+
+          <!-- PANEL 3B: DEDICATED CUSTOM SUNDAYS -->
+          <div id="set-panel-sundays" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="pb-3 border-b border-slate-100">
+              <h3 class="text-sm font-extrabold text-slate-900">Custom Sunday Classes</h3>
+              <p class="text-xs text-slate-500">Normally all classes are off on Sunday. Schedule specific Sunday dates &amp; classes here (or directly on the Roll Call Sunday banner).</p>
+            </div>
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Sunday Date</label>
+                  <input type="date" id="sunday-date" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Note (optional)</label>
+                  <input type="text" id="sunday-note" placeholder="e.g. Paper preparation" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                </div>
+              </div>
+              <div id="sunday-class-options" class="mt-3 flex flex-wrap gap-2 text-xs"></div>
+              <button type="button" onclick="saveSundaySchedule()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg">Save Custom Sunday</button>
+            </div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <h4 class="text-xs font-bold text-slate-800 mb-2">Configured Sundays</h4>
+              <div id="sunday-schedule-list" class="space-y-2 text-xs text-slate-600">Loading...</div>
             </div>
           </div>
 
@@ -2255,16 +2281,20 @@
       renderFamilyDirectory();
     }
 
+    let currentTeacherReminders = [];
+
     async function loadTeacherReminderSettings() {
       try {
         const res = await fetch("/api/teacher-reminder-settings");
         if (!res.ok) return;
         const data = await res.json();
         const en = document.getElementById("teacher-reminder-enabled");
-        const tm = document.getElementById("teacher-reminder-time");
         const st = document.getElementById("teacher-reminder-status");
         if (en) en.checked = data.enabled !== false;
-        if (tm && data.time) tm.value = data.time;
+        currentTeacherReminders = Array.isArray(data.reminders) && data.reminders.length
+          ? data.reminders
+          : [{ id: "tr-default", label: "Daily Attendance", time: data.time || "16:35", message: "Assalam-o-Alaikum, please take today's hall attendance now!", enabled: true }];
+        renderTeacherRemindersList();
         if (st) {
           const names = (data.subscribed_teachers || []).join(", ");
           st.textContent = data.subscribed_devices
@@ -2274,23 +2304,116 @@
       } catch (e) {}
     }
 
-    async function saveTeacherReminderSettings() {
+    function renderTeacherRemindersList() {
+      const box = document.getElementById("tr-reminders-list");
+      if (!box) return;
+      if (!currentTeacherReminders.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 py-3 text-center">No reminders yet. Click <b>+ Add Reminder</b> above.</p>`;
+        return;
+      }
+      box.innerHTML = currentTeacherReminders.map((r, idx) => `
+        <div class="p-3 rounded-xl border ${r.enabled !== false ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-65"} flex flex-wrap items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-extrabold text-slate-900">${escapeHtml(r.label || "Reminder")}</span>
+              <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 font-mono text-[11px] font-bold">${escapeHtml(r.time || "16:35")} PKT</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5 truncate">${escapeHtml(r.message || "")}</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="openTeacherReminderForm(${idx})" class="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 text-[11px] font-bold rounded-lg">Edit</button>
+            <button type="button" onclick="toggleTeacherReminderItem(${idx})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${r.enabled !== false ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-slate-200 text-slate-600"}">${r.enabled !== false ? "On" : "Paused"}</button>
+            <button type="button" onclick="testTeacherReminderItem(${idx})" class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold rounded-lg"><i class="fa-solid fa-bell mr-1"></i>Test</button>
+            ${currentTeacherReminders.length > 1 ? `<button type="button" onclick="deleteTeacherReminderItem(${idx})" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] rounded-lg"><i class="fa-solid fa-trash"></i></button>` : ""}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function openTeacherReminderForm(idx = -1) {
+      const dr = document.getElementById("tr-form-drawer");
+      if (!dr) return;
+      dr.classList.remove("hidden");
+      document.getElementById("tr-edit-idx").value = String(idx);
+      if (idx >= 0 && currentTeacherReminders[idx]) {
+        const r = currentTeacherReminders[idx];
+        document.getElementById("tr-form-title").textContent = "Edit Teacher Reminder";
+        document.getElementById("tr-label").value = r.label || "";
+        document.getElementById("tr-time").value = r.time || "16:35";
+        document.getElementById("tr-message").value = r.message || "";
+      } else {
+        document.getElementById("tr-form-title").textContent = "Add Teacher Reminder";
+        document.getElementById("tr-label").value = "";
+        document.getElementById("tr-time").value = "17:00";
+        document.getElementById("tr-message").value = "";
+      }
+    }
+
+    function closeTeacherReminderForm() {
+      document.getElementById("tr-form-drawer")?.classList.add("hidden");
+    }
+
+    async function saveTeacherRemindersAll() {
       const enabled = document.getElementById("teacher-reminder-enabled")?.checked !== false;
-      const timeVal = document.getElementById("teacher-reminder-time")?.value || "16:35";
       try {
         const res = await fetch("/api/teacher-reminder-settings", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled, time: timeVal })
+          body: JSON.stringify({ enabled, reminders: currentTeacherReminders })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not save reminder settings.");
-        alert(`Teacher attendance reminder saved! (${enabled ? "Daily at " + data.time + " PKT" : "Paused"})`);
-        loadTeacherReminderSettings();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save reminders.");
+        if (Array.isArray(data.reminders)) currentTeacherReminders = data.reminders;
+        renderTeacherRemindersList();
+        closeTeacherReminderForm();
       } catch (e) {
-        alert(e.message || "Error saving reminder time.");
+        alert(e.message || "Error saving reminders.");
       }
     }
+
+    function saveTeacherReminderItem() {
+      const idx = Number(document.getElementById("tr-edit-idx")?.value ?? -1);
+      const label = document.getElementById("tr-label")?.value?.trim() || "Attendance Reminder";
+      const time = document.getElementById("tr-time")?.value?.trim();
+      const message = document.getElementById("tr-message")?.value?.trim() || "Assalam-o-Alaikum, please take today's hall attendance now!";
+      if (!time) return alert("Pick a reminder time.");
+      if (idx >= 0 && currentTeacherReminders[idx]) {
+        currentTeacherReminders[idx] = { ...currentTeacherReminders[idx], label, time, message };
+      } else {
+        currentTeacherReminders.push({ id: `tr-${Date.now()}`, label, time, message, enabled: true });
+      }
+      saveTeacherRemindersAll();
+    }
+
+    function toggleTeacherReminderItem(idx) {
+      if (!currentTeacherReminders[idx]) return;
+      currentTeacherReminders[idx].enabled = currentTeacherReminders[idx].enabled === false;
+      saveTeacherRemindersAll();
+    }
+
+    function deleteTeacherReminderItem(idx) {
+      if (!confirm("Remove this teacher reminder?")) return;
+      currentTeacherReminders.splice(idx, 1);
+      saveTeacherRemindersAll();
+    }
+
+    async function testTeacherReminderItem(idx) {
+      const r = currentTeacherReminders[idx] || {};
+      try {
+        const res = await fetch("/api/teacher-reminder/send-now", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: r.label || "Attendance Reminder", message: r.message || "Assalam-o-Alaikum, please take today's hall attendance now!" })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not send test ping.");
+        alert(`Test reminder sent to ${data.sent || 0} subscribed teacher device(s).`);
+      } catch (e) {
+        alert(e.message || "Could not send test reminder.");
+      }
+    }
+
+    async function saveTeacherReminderSettings() { return saveTeacherRemindersAll(); }
 
     async function sendTeacherReminderNow() {
       try {

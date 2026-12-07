@@ -488,6 +488,7 @@ def _normalize_teacher_subjects(raw):
 DEFAULT_SEED_TEACHERS = (
     {"name": "Khadija", "phone": "03270283606", "halls": ["ALL"], "subjects": []},
     {"name": "Abdullah", "phone": "03267648478", "halls": ["ALL"], "subjects": []},
+    {"name": "Amina", "phone": "03267206288", "halls": ["ALL"], "subjects": []},
 )
 
 
@@ -533,11 +534,23 @@ def _build_default_seeded_teachers():
 
 
 def load_teachers():
+    def _ensure_amina_if_initial_seed(rows):
+        if app.config.get("TESTING") or not rows:
+            return rows
+        phones = {_normalize_phone_digits(t.get("phone", "")) for t in rows}
+        # If Render already seeded Khadija & Abdullah before Amina was added, append Amina once
+        if len(rows) == 2 and "03270283606" in phones and "03267648478" in phones and "03267206288" not in phones:
+            amina_seed = next((t for t in _build_default_seeded_teachers() if t["phone"] == "03267206288"), None)
+            if amina_seed:
+                rows = list(rows) + [amina_seed]
+                save_teachers(rows)
+        return rows
+
     remote = supabase_kv_get("teachers_list")
     if isinstance(remote, list):
         clean_remote = [t for t in remote if isinstance(t, dict)]
         if clean_remote or app.config.get("TESTING"):
-            return clean_remote
+            return _ensure_amina_if_initial_seed(clean_remote)
     if os.path.exists(TEACHERS_FILE):
         try:
             with open(TEACHERS_FILE, "r", encoding="utf-8") as f:
@@ -545,7 +558,7 @@ def load_teachers():
             if isinstance(data, list):
                 clean_local = [t for t in data if isinstance(t, dict)]
                 if clean_local or app.config.get("TESTING"):
-                    return clean_local
+                    return _ensure_amina_if_initial_seed(clean_local)
         except (OSError, ValueError):
             pass
     if app.config.get("TESTING"):
@@ -1025,7 +1038,7 @@ def staff_login():
                         has_kv_teachers=has_kv_teachers,
                     ), 401
 
-            # 2. Existing legacy teacher login (TEACHER_ACCOUNTS or shared TEACHER_PASSWORD) — 100% preserved
+            # 2. Existing legacy teacher login (TEACHER_ACCOUNTS or shared TEACHER_PASSWORD) — 100% password-only preserved
             if TEACHER_ACCOUNTS:
                 expected = TEACHER_ACCOUNTS.get(selected_teacher, "")
                 ok = bool(expected) and hmac.compare_digest(provided, expected)
@@ -1039,6 +1052,19 @@ def staff_login():
                 session["teacher_name"] = selected_teacher or "Teacher"
                 target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                 return redirect(target)
+
+            # 3. Password-only fallback for KV-managed teachers (so teachers never have to type phone!)
+            if not norm_phone and provided:
+                for t in load_teachers():
+                    if t.get("is_active", True) and t.get("password_hash") and check_password_hash(t["password_hash"], provided):
+                        session.clear()
+                        session.permanent = True
+                        session["role"] = "teacher"
+                        session["teacher_id"] = t["id"]
+                        session["teacher_name"] = t.get("name") or "Teacher"
+                        session["teacher_halls"] = t.get("halls") or ["ALL"]
+                        target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
+                        return redirect(target)
 
         return render_template(
             "login.html",
@@ -4755,24 +4781,68 @@ def save_teacher_push_subscriptions(subs):
         pass
 
 
+def _normalize_teacher_reminders(raw_list, fallback_time="16:35"):
+    out = []
+    for idx, item in enumerate(raw_list or []):
+        if not isinstance(item, dict):
+            continue
+        t_val = str(item.get("time") or "").strip()
+        if not re.match(r"^\d{2}:\d{2}$", t_val):
+            continue
+        hh, mm = map(int, t_val.split(":"))
+        if hh > 23 or mm > 59:
+            continue
+        out.append({
+            "id": str(item.get("id") or f"tr-{idx+1}").strip(),
+            "label": (str(item.get("label") or "Attendance Reminder").strip())[:60],
+            "time": t_val,
+            "message": (str(item.get("message") or "Assalam-o-Alaikum, please take today's hall attendance now!").strip())[:240],
+            "enabled": bool(item.get("enabled", True)),
+        })
+    if not out:
+        out.append({
+            "id": "tr-default",
+            "label": "Daily Attendance",
+            "time": fallback_time or "16:35",
+            "message": "Assalam-o-Alaikum, please take today's hall attendance now!",
+            "enabled": True,
+        })
+    return out
+
+
 def load_teacher_reminder_settings():
-    default = {"enabled": True, "time": "16:35"}
+    default_time = "16:35"
+    data = None
     remote = supabase_kv_get("teacher_reminder_settings")
-    if isinstance(remote, dict) and remote.get("time"):
-        return {"enabled": bool(remote.get("enabled", True)), "time": str(remote.get("time", "16:35"))}
-    if os.path.exists(TEACHER_REMINDER_SETTINGS_FILE):
+    if isinstance(remote, dict):
+        data = remote
+    elif os.path.exists(TEACHER_REMINDER_SETTINGS_FILE):
         try:
             with open(TEACHER_REMINDER_SETTINGS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and data.get("time"):
-                return {"enabled": bool(data.get("enabled", True)), "time": str(data.get("time", "16:35"))}
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
         except (OSError, ValueError):
             pass
-    return default
+    if not isinstance(data, dict):
+        data = {"enabled": True, "time": default_time}
+    t_val = str(data.get("time") or default_time)
+    reminders = _normalize_teacher_reminders(data.get("reminders"), fallback_time=t_val)
+    return {
+        "enabled": bool(data.get("enabled", True)),
+        "time": reminders[0]["time"],
+        "reminders": reminders,
+    }
 
 
 def save_teacher_reminder_settings(cfg):
-    clean = {"enabled": bool(cfg.get("enabled", True)), "time": str(cfg.get("time", "16:35")).strip() or "16:35"}
+    t_val = str((cfg or {}).get("time") or "16:35").strip() or "16:35"
+    reminders = _normalize_teacher_reminders((cfg or {}).get("reminders"), fallback_time=t_val)
+    clean = {
+        "enabled": bool((cfg or {}).get("enabled", True)),
+        "time": reminders[0]["time"],
+        "reminders": reminders,
+    }
     supabase_kv_set("teacher_reminder_settings", clean)
     try:
         with open(TEACHER_REMINDER_SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -4876,27 +4946,40 @@ def run_teacher_attendance_reminder(now_pkt=None):
         except Exception:
             return {"skipped": "sunday", "sent": 0}
 
-    target_time = cfg.get("time", "16:35")
-    if now_pkt.strftime("%H:%M") < target_time:
-        return {"skipped": "before_time", "sent": 0}
-
+    now_hhmm = now_pkt.strftime("%H:%M")
     log_data = load_teacher_reminder_log()
-    if log_data.get("last_sent_date") == today_iso:
-        return {"skipped": "already_sent_today", "sent": 0}
-
+    sent_keys = log_data.get("sent_keys") if isinstance(log_data.get("sent_keys"), dict) else {}
     subs = load_teacher_push_subscriptions()
     if not subs:
         return {"skipped": "no_subscriptions", "sent": 0}
 
-    res = send_push_to_all_teachers(
-        title="PEMS Academy — Attendance Reminder",
-        body="Assalam-o-Alaikum, please take today's hall attendance now!",
-        tag=f"teacher-att-{today_iso}",
-    )
-    if res.get("sent", 0) > 0:
-        log_data["last_sent_date"] = today_iso
+    reminders = cfg.get("reminders") or _normalize_teacher_reminders(None, fallback_time=cfg.get("time", "16:35"))
+    total_sent = 0
+    for rem in reminders:
+        if not rem.get("enabled", True):
+            continue
+        rem_id = rem.get("id") or "tr-default"
+        if now_hhmm < (rem.get("time") or "16:35"):
+            continue
+        run_key = f"{today_iso}:{rem_id}"
+        if sent_keys.get(run_key) or (rem_id == "tr-default" and log_data.get("last_sent_date") == today_iso):
+            continue
+        res = send_push_to_all_teachers(
+            title=f"PEMS Academy — {rem.get('label') or 'Attendance Reminder'}",
+            body=rem.get("message") or "Assalam-o-Alaikum, please take today's hall attendance now!",
+            tag=f"teacher-rem-{rem_id}-{today_iso}",
+        )
+        if res.get("sent", 0) > 0:
+            total_sent += res.get("sent", 0)
+            sent_keys[run_key] = now_pkt.isoformat()
+            if rem_id == "tr-default":
+                log_data["last_sent_date"] = today_iso
+
+    if total_sent > 0:
+        # Keep only last 30 sent keys
+        log_data["sent_keys"] = dict(list(sent_keys.items())[-30:])
         save_teacher_reminder_log(log_data)
-    return {"date": today_iso, **res}
+    return {"date": today_iso, "sent": total_sent}
 
 
 @app.route("/api/teacher/edit-names", methods=["PATCH"])
@@ -5028,6 +5111,20 @@ def teacher_push_unsubscribe():
 def handle_teacher_reminder_settings():
     if request.method == "POST":
         data = request.json or {}
+        if isinstance(data.get("reminders"), list) and data.get("reminders"):
+            for item in data["reminders"]:
+                t_val = str((item or {}).get("time") or "").strip()
+                if not re.match(r"^\d{2}:\d{2}$", t_val):
+                    return jsonify({"error": "Each reminder time must be in HH:MM format."}), 400
+                hh, mm = map(int, t_val.split(":"))
+                if hh > 23 or mm > 59:
+                    return jsonify({"error": "Enter a valid 24-hour time."}), 400
+            saved = save_teacher_reminder_settings({
+                "enabled": bool(data.get("enabled", True)),
+                "reminders": data["reminders"],
+            })
+            return jsonify(saved)
+
         t_val = str(data.get("time") or "16:35").strip()
         if not re.match(r"^\d{2}:\d{2}$", t_val):
             return jsonify({"error": "Time must be in HH:MM format (e.g. 16:35)."}), 400
@@ -5045,9 +5142,12 @@ def handle_teacher_reminder_settings():
 
 @app.route("/api/teacher-reminder/send-now", methods=["POST"])
 def send_teacher_reminder_now():
+    data = request.json or {}
+    label = (data.get("label") or "Attendance Reminder").strip()
+    body = (data.get("message") or "Assalam-o-Alaikum, please take today's hall attendance now!").strip()
     res = send_push_to_all_teachers(
-        title="PEMS Academy — Attendance Reminder",
-        body="Assalam-o-Alaikum, please take today's hall attendance now!",
+        title=f"PEMS Academy — {label}",
+        body=body,
         tag=f"teacher-att-manual-{int(time.time())}",
     )
     return jsonify(res)
