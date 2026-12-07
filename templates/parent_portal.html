@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PEMS ACADEMY — Parent & Student Portal</title>
   <!-- PWA & Mobile App Support -->
-  <link rel="manifest" href="/static/manifest.json">
-  <link rel="icon" type="image/png" href="/static/favicon.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.json?v={{ asset_version }}">
+  <link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset_version }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v={{ asset_version }}">
   <meta name="theme-color" content="#4f5470">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="/static/pems-theme.css">
+  <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 480px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
@@ -72,7 +72,7 @@
 
     <!-- ==================== SPLASH LOADER (Shown instead of login for returning users) ==================== -->
     <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
-      <img src="/static/icon-192.png" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
+      <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
       <p class="text-sm font-extrabold text-slate-800 tracking-tight">PEMS ACADEMY</p>
       <p id="splash-status-text" class="text-xs text-slate-500">Opening your portal...</p>
       <div id="splash-offline-retry" class="hidden mt-2 space-y-2 max-w-[240px]">
@@ -96,7 +96,7 @@
         } catch (_) {}
       </script>
       <div class="pt-6">
-        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-16 h-16 rounded-2xl border-2 border-[#e6decb] shadow-md mb-5 bg-[#f8f1e1]">
+        <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-16 h-16 rounded-2xl border-2 border-[#e6decb] shadow-md mb-5 bg-[#f8f1e1]">
         <h1 class="text-2xl font-black text-slate-900 tracking-tight">PEMS ACADEMY</h1>
         <p class="text-xs text-slate-500 mb-6" data-key="portal_subtitle">Parent & Student Mobile Portal</p>
 
@@ -178,7 +178,7 @@
         <!-- iPHONE / iPAD INSTALL & NOTIFICATION STEP-BY-STEP GUIDE (Shown in iOS browser before install) -->
         <div id="ios-install-guide" class="hidden bg-blue-600 text-white rounded-2xl p-4 shadow-md space-y-3">
           <div class="flex items-center gap-2.5">
-            <img src="/static/icon-192.png" alt="PEMS" class="w-10 h-10 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+            <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS" class="w-10 h-10 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
             <div class="min-w-0">
               <p id="ios-guide-title" class="text-xs font-extrabold leading-tight">Install PEMS App on iPhone</p>
               <p id="ios-guide-sub" class="text-[11px] text-blue-100 leading-snug mt-0.5">iPhone par notifications ke liye app ko Home Screen par add karna zaroori hai:</p>
@@ -201,7 +201,7 @@
         <!-- INSTALL APP BANNER (Android / Desktop Chrome — hides once installed or on iOS/in-app) -->
         <div id="pwa-install-banner" class="hidden bg-blue-600 text-white rounded-2xl p-3.5 shadow-md flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
-            <img src="/static/icon-192.png" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+            <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
             <div class="min-w-0">
               <p class="text-xs font-extrabold leading-tight">Install PEMS Academy App</p>
               <p id="pwa-install-subtitle" class="text-[11px] text-blue-100 leading-snug">Phone ki home screen par 1 tap mein install karein.</p>
@@ -532,6 +532,8 @@
     let enablingParentPush = false;
     let checkingPushBannerPromise = null;
     let currentFamilyData = null;
+    let parentPaymentRequestId = "";
+    let parentPaymentRequestFamilyId = "";
     let selectedStudentIndex = 0;
     let activeKidModeStudent = null;
     let currentChildAttendanceRecords = [];
@@ -1730,10 +1732,29 @@
       if (d.classList.contains("hidden")) {
         d.classList.remove("hidden");
         icon.classList.add("rotate-180");
+        ensureParentPaymentRequestId();
       } else {
         d.classList.add("hidden");
         icon.classList.remove("rotate-180");
       }
+    }
+
+    function ensureParentPaymentRequestId() {
+      const familyId = currentFamilyData?.family?.id || "";
+      if (!familyId) return "";
+      const key = `pems_payment_request_${familyId}`;
+      if (parentPaymentRequestFamilyId !== familyId) parentPaymentRequestId = "";
+      parentPaymentRequestFamilyId = familyId;
+      if (!parentPaymentRequestId) {
+        try { parentPaymentRequestId = sessionStorage.getItem(key) || ""; } catch (_) {}
+      }
+      if (!parentPaymentRequestId) {
+        parentPaymentRequestId = window.crypto?.randomUUID
+          ? window.crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        try { sessionStorage.setItem(key, parentPaymentRequestId); } catch (_) {}
+      }
+      return parentPaymentRequestId;
     }
 
     function copyText(elemId) {
@@ -1766,13 +1787,19 @@
       }
 
       const methodSel = document.getElementById("parent-pay-method");
+      const requestId = ensureParentPaymentRequestId();
       const payload = {
+        request_id: requestId,
         family_id: currentFamilyData.family.id,
         payment_method: methodSel.value,
         payment_method_id: methodSel.selectedOptions?.[0]?.dataset?.id || "",
         transaction_ref: document.getElementById("parent-tx-ref").value.trim()
       };
-      if (btnEl) btnEl.disabled = true;
+      if (btnEl) {
+        btnEl.dataset.originalHtml ||= btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Submitting...`;
+      }
       try {
         const res = await fetch("/api/parent/submit-payment", {
           method: "POST",
@@ -1783,9 +1810,15 @@
         const resData = await res.json().catch(() => ({}));
         if (res.ok) {
           showPayStatus(currentLang === "ur" ? "Payment proof jama ho gaya! Admin tasdeeq karega." : "Payment proof submitted! Admin will verify.", false);
+          try { sessionStorage.removeItem(`pems_payment_request_${currentFamilyData.family.id}`); } catch (_) {}
+          parentPaymentRequestId = "";
           refreshParentSession(false);
         } else {
           showPayStatus(resData.error || (currentLang === "ur" ? "Payment submit nahi ho saki." : "Error submitting payment"), true);
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = btnEl.dataset.originalHtml || "Submit";
+          }
         }
       } catch (err) {
         showPayStatus(
@@ -1794,8 +1827,10 @@
             : "Network error — payment proof was NOT sent. Your TID is preserved above; please retry once connected.",
           true
         );
-      } finally {
-        if (btnEl) btnEl.disabled = false;
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = btnEl.dataset.originalHtml || "Submit";
+        }
       }
     }
 

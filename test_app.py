@@ -1,6 +1,8 @@
 import json
+import base64
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -10,6 +12,12 @@ import app
 
 def response(payload, ok=True, status_code=200):
     return Mock(ok=ok, status_code=status_code, json=lambda: payload, text="upstream error")
+
+
+VALID_PUSH_KEYS = {
+    "p256dh": base64.urlsafe_b64encode(b"\x04" + b"\x01" * 64).rstrip(b"=").decode("ascii"),
+    "auth": base64.urlsafe_b64encode(b"\x02" * 16).rstrip(b"=").decode("ascii"),
+}
 
 
 class AcademyApiTests(unittest.TestCase):
@@ -604,6 +612,171 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(saved_invoice["base_fee"], 600)
         self.assertEqual(saved_invoice["online_surcharge"], 175)
 
+    def test_parse_money_bounds_rounding_and_invalid_payment_inputs(self):
+        self.assertEqual(app.parse_money("1.49"), 1)
+        self.assertEqual(app.parse_money("1.50"), 2)
+        self.assertEqual(app.parse_money("10000000"), 10_000_000)
+        for invalid in (-1, float("nan"), float("inf"), 10_000_001, True, None, "not-money"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                app.parse_money(invalid)
+        with self.assertRaises(ValueError):
+            app.parse_money(0, allow_zero=False)
+
+        invoice, error, status = app.save_fee_invoice(
+            "family-1", "December 2026", None, {"base_fee": -20, "status": "PAID"}
+        )
+        self.assertIsNone(invoice)
+        self.assertIn("negative", error.lower())
+        self.assertEqual(status, 400)
+
+        invalid_cash = self.client.post("/api/fees/receive-cash", json={"family_id": "family-1", "amount": "NaN"})
+        invalid_online = self.client.post("/api/fees/approve-online", json={"family_id": "family-1", "amount": 10_000_001})
+        self.assertEqual(invalid_cash.status_code, 400)
+        self.assertEqual(invalid_online.status_code, 400)
+
+    def test_fetch_all_reads_more_than_one_postgrest_page(self):
+        first_page = [{"id": f"student-{index}"} for index in range(1000)]
+        second_page = [{"id": f"student-{index}"} for index in range(1000, 1005)]
+
+        def fake_get(url, headers=None, params=None):
+            if headers["Range"] == "0-999":
+                return response(first_page)
+            if headers["Range"] == "1000-1999":
+                return response(second_page)
+            self.fail(f"Unexpected range: {headers.get('Range')}")
+
+        with patch.object(app, "_sb_get", side_effect=fake_get) as get_request:
+            rows, error = app.fetch_all("students", params={"select": "id", "is_active": "eq.true"})
+        self.assertIsNone(error)
+        self.assertEqual(len(rows), 1005)
+        self.assertEqual(get_request.call_count, 2)
+
+    def test_cash_payment_month_and_due_date_use_pkt_clock(self):
+        pkt_time = app.datetime(2027, 1, 1, 5, 30, tzinfo=app.PKT_TZ)
+        with patch.object(app, "pkt_now", return_value=pkt_time), \
+               patch.object(app, "_family_fee_summary_for_month", return_value=({"status": "PENDING", "billing_mode": "FAMILY", "balance_due": 2}, None, None, None)), \
+             patch.object(app, "save_fee_invoice", return_value=({"id": "invoice-1"}, None, None)) as save_invoice:
+            result = self.client.post("/api/fees/receive-cash", json={
+                "family_id": "family-1", "amount": "1.50",
+            })
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(save_invoice.call_args.args[1], "January 2027")
+        payload = save_invoice.call_args.args[3]
+        self.assertEqual(payload["due_date"], "2027-01-01")
+        self.assertEqual(payload["base_fee"], 2)
+
+    def test_payment_request_id_replays_success_and_is_family_scoped(self):
+        with patch.object(app, "_payment_request_cache", {}), \
+               patch.object(app, "_family_fee_summary_for_month", return_value=({"status": "PENDING", "billing_mode": "FAMILY", "balance_due": 500}, None, None, None)), \
+             patch.object(app, "save_fee_invoice", return_value=({"id": "invoice-1"}, None, None)) as save_invoice:
+            first = self.client.post("/api/fees/receive-cash", json={
+                "family_id": "family-1", "amount": 500, "request_id": "retry-001",
+            })
+            replay = self.client.post("/api/fees/receive-cash", json={
+                "family_id": "family-1", "amount": 999, "request_id": "retry-001",
+            })
+            cross_family = self.client.post("/api/fees/receive-cash", json={
+                "family_id": "family-2", "amount": 500, "request_id": "retry-001",
+            })
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.get_json(), first.get_json())
+        self.assertEqual(cross_family.status_code, 403)
+        self.assertEqual(save_invoice.call_count, 1)
+
+    def test_manual_cash_cannot_overpay_or_mark_a_partial_amount_paid(self):
+        summary = {"status": "PENDING", "billing_mode": "FAMILY", "balance_due": 500}
+        with patch.object(app, "_family_fee_summary_for_month", return_value=(summary, None, None, None)), \
+             patch.object(app, "save_fee_invoice") as save_invoice:
+            overpaid = self.client.post("/api/fees/receive-cash", json={"family_id": "family-1", "amount": 501})
+            underpaid = self.client.post("/api/fees/receive-cash", json={"family_id": "family-1", "amount": 499})
+        self.assertEqual(overpaid.status_code, 400)
+        self.assertEqual(underpaid.status_code, 409)
+        save_invoice.assert_not_called()
+
+    def test_approving_same_online_transaction_twice_is_a_noop(self):
+        pending = {"status": "PENDING", "billing_mode": "FAMILY", "balance_due": 500}
+        paid = {"status": "PAID", "billing_mode": "FAMILY", "balance_due": 0}
+        approved_invoice = {"id": "invoice-1", "transaction_ref": "TID-500", "status": "PAID"}
+        with patch.object(app, "_family_fee_summary_for_month", side_effect=[
+            (pending, None, None, None),
+            (paid, approved_invoice, None, None),
+        ]), patch.object(app, "save_fee_invoice", return_value=(approved_invoice, None, None)) as save_invoice:
+            first = self.client.post("/api/fees/approve-online", json={
+                "family_id": "family-1", "amount": 500, "online_surcharge": 200,
+                "payment_method": "JAZZCASH", "transaction_ref": "TID-500",
+            })
+            second = self.client.post("/api/fees/approve-online", json={
+                "family_id": "family-1", "amount": 500, "online_surcharge": 200,
+                "payment_method": "JAZZCASH", "transaction_ref": "TID-500",
+            })
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.get_json()["already_approved"])
+        self.assertEqual(save_invoice.call_count, 1)
+
+    def test_concurrent_invoice_saves_create_one_row(self):
+        saved_rows = []
+
+        def fake_get(url, **kwargs):
+            return response(list(saved_rows))
+
+        def fake_post(url, **kwargs):
+            row = {"id": "invoice-1", **kwargs["json"]}
+            saved_rows.append(row)
+            return response([row])
+
+        with patch.object(app.requests, "get", side_effect=fake_get), \
+             patch.object(app.requests, "post", side_effect=fake_post), \
+             patch.object(app.requests, "patch", side_effect=lambda url, **kwargs: response([saved_rows[0]])):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: app.save_fee_invoice(
+                    "family-1", "December 2026", None,
+                    {"base_fee": 500, "online_surcharge": 0, "status": "PAID"},
+                    allow_create=True,
+                ), range(2)))
+        self.assertEqual(len(saved_rows), 1)
+        self.assertTrue(all(error is None for _, error, _ in results))
+
+    def test_duplicate_parent_transaction_reference_is_rejected(self):
+        current_month = app.pkt_now().strftime("%B %Y")
+        family = {
+            "id": "family-1",
+            "guardian_name": "Test Family",
+            "guardian_phone": "03001112233",
+            "custom_monthly_fee": 1000,
+            "students": [],
+        }
+        pending_invoice = {
+            "id": "invoice-1",
+            "family_id": "family-1",
+            "month_year": current_month,
+            "status": "VERIFICATION_PENDING",
+            "base_fee": 1000,
+            "online_surcharge": 200,
+            "transaction_ref": "TID-123",
+        }
+
+        def fake_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            if "fee_invoices" in url:
+                return response([pending_invoice])
+            self.fail(f"Unexpected request: {url}")
+
+        with patch.object(app.requests, "get", side_effect=fake_get), \
+             patch.object(app, "save_fee_invoice") as save_invoice:
+            result = self.client.post("/api/parent/submit-payment", json={
+                "family_id": "family-1",
+                "transaction_ref": "tid-123",
+                "payment_method": "JAZZCASH",
+            })
+        self.assertEqual(result.status_code, 409)
+        self.assertIn("already submitted", result.get_json()["error"])
+        save_invoice.assert_not_called()
+
     def test_family_phone_conflict_is_clear_and_prevents_update(self):
         with patch.object(app.requests, "get", return_value=response([
             {"id": "other-family", "guardian_phone": "+92 300 1234567"},
@@ -715,9 +888,9 @@ class AcademyApiTests(unittest.TestCase):
         ]
 
         def fake_get(url, headers=None, params=None):
-            if url.endswith("/students"):
+            if url.split("?", 1)[0].endswith("/students"):
                 return response(students_data)
-            if url.endswith("/attendance"):
+            if url.split("?", 1)[0].endswith("/attendance"):
                 return response(attendance_data)
             raise AssertionError(f"Unexpected URL: {url}")
 
@@ -751,9 +924,9 @@ class AcademyApiTests(unittest.TestCase):
         ]
 
         def fake_get(url, headers=None, params=None):
-            if url.endswith("/students"):
+            if url.split("?", 1)[0].endswith("/students"):
                 return response(students_data)
-            if url.endswith("/attendance"):
+            if url.split("?", 1)[0].endswith("/attendance"):
                 return response(attendance_data)
             raise AssertionError(f"Unexpected URL: {url}")
 
@@ -853,6 +1026,113 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(del_quiz.call_args.kwargs["params"], {"id": "eq.q1"})
 
+    def test_teacher_class_scope_uses_halls_when_classes_are_unassigned(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_id"] = "teacher-1"
+            with patch.object(app, "_get_active_kv_teacher", return_value={"classes": [], "halls": ["Hall A"]}), \
+                 patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A"}), \
+                 patch.object(app, "load_classes", return_value=["Class 2", "Class 3"]), \
+                 patch.object(app.requests, "get", return_value=response([
+                     {"class_level": "Class 2", "hall_name": "Hall A"},
+                     {"class_level": "Class 3", "hall_name": "Hall B"},
+                 ])):
+                classes = self.client.get("/api/classes")
+                self.assertEqual(classes.status_code, 200)
+                self.assertEqual(classes.get_json()["classes"], ["Class 2"])
+
+                with patch.object(app.requests, "post", return_value=response([{"id": "quiz-2"}])) as post_request:
+                    created = self.client.post("/api/quizzes", json={
+                        "class_level": "Class 2",
+                        "title": "Hall A Quiz",
+                        "subject": "Math",
+                        "total_marks": 20,
+                    })
+                self.assertEqual(created.status_code, 201)
+                self.assertEqual(post_request.call_count, 1)
+
+            with app.app.test_request_context("/"):
+                app.session["role"] = "admin"
+                self.assertIsNone(app.teacher_quiz_class_scope())
+                self.assertTrue(app.teacher_can_manage_quiz_class("Class 3"))
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_teacher_quiz_create_edit_delete_and_marks_enforce_assigned_class(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_name"] = "Class 2 Teacher"
+
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app.requests, "post") as post_request:
+                denied_create = self.client.post("/api/quizzes", json={
+                    "class_level": "Class 3", "title": "Quiz", "subject": "Math", "total_marks": 20,
+                })
+            self.assertEqual(denied_create.status_code, 403)
+            post_request.assert_not_called()
+
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app.requests, "post", return_value=response([{"id": "q2"}])) as post_request:
+                allowed_create = self.client.post("/api/quizzes", json={
+                    "class_level": "Class 2", "title": "Quiz", "subject": "Math", "total_marks": 20,
+                })
+            self.assertEqual(allowed_create.status_code, 201)
+            self.assertEqual(post_request.call_count, 1)
+
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app.requests, "get", return_value=response([{"id": "q3", "class_level": "Class 3"}])), \
+                 patch.object(app.requests, "patch") as patch_request:
+                denied_edit = self.client.patch("/api/quizzes/q3", json={"title": "Changed"})
+            self.assertEqual(denied_edit.status_code, 403)
+            patch_request.assert_not_called()
+
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app.requests, "get", return_value=response([{"id": "q3", "class_level": "Class 3"}])), \
+                 patch.object(app.requests, "delete") as delete_request:
+                denied_delete = self.client.delete("/api/quizzes/q3")
+            self.assertEqual(denied_delete.status_code, 403)
+            delete_request.assert_not_called()
+
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A"}), \
+                 patch.object(app.requests, "get", side_effect=[
+                     response([{"id": "q2", "class_level": "Class 2"}]),
+                     response([{"id": "student-1", "class_level": "Class 2", "hall_name": "Hall A"}]),
+                 ]), \
+                 patch.object(app.requests, "post", return_value=response([])) as post_request:
+                allowed_marks = self.client.post("/api/quizzes/q2/scores", json={
+                    "scores": [{"student_id": "student-1", "marks_obtained": 10}],
+                })
+            self.assertEqual(allowed_marks.status_code, 200)
+            self.assertEqual(post_request.call_count, 1)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_teacher_cannot_enter_marks_for_student_outside_assigned_halls(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_name"] = "Class 2 Teacher"
+            with patch.object(app, "teacher_quiz_class_scope", return_value={"Class 2"}), \
+                 patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A"}), \
+                 patch.object(app.requests, "get", side_effect=[
+                     response([{"id": "q2", "class_level": "Class 2"}]),
+                     response([{"id": "student-1", "class_level": "Class 2", "hall_name": "Hall B"}]),
+                 ]), \
+                 patch.object(app.requests, "post") as post_request:
+                denied = self.client.post("/api/quizzes/q2/scores", json={
+                    "scores": [{"student_id": "student-1", "marks_obtained": 10}],
+                })
+            self.assertEqual(denied.status_code, 403)
+            post_request.assert_not_called()
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
     def test_push_subscription_and_fee_reminder_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
@@ -867,7 +1147,7 @@ class AcademyApiTests(unittest.TestCase):
                     "/api/parent/push/subscribe",
                     json={
                         "family_id": "fam-1",
-                        "subscription": {"endpoint": "https://push.example/123", "keys": {"p256dh": "a", "auth": "b"}},
+                        "subscription": {"endpoint": "https://push.example/123", "keys": dict(VALID_PUSH_KEYS)},
                     },
                 )
                 self.assertEqual(sub_res.status_code, 201)
@@ -1019,14 +1299,13 @@ class AcademyApiTests(unittest.TestCase):
 
                 # fam-A cannot unsubscribe fam-B's endpoint
                 res_unsub = self.client.post("/api/parent/push/unsubscribe", json={"endpoint": "https://push.example/fam-b"})
-                self.assertEqual(res_unsub.status_code, 200)
-                self.assertEqual(res_unsub.get_json()["removed"], 0)
+                self.assertEqual(res_unsub.status_code, 403)
                 self.assertEqual(len(app.load_push_subscriptions()), 2)
 
                 # fam-A cannot relay test-self push to an unregistered / other family's endpoint
                 res_ssrf = self.client.post(
                     "/api/parent/push/test-self",
-                    json={"subscription": {"endpoint": "https://push.example/fam-b"}},
+                    json={"subscription": {"endpoint": "https://push.example/fam-b", "keys": dict(VALID_PUSH_KEYS)}},
                 )
                 self.assertEqual(res_ssrf.status_code, 403)
 
@@ -1034,12 +1313,67 @@ class AcademyApiTests(unittest.TestCase):
                 with patch.object(app, "webpush") as mock_push:
                     res_ok = self.client.post(
                         "/api/parent/push/test-self",
-                        json={"subscription": {"endpoint": "https://push.example/fam-a"}},
+                        json={"subscription": {"endpoint": "https://push.example/fam-a", "keys": dict(VALID_PUSH_KEYS)}},
                     )
                 self.assertEqual(res_ok.status_code, 200)
                 self.assertEqual(mock_push.call_count, 1)
         finally:
             app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_teacher_push_unsubscribe_and_test_self_enforce_teacher_ownership(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                with patch.object(app, "TEACHER_PUSH_SUBS_FILE", str(Path(directory) / "teacher-push.json")), \
+                     patch.object(app, "VAPID_PUBLIC_KEY", "pub"), \
+                     patch.object(app, "VAPID_PRIVATE_KEY", "priv"), \
+                     patch.object(app, "_get_active_kv_teacher", return_value={"id": "teacher-a", "name": "Teacher A", "halls": ["ALL"]}):
+                    sub_a = {"endpoint": "https://push.example/teacher-a", "keys": dict(VALID_PUSH_KEYS)}
+                    sub_b = {"endpoint": "https://push.example/teacher-b", "keys": dict(VALID_PUSH_KEYS)}
+                    app.save_teacher_push_subscriptions([
+                        {"teacher_id": "teacher-a", "teacher_name": "Teacher A", "subscription": sub_a},
+                        {"teacher_id": "teacher-b", "teacher_name": "Teacher B", "subscription": sub_b},
+                    ])
+                    with self.client.session_transaction() as sess:
+                        sess["role"] = "teacher"
+                        sess["teacher_id"] = "teacher-a"
+                        sess["teacher_name"] = "Teacher A"
+
+                    status = self.client.post("/api/teacher/push/status", json={"endpoint": sub_b["endpoint"]})
+                    denied_unsubscribe = self.client.post("/api/teacher/push/unsubscribe", json={"endpoint": sub_b["endpoint"]})
+                    denied_test = self.client.post("/api/parent/push/test-self", json={"subscription": sub_b})
+                    self.assertEqual(status.status_code, 200)
+                    self.assertFalse(status.get_json()["subscribed"])
+                    self.assertEqual(denied_unsubscribe.status_code, 403)
+                    self.assertEqual(denied_test.status_code, 403)
+                    self.assertEqual(len(app.load_teacher_push_subscriptions()), 2)
+
+                    allowed_unsubscribe = self.client.post("/api/teacher/push/unsubscribe", json={"endpoint": sub_a["endpoint"]})
+                    self.assertEqual(allowed_unsubscribe.status_code, 200)
+                    self.assertEqual(len(app.load_teacher_push_subscriptions()), 1)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_push_dispatch_returns_results_for_every_subscription(self):
+        subscriptions = [
+            {"family_id": "family-1", "subscription": {"endpoint": f"https://push.example/{idx}"}}
+            for idx in range(7)
+        ]
+        outcomes = [
+            ("sent", item["subscription"]["endpoint"], None) if idx < 2 else
+            ("failed", item["subscription"]["endpoint"], "provider error")
+            for idx, item in enumerate(subscriptions)
+        ]
+        with patch.object(app, "VAPID_PUBLIC_KEY", "pub"), \
+             patch.object(app, "VAPID_PRIVATE_KEY", "priv"), \
+             patch.object(app, "_deliver_single_push", side_effect=outcomes):
+            result = app.send_push_to_family(
+                "family-1", "Title", "Body", preloaded_subs=subscriptions,
+            )
+        self.assertEqual(result["sent"], 2)
+        self.assertEqual(result["failed"], 5)
+        self.assertEqual(len(result["results"]), 7)
+        self.assertEqual(sum(item["status"] == "failed" for item in result["results"]), 5)
 
     def test_push_subscribe_returns_502_when_persistence_fails(self):
         with patch.object(app, "upsert_push_subscription", return_value=False):
@@ -1047,7 +1381,7 @@ class AcademyApiTests(unittest.TestCase):
                 "/api/parent/push/subscribe",
                 json={
                     "family_id": "fam-1",
-                    "subscription": {"endpoint": "https://push.example/fail", "keys": {"p256dh": "a", "auth": "b"}},
+                    "subscription": {"endpoint": "https://push.example/fail", "keys": dict(VALID_PUSH_KEYS)},
                 },
             )
         self.assertEqual(res.status_code, 502)
@@ -1057,6 +1391,18 @@ class AcademyApiTests(unittest.TestCase):
         page = self.client.get("/parent")
         self.assertEqual(page.status_code, 200)
         self.assertIn("no-cache", page.headers.get("Cache-Control", ""))
+        self.assertIn("Content-Security-Policy-Report-Only", page.headers)
+        self.assertIn("https://cdn.tailwindcss.com", page.headers["Content-Security-Policy-Report-Only"])
+        self.assertIn("connect-src", page.headers["Content-Security-Policy-Report-Only"])
+        self.assertEqual(page.headers.get("X-Pems-Offline-Shell"), "public")
+        teacher_page = self.client.get("/teacher")
+        self.assertIsNone(teacher_page.headers.get("X-Pems-Offline-Shell"))
+        versioned_static = self.client.get(f"/static/pems-theme.css?v={app.STATIC_ASSET_VERSION}")
+        self.assertEqual(versioned_static.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+        unversioned_static = self.client.get("/static/pems-theme.css")
+        self.assertEqual(unversioned_static.headers.get("Cache-Control"), "public, max-age=86400")
+        api_response = self.client.get("/api/parent/push/public-key")
+        self.assertEqual(api_response.headers.get("Cache-Control"), "private, no-store")
 
         family = {
             "id": "fam-session-1",
@@ -1081,6 +1427,44 @@ class AcademyApiTests(unittest.TestCase):
             sess_res = self.client.get("/api/parent/session")
             self.assertEqual(sess_res.status_code, 200)
             self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
+
+    def test_prechange_signed_session_cookies_still_work_for_all_roles(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        serializer = app.app.session_interface.get_signing_serializer(app.app)
+        family = {
+            "id": "legacy-cookie-family",
+            "guardian_phone": "03001112222",
+            "guardian_name": "Legacy Cookie Parent",
+            "password": "OLD-PASSWORD",
+            "custom_monthly_fee": 0,
+            "students": [],
+        }
+
+        def supabase_get(url, **kwargs):
+            if "families" in url:
+                return response([family])
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 200}])
+            return response([])
+
+        try:
+            with patch.object(app, "ADMIN_PASSWORD", "ADMIN-CHECK-PASSWORD"), \
+                 patch.object(app.requests, "get", side_effect=supabase_get):
+                old_admin_cookie = serializer.dumps({"_permanent": True, "role": "admin", "teacher_name": "Admin"})
+                self.client.set_cookie(app.app.config["SESSION_COOKIE_NAME"], old_admin_cookie)
+                self.assertEqual(self.client.get("/api/teachers").status_code, 200)
+
+                old_teacher_cookie = serializer.dumps({"_permanent": True, "role": "teacher", "teacher_name": "Legacy Teacher"})
+                self.client.set_cookie(app.app.config["SESSION_COOKIE_NAME"], old_teacher_cookie)
+                self.assertEqual(self.client.get("/api/teacher/permissions").status_code, 200)
+
+                old_parent_cookie = serializer.dumps({"_permanent": True, "parent_family_id": "legacy-cookie-family"})
+                self.client.set_cookie(app.app.config["SESSION_COOKIE_NAME"], old_parent_cookie)
+                parent_session = self.client.get("/api/parent/session")
+                self.assertEqual(parent_session.status_code, 200)
+                self.assertEqual(parent_session.get_json()["family"]["id"], "legacy-cookie-family")
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
 
     def test_unsaved_attendance_reminder_pings_only_when_hall_still_partial(self):
         students = [
@@ -1258,6 +1642,79 @@ class AcademyApiTests(unittest.TestCase):
                     self.assertEqual(legacy_halls.status_code, 200)
                     self.assertEqual(legacy_halls.get_json()["halls"], ["Hall 1", "Hall 2"])
 
+    def test_teacher_attendance_rejects_mixed_halls_without_saving_anything(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_name"] = "Hall A Teacher"
+            with patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A"}), \
+                 patch.object(app.requests, "get", return_value=response([
+                     {"id": "student-a", "hall_name": "Hall A"},
+                     {"id": "student-b", "hall_name": "Hall B"},
+                 ])), \
+                 patch.object(app.requests, "post") as post_request:
+                result = self.client.post("/api/attendance?date=2026-12-07", json={
+                    "records": [
+                        {"student_id": "student-a", "status": "PRESENT"},
+                        {"student_id": "student-b", "status": "ABSENT"},
+                    ]
+                })
+            self.assertEqual(result.status_code, 403)
+            post_request.assert_not_called()
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_teacher_assigned_both_halls_can_mark_attendance_in_both(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_name"] = "Dual Hall Teacher"
+            with patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A", "Hall B"}), \
+                 patch.object(app.requests, "get", return_value=response([
+                     {"id": "student-a", "hall_name": "Hall A"},
+                     {"id": "student-b", "hall_name": "Hall B"},
+                 ])), \
+                 patch.object(app.requests, "post", return_value=response([])) as post_request:
+                result = self.client.post("/api/attendance?date=2026-12-07", json={
+                    "records": [
+                        {"student_id": "student-a", "status": "PRESENT"},
+                        {"student_id": "student-b", "status": "ABSENT"},
+                    ]
+                })
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(len(post_request.call_args.kwargs["json"]), 2)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
+    def test_teacher_cannot_view_or_edit_names_for_student_outside_assigned_halls(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as sess:
+                sess["role"] = "teacher"
+                sess["teacher_name"] = "Hall A Teacher"
+            with patch.object(app, "_get_allowed_teacher_halls", return_value={"Hall A"}), \
+                 patch.object(app.requests, "get", return_value=response([{
+                     "id": "student-b",
+                     "family_id": "family-b",
+                     "hall_name": "Hall B",
+                     "families": {"guardian_name": "Family B"},
+                 }])), \
+                 patch.object(app.requests, "patch") as patch_request:
+                details = self.client.get("/api/student/student-b/details")
+                edit = self.client.patch("/api/teacher/edit-names", json={
+                    "student_id": "student-b",
+                    "family_id": "family-b",
+                    "student_name": "Updated Student",
+                    "guardian_name": "Updated Family",
+                })
+            self.assertEqual(details.status_code, 403)
+            self.assertEqual(edit.status_code, 403)
+            patch_request.assert_not_called()
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+
     def test_multi_sibling_admission_and_custom_password(self):
         posted_students = []
 
@@ -1380,6 +1837,78 @@ class AcademyApiTests(unittest.TestCase):
             teacher_students = self.client.get("/api/students").get_json()
         self.assertNotIn("password", teacher_students[0])
 
+    def test_parent_plaintext_password_lazily_migrates_and_migrated_login_works(self):
+        key = app.Fernet.generate_key().decode("ascii")
+        student = {"id": "student-1", "password": "K7M4-P9X2", "is_active": True}
+        family = {
+            "id": "family-1",
+            "guardian_phone": "03001112233",
+            "guardian_name": "Test Family",
+            "password": "K7M4-P9X2",
+            "custom_monthly_fee": 0,
+            "students": [student],
+        }
+        schema_state = {
+            "families": {"available": None, "checked_at": 0.0},
+            "students": {"available": None, "checked_at": 0.0},
+        }
+        with patch.object(app, "PASSWORD_ENC_KEY", key), \
+             patch.object(app, "_password_schema_state", schema_state), \
+             patch.object(app.requests, "get", return_value=response([family])), \
+             patch.object(app.requests, "patch", return_value=response([])) as patch_request:
+            login = self.client.post("/api/parent/login", json={
+                "phone": "03001112233", "password": "k7m4-p9x2",
+            })
+
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(patch_request.call_count, 2)
+        self.assertEqual(family["password"], "")
+        self.assertEqual(student["password"], "")
+        self.assertTrue(app.check_password_hash(family["password_hash"], "K7M4-P9X2"))
+        self.assertEqual(app.Fernet(key.encode()).decrypt(family["password_encrypted"].encode()).decode(), "K7M4-P9X2")
+
+        with patch.object(app, "PASSWORD_ENC_KEY", key), \
+             patch.object(app.requests, "get", return_value=response([family])):
+            wrong = self.client.post("/api/parent/login", json={
+                "phone": "03001112233", "password": "WRONG-PASSWORD",
+            })
+        self.assertEqual(wrong.status_code, 401)
+
+        with patch.object(app, "PASSWORD_ENC_KEY", key), \
+             patch.object(app, "load_push_subscriptions", return_value=[]), \
+             patch.object(app, "load_parent_activity", return_value={}), \
+             patch.object(app.requests, "get", return_value=response([family])):
+            admin_view = self.client.get("/api/families").get_json()[0]
+        self.assertEqual(admin_view["password"], "K7M4-P9X2")
+        self.assertNotIn("password_hash", admin_view)
+        self.assertNotIn("password_encrypted", admin_view)
+
+    def test_password_migration_falls_back_when_columns_are_not_installed(self):
+        record = {"id": "family-1", "password": "OLD-PASSWORD"}
+        schema_state = {
+            "families": {"available": None, "checked_at": 0.0},
+            "students": {"available": None, "checked_at": 0.0},
+        }
+        missing_columns = response({}, ok=False, status_code=400)
+        missing_columns.text = "Could not find password_hash column in schema cache"
+        with patch.object(app, "PASSWORD_ENC_KEY", app.Fernet.generate_key().decode("ascii")), \
+             patch.object(app, "_password_schema_state", schema_state), \
+             patch.object(app.requests, "patch", return_value=missing_columns):
+            migrated = app._migrate_password_record("families", record)
+        self.assertFalse(migrated)
+        self.assertEqual(record["password"], "OLD-PASSWORD")
+        self.assertNotIn("password_hash", record)
+
+    def test_whatsapp_unconfigured_log_never_contains_password(self):
+        secret = "THIS-MUST-NOT-APPEAR"
+        with patch.object(app.os, "getenv", return_value=""), \
+             self.assertLogs(level="INFO") as captured:
+            app.send_whatsapp("03001112233", secret, family_id="family-1")
+        output = "\n".join(captured.output)
+        self.assertIn("WhatsApp not configured, message not sent", output)
+        self.assertIn("family-1", output)
+        self.assertNotIn(secret, output)
+
     def test_staff_login_rate_limiting_and_csrf_headers_never_logout_live_sessions(self):
         app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
         app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = True
@@ -1430,6 +1959,55 @@ class AcademyApiTests(unittest.TestCase):
             app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = False
             app._login_attempts.clear()
 
+    def test_rate_limiter_ignores_spoofed_forwarded_ip_and_scopes_parent_phone(self):
+        app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = True
+        app._login_attempts.clear()
+        try:
+            with patch.object(app, "ADMIN_PASSWORD", "ADMIN-TEST-PASSWORD"):
+                for index in range(15):
+                    result = self.client.post(
+                        "/login",
+                        data={"role": "admin", "password": "wrong"},
+                        headers={"X-Forwarded-For": f"198.51.100.{index + 1}"},
+                    )
+                    self.assertEqual(result.status_code, 401)
+                blocked = self.client.post(
+                    "/login",
+                    data={"role": "admin", "password": "wrong"},
+                    headers={"X-Forwarded-For": "203.0.113.99"},
+                )
+                self.assertEqual(blocked.status_code, 429)
+
+            app._login_attempts.clear()
+            with patch.object(app.requests, "get", return_value=response([])):
+                for index in range(15):
+                    result = self.client.post(
+                        "/api/parent/login",
+                        json={"phone": "03001112233", "password": "wrong"},
+                        headers={"X-Forwarded-For": f"192.0.2.{index + 1}"},
+                    )
+                    self.assertEqual(result.status_code, 401)
+                different_parent = self.client.post(
+                    "/api/parent/login",
+                    json={"phone": "03004445566", "password": "wrong"},
+                    headers={"X-Forwarded-For": "203.0.113.88"},
+                )
+            self.assertEqual(different_parent.status_code, 401)
+            parent_keys = [key for key in app._login_attempts if key.startswith("parent:")]
+            self.assertEqual(len(parent_keys), 2)
+
+            stale_key = "parent:127.0.0.1:stale"
+            app._login_attempts[stale_key] = [app.time.time() - 301]
+            with patch.object(app.requests, "get", return_value=response([])):
+                self.client.post(
+                    "/api/parent/login",
+                    json={"phone": "03004445566", "password": "wrong"},
+                )
+            self.assertNotIn(stale_key, app._login_attempts)
+        finally:
+            app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = False
+            app._login_attempts.clear()
+
     def test_fast_push_subscribe_and_embedded_vapid_and_popup_for_unsubscribed_parents(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
@@ -1461,7 +2039,7 @@ class AcademyApiTests(unittest.TestCase):
                         "/api/parent/push/subscribe",
                         json={
                             "family_id": "fam-fast-1",
-                            "subscription": {"endpoint": "https://push.example/fast-1", "keys": {"p256dh": "k1", "auth": "a1"}},
+                            "subscription": {"endpoint": "https://push.example/fast-1", "keys": dict(VALID_PUSH_KEYS)},
                         },
                     )
                 self.assertEqual(sub_res.status_code, 201)

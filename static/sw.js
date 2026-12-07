@@ -1,8 +1,9 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
-const STATIC_CACHE_NAME = "pems-static-v5";
-const PARENT_CACHE_NAME = "pems-parent-v5";
-const TEACHER_CACHE_NAME = "pems-teacher-v5";
-const ADMIN_CACHE_NAME = "pems-admin-v5";
+const STATIC_ASSET_VERSION = "20261207-1";
+const STATIC_CACHE_NAME = "pems-static-v6";
+const PARENT_CACHE_NAME = "pems-parent-v6";
+const TEACHER_CACHE_NAME = "pems-teacher-v6";
+const ADMIN_CACHE_NAME = "pems-admin-v6";
 const ALL_ACTIVE_CACHES = new Set([
   STATIC_CACHE_NAME,
   PARENT_CACHE_NAME,
@@ -11,19 +12,19 @@ const ALL_ACTIVE_CACHES = new Set([
 ]);
 
 const REQUIRED_PRECACHE_URLS = [
-  "/static/pems-theme.css",
-  "/static/icon-192.png",
-  "/static/favicon.png",
-  "/static/manifest.json"
+  `/static/pems-theme.css?v=${STATIC_ASSET_VERSION}`,
+  `/static/icon-192.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/favicon.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/manifest.json?v=${STATIC_ASSET_VERSION}`
 ];
 
 const BACKGROUND_WARM_URLS = [
-  "/static/icon-512.png",
-  "/static/icon-192-maskable.png",
-  "/static/icon-512-maskable.png",
-  "/static/apple-touch-icon.png",
-  "/static/manifest-teacher.json",
-  "/static/manifest-admin.json"
+  `/static/icon-512.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/icon-192-maskable.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/icon-512-maskable.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/apple-touch-icon.png?v=${STATIC_ASSET_VERSION}`,
+  `/static/manifest-teacher.json?v=${STATIC_ASSET_VERSION}`,
+  `/static/manifest-admin.json?v=${STATIC_ASSET_VERSION}`
 ];
 
 function roleCacheForPath(pathname) {
@@ -56,7 +57,7 @@ function buildOfflineFallbackResponse(pathname) {
 </head>
 <body>
   <div class="card">
-    <img src="/static/icon-192.png" alt="PEMS Academy">
+    <img src="/static/icon-192.png?v=${STATIC_ASSET_VERSION}" alt="PEMS Academy">
     <h1>You're Offline</h1>
     <p>PEMS Academy ${roleLabel} needs an internet connection to load right now. Reconnect to Wi-Fi or mobile data and tap Retry.</p>
     <button onclick="window.location.reload()">Retry</button>
@@ -163,7 +164,8 @@ self.addEventListener("fetch", (event) => {
       fetch(request, { cache: "no-store" })
         .then((response) => {
           // Only cache direct, non-redirected 200 responses into their own role cache
-          if (roleCache && response && response.ok && !response.redirected) {
+          if (roleCache && response && response.ok && !response.redirected
+            && response.headers.get("X-Pems-Offline-Shell") === "public") {
             const clone = response.clone();
             caches.open(roleCache).then((cache) => cache.put(navKey, clone)).catch(() => {});
           }

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PEMS ACADEMY — Teacher Portal</title>
   <!-- Teacher PWA Support -->
-  <link rel="manifest" href="/static/manifest-teacher.json">
-  <link rel="icon" type="image/png" href="/static/favicon.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest-teacher.json?v={{ asset_version }}">
+  <link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset_version }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v={{ asset_version }}">
   <meta name="theme-color" content="#4f5470">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="/static/pems-theme.css">
+  <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 520px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
@@ -30,6 +30,7 @@
     }
     .cta-teacher-install { animation: teacherFloatGlow 2.4s ease-in-out infinite; }
   </style>
+  <script src="/static/teacher-offline-queue.js?v={{ asset_version }}"></script>
 </head>
 <body class="text-slate-800">
 
@@ -37,13 +38,14 @@
 
     <!-- OFFLINE STATUS BANNER -->
     <div id="teacher-offline-banner" class="hidden bg-amber-100 border-b border-amber-200 text-amber-900 px-4 py-1.5 text-[11px] font-bold text-center">
-      <i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — reconnect to save attendance or marks
+      <div class="flex items-center justify-center gap-1"><i class="fa-solid fa-wifi opacity-70"></i><span id="teacher-offline-status">Offline — reconnect to sync attendance</span><a id="teacher-offline-login-link" href="/login?role=teacher" class="hidden underline">Sign in</a></div>
+      <div id="teacher-offline-failed" class="hidden mt-1 text-left font-medium"></div>
     </div>
 
     <!-- TOP HEADER -->
     <header class="bg-white border-b border-slate-200 px-5 py-3 sticky top-0 z-20 flex justify-between items-center shadow-sm" style="padding-top: max(0.75rem, env(safe-area-inset-top));">
       <div class="flex items-center space-x-2.5">
-        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-9 h-9 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
+        <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-9 h-9 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
         <div>
           <h1 class="text-sm font-black text-slate-900 tracking-tight">PEMS ACADEMY</h1>
           <p class="text-[10px] text-slate-400 font-semibold uppercase">Teacher Multi-Hall Portal</p>
@@ -69,7 +71,7 @@
     <!-- INSTALL TEACHER APP BANNER (Auto-shows in browser, hides once installed) -->
     <div id="teacher-install-banner" class="hidden mx-4 mt-3 bg-emerald-600 text-white rounded-2xl p-3 shadow-md flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
-        <img src="/static/icon-192.png" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
+        <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS" class="w-9 h-9 rounded-xl bg-[#f8f1e1] shrink-0 shadow-sm">
         <div class="min-w-0">
           <p class="text-xs font-extrabold leading-tight">Install PEMS Teacher App</p>
           <p class="text-[11px] text-emerald-100 leading-snug">Quick 1-tap access from your phone home screen.</p>
@@ -520,12 +522,14 @@
         }
         if (cRes.ok) {
           const cData = await cRes.json();
-          if (Array.isArray(cData.classes) && cData.classes.length) {
+          if (Array.isArray(cData.classes)) {
             teacherClassesList = cData.classes;
             const quizCls = document.getElementById("t-quiz-class");
             if (quizCls) {
               const prev = quizCls.value;
-              quizCls.innerHTML = teacherClassesList.map(c => `<option value="${escapeTeacherHtml(c)}">${escapeTeacherHtml(c)}</option>`).join("");
+              quizCls.innerHTML = teacherClassesList.length
+                ? teacherClassesList.map(c => `<option value="${escapeTeacherHtml(c)}">${escapeTeacherHtml(c)}</option>`).join("")
+                : `<option value="">No assigned classes</option>`;
               if (teacherClassesList.includes(prev)) quizCls.value = prev;
             }
           }
@@ -802,56 +806,106 @@
 
     // LIVE ATTENDANCE LOGIC (with persistent offline queue so taps are never lost on flaky internet)
     const pendingTeacherStatuses = new Map();
-    const TEACHER_OFFLINE_ATT_QUEUE_KEY = "pems_teacher_offline_att_queue";
+    const teacherOfflineQueueStore = window.PemsTeacherOfflineQueue.create({
+      getItem: key => window.localStorage.getItem(key),
+      setItem: (key, value) => window.localStorage.setItem(key, value),
+      removeItem: key => window.localStorage.removeItem(key),
+    });
     let teacherPendingDate = "";
     let teacherSaveSeq = 0;
     let teacherLoadSeq = 0;
     let teacherLastSaveCompletedAt = 0;
     let teacherAttendanceWriteQueue = Promise.resolve();
     let teacherFlushingOfflineQueue = false;
+    let teacherOfflineSyncNotice = "";
+    let teacherOfflineRetryDelay = 1000;
+    let teacherOfflineRetryTimer = null;
 
     function _readTeacherOfflineQueue() {
-      try {
-        const raw = localStorage.getItem(TEACHER_OFFLINE_ATT_QUEUE_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
-      } catch (_) {
-        return [];
-      }
+      return teacherOfflineQueueStore.read();
     }
 
     function _writeTeacherOfflineQueue(items) {
-      try {
-        if (!items || !items.length) {
-          localStorage.removeItem(TEACHER_OFFLINE_ATT_QUEUE_KEY);
-        } else {
-          localStorage.setItem(TEACHER_OFFLINE_ATT_QUEUE_KEY, JSON.stringify(items.slice(-50)));
-        }
-      } catch (_) {}
+      const saved = teacherOfflineQueueStore.write(items);
+      if (!saved) teacherOfflineSyncNotice = "Phone storage is unavailable. Attendance is not saved offline.";
       updateTeacherOfflineBannerUI();
+      return saved;
     }
 
     function _enqueueTeacherOfflineWrite(selectedDate, payload) {
-      const q = _readTeacherOfflineQueue();
-      q.push({ selectedDate, payload, ts: Date.now() });
-      _writeTeacherOfflineQueue(q);
+      const result = teacherOfflineQueueStore.enqueue(selectedDate, payload);
+      if (!result.ok) {
+        teacherOfflineSyncNotice = result.reason === "queue_full"
+          ? "Offline queue is full (500 updates). Reconnect and sync before making more changes."
+          : "Phone storage is unavailable. Attendance is not saved offline.";
+      } else if (result.duplicate) {
+        teacherOfflineSyncNotice = "This attendance update is already waiting to sync.";
+      }
+      updateTeacherOfflineBannerUI();
+      return result;
+    }
+
+    function renderTeacherOfflineFailures() {
+      const container = document.getElementById("teacher-offline-failed");
+      if (!container) return 0;
+      const failed = teacherOfflineQueueStore.readFailed();
+      container.replaceChildren();
+      if (!failed.length) {
+        container.classList.add("hidden");
+        return 0;
+      }
+      container.classList.remove("hidden");
+      failed.forEach(item => {
+        const row = document.createElement("div");
+        row.className = "flex items-start justify-between gap-2 border-t border-amber-200 py-1";
+        const message = document.createElement("span");
+        const recordCount = item.payload?.records?.length || 1;
+        message.textContent = `${item.selectedDate || "Attendance"}: ${recordCount} record(s) not sent — ${item.reason || "Rejected by server."}`;
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "shrink-0 underline";
+        dismiss.textContent = "Dismiss";
+        dismiss.addEventListener("click", () => {
+          teacherOfflineQueueStore.dismissFailed(item.requestId);
+          updateTeacherOfflineBannerUI();
+        });
+        row.append(message, dismiss);
+        container.appendChild(row);
+      });
+      return failed.length;
     }
 
     function updateTeacherOfflineBannerUI() {
       const banner = document.getElementById("teacher-offline-banner");
       if (!banner) return;
-      const queuedCount = _readTeacherOfflineQueue().length;
+      const status = document.getElementById("teacher-offline-status");
+      const loginLink = document.getElementById("teacher-offline-login-link");
+      const queued = _readTeacherOfflineQueue();
+      const queuedCount = queued.reduce((total, item) => total + (item.payload?.records?.length || 1), 0);
+      const failedCount = renderTeacherOfflineFailures();
+      let message = teacherOfflineSyncNotice;
       if (!navigator.onLine) {
-        banner.innerHTML = queuedCount > 0
-          ? `<i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — ${queuedCount} attendance update(s) saved on phone, will auto-sync when online`
-          : `<i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — attendance taps will save on phone and sync when online`;
-        banner.classList.remove("hidden");
-      } else if (queuedCount > 0) {
-        banner.innerHTML = `<i class="fa-solid fa-rotate fa-spin mr-1"></i> Syncing ${queuedCount} saved attendance update(s)...`;
-        banner.classList.remove("hidden");
-      } else {
-        banner.classList.add("hidden");
+        message = queuedCount
+          ? `${queuedCount} attendance records waiting to sync — offline`
+          : (message || "Offline — attendance changes will be saved on this phone.");
+      } else if (!message && queuedCount > 0) {
+        message = `${queuedCount} attendance records waiting to sync`;
+      } else if (!message && failedCount > 0) {
+        message = `${failedCount} attendance update(s) need attention`;
       }
+      if (status) status.textContent = message;
+      if (loginLink) loginLink.classList.toggle("hidden", !message.toLowerCase().includes("session expired"));
+      banner.classList.toggle("hidden", !message && !queuedCount && !failedCount);
+    }
+
+    function scheduleTeacherOfflineRetry() {
+      if (teacherOfflineRetryTimer || !navigator.onLine) return;
+      const delay = teacherOfflineRetryDelay;
+      teacherOfflineRetryDelay = Math.min(teacherOfflineRetryDelay * 2, 60000);
+      teacherOfflineRetryTimer = setTimeout(() => {
+        teacherOfflineRetryTimer = null;
+        flushTeacherOfflineAttendanceQueue();
+      }, delay);
     }
 
     async function flushTeacherOfflineAttendanceQueue() {
@@ -860,8 +914,9 @@
       if (!q.length) return false;
       teacherFlushingOfflineQueue = true;
       updateTeacherOfflineBannerUI();
-      const remaining = [];
+      let remaining = [];
       let syncedAny = false;
+      let retryNeeded = false;
       try {
         for (let i = 0; i < q.length; i++) {
           const item = q[i];
@@ -870,45 +925,73 @@
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "same-origin",
-              body: JSON.stringify(item.payload)
+              body: JSON.stringify({ ...item.payload, request_id: item.requestId || item.payload?.request_id })
             });
-            if (res.ok) {
+            const contentType = res.headers.get("content-type") || "";
+            const category = teacherOfflineQueueStore.classifyResponse(res.status, res.redirected, contentType);
+            if (category === "success") {
               syncedAny = true;
               teacherLastSaveCompletedAt = Date.now();
-            } else if (res.status >= 500 || res.status === 429 || res.status === 401) {
+              teacherOfflineSyncNotice = "";
+            } else if (category === "auth") {
               remaining.push(...q.slice(i));
+              teacherOfflineSyncNotice = "Session expired — attendance queue is kept. Sign in to sync it.";
               break;
+            } else if (category === "retry") {
+              remaining.push(...q.slice(i));
+              retryNeeded = true;
+              break;
+            } else {
+              const errorData = await res.json().catch(() => ({}));
+              if (!teacherOfflineQueueStore.fail(item, errorData.error || `Server rejected this update (${res.status}).`)) {
+                remaining.push(...q.slice(i));
+                teacherOfflineSyncNotice = "Phone storage is unavailable. Failed attendance details could not be saved.";
+                break;
+              }
             }
           } catch (_) {
             remaining.push(...q.slice(i));
+            retryNeeded = true;
             break;
           }
         }
       } finally {
         teacherFlushingOfflineQueue = false;
-        _writeTeacherOfflineQueue(remaining);
+        if (!_writeTeacherOfflineQueue(remaining)) teacherOfflineSyncNotice = "Phone storage is unavailable. Attendance queue could not be updated.";
+        if (syncedAny && !retryNeeded) teacherOfflineRetryDelay = 1000;
+        if (retryNeeded) scheduleTeacherOfflineRetry();
       }
       return syncedAny;
     }
 
     function queueTeacherAttendanceWrite(selectedDate, payload) {
       teacherAttendanceWriteQueue = teacherAttendanceWriteQueue.catch(() => {}).then(async () => {
+        const requestPayload = {
+          ...payload,
+          request_id: payload.request_id || (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`),
+        };
         if (!navigator.onLine) {
-          _enqueueTeacherOfflineWrite(selectedDate, payload);
-          return { ok: true, queued: true };
+          const queued = _enqueueTeacherOfflineWrite(selectedDate, requestPayload);
+          return queued.ok ? { ok: true, queued: true } : { ok: false, error: teacherOfflineSyncNotice };
         }
         try {
           const res = await fetch(`/api/attendance?date=${encodeURIComponent(selectedDate)}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "same-origin",
-            body: JSON.stringify(payload)
+            body: JSON.stringify(requestPayload)
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            if (res.status >= 500) {
-              _enqueueTeacherOfflineWrite(selectedDate, payload);
-              return { ok: true, queued: true };
+            const category = teacherOfflineQueueStore.classifyResponse(res.status, res.redirected, res.headers.get("content-type") || "");
+            if (category === "auth" || category === "retry") {
+              const queued = _enqueueTeacherOfflineWrite(selectedDate, requestPayload);
+              if (category === "auth") teacherOfflineSyncNotice = "Session expired — attendance queue is kept. Sign in to sync it.";
+              else scheduleTeacherOfflineRetry();
+              updateTeacherOfflineBannerUI();
+              return queued.ok
+                ? { ok: true, queued: true, sessionExpired: category === "auth" }
+                : { ok: false, error: teacherOfflineSyncNotice };
             }
             throw new Error(data.error || "Could not save attendance.");
           }
@@ -917,8 +1000,9 @@
         } catch (err) {
           // Network failure or offline drop -> preserve in persistent queue instead of losing taps
           if (!navigator.onLine || err instanceof TypeError) {
-            _enqueueTeacherOfflineWrite(selectedDate, payload);
-            return { ok: true, queued: true };
+            const queued = _enqueueTeacherOfflineWrite(selectedDate, requestPayload);
+            scheduleTeacherOfflineRetry();
+            return queued.ok ? { ok: true, queued: true } : { ok: false, error: teacherOfflineSyncNotice };
           }
           throw err;
         }
@@ -1200,11 +1284,12 @@
       // Persist edits for staff while keeping them unpublished to parents until Save Attendance.
       const selectedDate = getTeacherAttendanceDate();
       try {
-        await queueTeacherAttendanceWrite(selectedDate, {
+        const result = await queueTeacherAttendanceWrite(selectedDate, {
           records: [{ student_id: studentId, status: newStatus }],
           marked_by: teacherName,
           draft: true
         });
+        if (result && result.ok === false) throw new Error(result.error || "Attendance could not be saved on this phone.");
         const cur = pendingTeacherStatuses.get(studentId);
         if (cur && cur.seq === seq) {
           pendingTeacherStatuses.delete(studentId);
@@ -1231,11 +1316,15 @@
         records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),
         marked_by: teacherName,
         draft: true
-      }).then(() => {
+      }).then(result => {
+        if (result && result.ok === false) throw new Error(result.error || "Attendance could not be saved on this phone.");
         for (const [sid, entry] of pendingTeacherStatuses.entries()) {
           if (entry.seq === batchSeq) pendingTeacherStatuses.delete(sid);
         }
-      }).catch(err => console.error("Failed saving attendance draft", err));
+      }).catch(err => {
+        console.error("Failed saving attendance draft", err);
+        alert(err.message || "Attendance could not be saved.");
+      });
     }
 
     async function saveTeacherAttendance() {
@@ -1253,11 +1342,14 @@
 
       try {
         const res = await queueTeacherAttendanceWrite(selectedDate, payload);
+        if (res && res.ok === false) throw new Error(res.error || "Attendance could not be saved on this phone.");
         for (const [sid, entry] of pendingTeacherStatuses.entries()) {
           if (entry.seq <= batchSeq) pendingTeacherStatuses.delete(sid);
         }
         if (res && res.queued) {
-          alert(`Offline — attendance for ${selectedDate} is saved on this phone and will auto-sync as soon as internet returns.`);
+          alert(res.sessionExpired
+            ? `Session expired — attendance for ${selectedDate} is saved on this phone. Sign in again to sync it.`
+            : `Offline — attendance for ${selectedDate} is saved on this phone and will auto-sync as soon as internet returns.`);
           return;
         }
         await loadTeacherAttendance(true);

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>PEMS ACADEMY — Management Dashboard</title>
   <!-- Admin PWA Support -->
-  <link rel="manifest" href="/static/manifest-admin.json">
-  <link rel="icon" type="image/png" href="/static/favicon.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest-admin.json?v={{ asset_version }}">
+  <link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset_version }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v={{ asset_version }}">
   <meta name="theme-color" content="#4f5470">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="stylesheet" href="/static/pems-theme.css">
+  <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
     body { background-color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
     .tab-btn.active { border-bottom: 3px solid #2563eb; color: #1d4ed8; font-weight: 600; }
@@ -38,7 +38,7 @@
   <header class="md:hidden bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm" style="padding-top: env(safe-area-inset-top);">
     <div class="px-3 flex justify-between items-center py-2 gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-8 h-8 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
+        <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-8 h-8 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
         <h1 class="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap truncate">PEMS ACADEMY</h1>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
@@ -56,7 +56,7 @@
     <aside class="hidden md:flex flex-col w-60 shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen z-20">
       <!-- Brand Header -->
       <div class="p-4 border-b border-slate-100 flex items-center gap-2.5">
-        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-9 h-9 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
+        <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-9 h-9 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
         <div class="min-w-0">
           <h1 class="text-sm font-black text-slate-900 tracking-tight leading-tight">PEMS ACADEMY</h1>
           <p class="text-[10px] font-semibold text-slate-500 truncate">Management Dashboard</p>
@@ -1090,6 +1090,12 @@
         <div>
           <label class="block text-[10px] font-bold text-slate-600 mb-1.5">Assigned Halls</label>
           <div id="t-halls-picker" class="flex flex-wrap gap-2 text-xs"></div>
+        </div>
+
+        <div>
+          <label class="block text-[10px] font-bold text-slate-600 mb-1.5">Classes this teacher can manage (quizzes and marks)</label>
+          <div id="t-classes-picker" class="flex flex-wrap gap-2 text-xs"></div>
+          <p class="text-[10px] text-slate-400 mt-1">Leave all unchecked to allow every class in the assigned halls.</p>
         </div>
 
         <!-- Subjects Taught Picker -->
@@ -2722,6 +2728,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             family_id: familyId,
+            request_id: window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
             student_id: studentId || null,
             is_paid: desiredPaid,
             payment_method: paymentMethod,
@@ -4465,6 +4472,7 @@
           currentClassesList = data.classes;
           syncAllClassDropdowns();
           renderClassesManagerList();
+          renderTeacherClassesPicker();
         }
       } catch (e) {}
     }
@@ -4703,6 +4711,7 @@
     let currentTeachersList = [];
     const DEFAULT_TEACHER_SUBJECTS = ["Math", "Physics", "Chemistry", "Biology", "Computer", "English", "Urdu", "Islamiat", "Pak Studies", "General Science", "All Primary"];
     let selectedTeacherSubjects = new Set();
+    let selectedTeacherClasses = new Set();
 
     async function loadTeachersTab() {
       const grid = document.getElementById("teachers-grid");
@@ -4771,6 +4780,8 @@
       }
 
       renderTeacherHallsPicker(existing ? existing.halls : ["ALL"]);
+      selectedTeacherClasses = new Set(existing ? (existing.classes || []) : []);
+      renderTeacherClassesPicker();
       selectedTeacherSubjects = new Set(existing ? (existing.subjects || []) : []);
       renderTeacherSubjectsPicker();
       openModal("modal-teacher");
@@ -4835,6 +4846,21 @@
       }).join("");
     }
 
+    function renderTeacherClassesPicker() {
+      const wrap = document.getElementById("t-classes-picker");
+      if (!wrap) return;
+      if (!currentClassesList.length) {
+        wrap.innerHTML = `<span class="text-[10px] text-slate-400">No classes configured.</span>`;
+        return;
+      }
+      wrap.innerHTML = currentClassesList.map(classLevel => `
+        <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold cursor-pointer">
+          <input type="checkbox" name="t-class-item" value="${escapeHtml(classLevel)}" ${selectedTeacherClasses.has(classLevel) ? "checked" : ""} class="accent-blue-600">
+          <span>${escapeHtml(classLevel)}</span>
+        </label>
+      `).join("");
+    }
+
     function toggleTeacherSubject(sub) {
       if (selectedTeacherSubjects.has(sub)) selectedTeacherSubjects.delete(sub);
       else selectedTeacherSubjects.add(sub);
@@ -4861,6 +4887,7 @@
         name: document.getElementById("t-name").value.trim(),
         phone: document.getElementById("t-phone").value.trim(),
         halls: halls.length ? halls : ["ALL"],
+        classes: Array.from(document.querySelectorAll('input[name="t-class-item"]:checked')).map(cb => cb.value),
         subjects: Array.from(selectedTeacherSubjects)
       };
       const pwVal = document.getElementById("t-password").value.trim();
