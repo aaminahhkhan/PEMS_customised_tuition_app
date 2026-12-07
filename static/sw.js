@@ -1,9 +1,9 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
 const STATIC_ASSET_VERSION = "20261207-1";
-const STATIC_CACHE_NAME = "pems-static-v6";
-const PARENT_CACHE_NAME = "pems-parent-v6";
-const TEACHER_CACHE_NAME = "pems-teacher-v6";
-const ADMIN_CACHE_NAME = "pems-admin-v6";
+const STATIC_CACHE_NAME = "pems-static-v7";
+const PARENT_CACHE_NAME = "pems-parent-v7";
+const TEACHER_CACHE_NAME = "pems-teacher-v7";
+const ADMIN_CACHE_NAME = "pems-admin-v7";
 const ALL_ACTIVE_CACHES = new Set([
   STATIC_CACHE_NAME,
   PARENT_CACHE_NAME,
@@ -235,24 +235,55 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 self.addEventListener("pushsubscriptionchange", (event) => {
-  const appKey = event.oldSubscription && event.oldSubscription.options
-    ? event.oldSubscription.options.applicationServerKey
-    : null;
-  if (!appKey) return;
-  event.waitUntil(
-    self.registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: appKey,
-    }).then((newSub) => {
+  event.waitUntil((async () => {
+    try {
+      let appKey = event.oldSubscription && event.oldSubscription.options
+        ? event.oldSubscription.options.applicationServerKey
+        : null;
+      if (!appKey) {
+        const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
+        if (keyRes.ok) {
+          const keyData = await keyRes.json().catch(() => ({}));
+          if (keyData.public_key) {
+            appKey = urlBase64ToUint8Array(keyData.public_key);
+          }
+        }
+      }
+      if (!appKey) return;
+
+      const newSub = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appKey,
+      });
       if (!newSub) return;
+
       const subJson = newSub.toJSON ? newSub.toJSON() : newSub;
-      return fetch("/api/parent/push/subscribe", {
+      const parentRes = await fetch("/api/parent/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({ subscription: subJson }),
-      }).catch(() => {});
-    }).catch(() => {})
-  );
+      });
+      if (parentRes.status === 401 || parentRes.status === 403) {
+        await fetch("/api/teacher/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ subscription: subJson }),
+        }).catch(() => {});
+      }
+    } catch (_) {}
+  })());
 });

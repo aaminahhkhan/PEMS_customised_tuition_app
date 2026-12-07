@@ -1427,19 +1427,27 @@
           document.getElementById("push-optin-banner")?.classList.add("hidden");
           document.getElementById("modal-push-nudge")?.classList.add("hidden");
           document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
-          // Immediately send a welcome test push in the background so parent sees it pop up outside right away!
+          let testDelivered = false;
           try {
             const sub = lastSyncedParentPushSub;
             if (sub) {
-              fetch("/api/parent/push/test-self", {
+              const testRes = await _fetchWithTimeout("/api/parent/push/test-self", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "same-origin",
                 body: JSON.stringify({ subscription: sub.toJSON(), url: "/parent" }),
-              }).catch(() => {});
+              }, 8000);
+              const testData = testRes.ok ? await testRes.json().catch(() => ({})) : {};
+              testDelivered = Boolean(testRes.ok && (testData.sent || testData.success));
             }
-          } catch (_) {}
-          alert("Notifications enabled! Ab aapko zaroori academy updates milenge.");
+          } catch (_) {
+            testDelivered = false;
+          }
+          if (testDelivered) {
+            alert("Notifications enabled! Test alert phone par bhej diya gaya hai.");
+          } else {
+            alert("Notifications saved! Agar test alert phone par nazar na aaye to Chrome aur Phone ki notification settings check karein.");
+          }
         } else {
           // Save to database failed -> keep banners visible so parent can retry!
           alert("Notifications save nahi ho sakin. Internet check karke dobara Enable dabain.");

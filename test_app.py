@@ -2338,6 +2338,34 @@ class AcademyApiTests(unittest.TestCase):
         self.assertEqual(data[0]["password"], "K7M4-P9X2")
         self.assertEqual([(tbl, row["id"]) for tbl, row in queued], [("families", "fam-bg-1"), ("students", "stu-bg-1")])
 
+    def test_push_reliability_24h_ttl_no_split_brain_and_sw_dual_role_renewal(self):
+        sub_info = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": dict(VALID_PUSH_KEYS)}
+        with patch.object(app, "webpush") as mock_webpush, \
+             patch.object(app, "VAPID_PRIVATE_KEY", "priv-key"), \
+             patch.object(app, "VAPID_EMAIL", "mailto:test@example.com"):
+            status, endpoint, err = app._deliver_single_push(sub_info, '{"title":"Test"}')
+        self.assertEqual(status, "sent")
+        self.assertEqual(endpoint, sub_info["endpoint"])
+        self.assertIsNone(err)
+        self.assertEqual(mock_webpush.call_args.kwargs.get("ttl"), 86400)
+
+        with patch.object(app, "_push_table_available", return_value=True), \
+             patch.object(app, "_sb_post", return_value=response({"error": "db down"}, ok=False, status_code=500)) as post_mock, \
+             patch.object(app, "supabase_kv_set", side_effect=AssertionError("Must not downgrade to legacy KV when table is available")):
+            saved = app.upsert_push_subscription("fam-split-check", sub_info)
+        self.assertFalse(saved)
+        self.assertEqual(post_mock.call_count, 2)
+
+        sw_text = (Path(__file__).resolve().parent / "static" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("pushsubscriptionchange", sw_text)
+        sw_renewal = sw_text.split("pushsubscriptionchange", 1)[1]
+        self.assertIn("/api/parent/push/public-key", sw_renewal)
+        self.assertIn("/api/parent/push/subscribe", sw_renewal)
+        self.assertIn("/api/teacher/push/subscribe", sw_renewal)
+
+        parent_html = (Path(__file__).resolve().parent / "templates" / "parent_portal.html").read_text(encoding="utf-8")
+        self.assertIn('await _fetchWithTimeout("/api/parent/push/test-self"', parent_html)
+
 
 if __name__ == "__main__":
     unittest.main()

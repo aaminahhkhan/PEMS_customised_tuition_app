@@ -5590,26 +5590,30 @@ def upsert_push_subscription(family_id, subscription):
     keys = subscription.get("keys") or {}
     now_iso = datetime.now(timezone.utc).isoformat()
     if _push_table_available():
-        try:
-            upsert_headers = {**get_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}
-            r = _sb_post(
-                f"{SUPABASE_URL}/rest/v1/push_subscriptions",
-                headers=upsert_headers,
-                params={"on_conflict": "endpoint"},
-                json={
-                    "family_id": family_id,
-                    "endpoint": endpoint,
-                    "p256dh": keys.get("p256dh", ""),
-                    "auth": keys.get("auth", ""),
-                    "subscription": subscription,
-                    "updated_at": now_iso,
-                },
-                timeout=8,
-            )
-            if r.ok:
-                return True
-        except Exception:
-            logging.exception("Failed upserting into push_subscriptions table; using legacy fallback")
+        upsert_headers = {**get_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}
+        payload = {
+            "family_id": family_id,
+            "endpoint": endpoint,
+            "p256dh": keys.get("p256dh", ""),
+            "auth": keys.get("auth", ""),
+            "subscription": subscription,
+            "updated_at": now_iso,
+        }
+        for attempt in range(2):
+            try:
+                r = _sb_post(
+                    f"{SUPABASE_URL}/rest/v1/push_subscriptions",
+                    headers=upsert_headers,
+                    params={"on_conflict": "endpoint"},
+                    json=payload,
+                    timeout=8,
+                )
+                if r.ok:
+                    return True
+                logging.warning("push_subscriptions upsert attempt %d failed (HTTP %s).", attempt + 1, r.status_code)
+            except Exception:
+                logging.exception("Failed upserting into push_subscriptions table (attempt %d)", attempt + 1)
+        return False
 
     with _push_subs_lock:
         subs = _load_legacy_push_subscriptions()
@@ -5686,7 +5690,7 @@ def _deliver_single_push(sub_info, payload):
             data=payload,
             vapid_private_key=VAPID_PRIVATE_KEY,
             vapid_claims={"sub": VAPID_EMAIL},
-            ttl=3600,
+            ttl=86400,
             headers={"Urgency": "high"},
             timeout=10,
         )
@@ -5725,7 +5729,7 @@ def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", p
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": ["VAPID keys not configured on server."]}
     subs = preloaded_subs if preloaded_subs is not None else load_push_subscriptions()
-    family_subs = [s for s in subs if s.get("family_id") == family_id]
+    family_subs = [s for s in subs if str(s.get("family_id") or "") == str(family_id or "")]
     if not family_subs:
         return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": [], "results": []}
 
@@ -5883,7 +5887,7 @@ def push_test_self():
             data=payload,
             vapid_private_key=VAPID_PRIVATE_KEY,
             vapid_claims={"sub": VAPID_EMAIL},
-            ttl=3600,
+            ttl=86400,
             headers={"Urgency": "high"},
             timeout=10,
         )
