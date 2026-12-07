@@ -31,67 +31,95 @@
     <i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — reconnect to load or save live academy data
   </div>
 
-  <!-- TOP APP BAR (Clean & Minimal) -->
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-    <div class="max-w-7xl mx-auto px-3 sm:px-6 flex justify-between items-center h-13 py-2 gap-3">
-      <div class="flex items-center gap-2.5 min-w-0">
+  <!-- MOBILE TOP BAR (Compact, hidden on desktop where Left Sidebar takes over) -->
+  <header class="md:hidden bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm" style="padding-top: env(safe-area-inset-top);">
+    <div class="px-3 flex justify-between items-center py-2 gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <img src="/static/icon-192.png" alt="PEMS Academy" class="w-8 h-8 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
+        <h1 class="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap truncate">PEMS ACADEMY</h1>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <a href="/parent" target="_blank" title="Parent Portal" class="p-1.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-200"><i class="fa-solid fa-mobile-screen text-xs"></i></a>
+        <a href="/teacher" target="_blank" title="Teacher Portal" class="p-1.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-200"><i class="fa-solid fa-chalkboard-user text-xs"></i></a>
+        <a href="/logout" title="Sign Out" class="p-1.5 bg-slate-100 text-slate-600 rounded-lg border border-slate-200"><i class="fa-solid fa-right-from-bracket text-xs"></i></a>
+      </div>
+    </div>
+  </header>
+
+  <!-- APP SHELL: MODERN LEFT SIDEBAR (DESKTOP) + CLEAN WORKSPACE -->
+  <div class="md:flex min-h-screen">
+
+    <!-- DESKTOP LEFT SIDEBAR -->
+    <aside class="hidden md:flex flex-col w-60 shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen z-20">
+      <!-- Brand Header -->
+      <div class="p-4 border-b border-slate-100 flex items-center gap-2.5">
         <img src="/static/icon-192.png" alt="PEMS Academy" class="w-9 h-9 shrink-0 rounded-xl border border-[#e6decb] shadow-sm bg-[#f8f1e1]">
-        <div class="flex items-center gap-3 min-w-0">
-          <h1 class="text-base font-extrabold text-slate-900 tracking-tight whitespace-nowrap">PEMS ACADEMY</h1>
-          <!-- Minimal inline stats pill (Desktop) -->
-          <div class="hidden lg:flex items-center gap-2 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-full px-3 py-1 whitespace-nowrap">
-            <span><b class="text-slate-900" id="stat-students">0</b> Students</span>
-            <span class="text-slate-300">·</span>
-            <span><b class="text-slate-900" id="stat-families">0</b> Families</span>
-            <span class="text-slate-300">·</span>
-            <span class="text-emerald-700 font-bold" id="stat-present">0 Present</span>
-            <span class="text-rose-500" id="stat-absent">(0 Absent)</span>
+        <div class="min-w-0">
+          <h1 class="text-sm font-black text-slate-900 tracking-tight leading-tight">PEMS ACADEMY</h1>
+          <p class="text-[10px] font-semibold text-slate-500 truncate">Management Dashboard</p>
+        </div>
+      </div>
+
+      <!-- Compact Live KPI Mini-Grid -->
+      <div class="px-3 pt-3 pb-2">
+        <div class="grid grid-cols-2 gap-1.5 text-[10px]">
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <span class="text-slate-400 font-semibold block">Students</span>
+            <b class="text-sm text-slate-900" id="stat-students">0</b>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <span class="text-slate-400 font-semibold block">Families</span>
+            <b class="text-sm text-slate-900" id="stat-families">0</b>
+          </div>
+          <div class="col-span-2 px-2.5 py-1.5 rounded-xl bg-emerald-50/60 border border-emerald-200/70 flex items-center justify-between">
+            <span class="text-emerald-800 font-bold" id="stat-present">0 Present</span>
+            <span class="text-rose-600 font-bold" id="stat-absent">(0 Absent)</span>
             <span id="stat-defaulters" class="hidden">0 Overdue</span>
           </div>
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <a href="/parent" target="_blank" title="Parent Portal" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition flex items-center gap-1.5">
-          <i class="fa-solid fa-mobile-screen"></i> <span class="hidden sm:inline">Parent</span>
-        </a>
-        <a href="/teacher" target="_blank" title="Teacher Portal" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition flex items-center gap-1.5">
-          <i class="fa-solid fa-chalkboard-user"></i> <span class="hidden sm:inline">Teacher</span>
-        </a>
-        <a href="/logout" title="Sign Out" class="px-2.5 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-bold rounded-lg border border-slate-200 transition flex items-center gap-1">
-          <i class="fa-solid fa-right-from-bracket"></i> <span class="hidden sm:inline">Logout</span>
+      <!-- Grouped Vertical Navigation -->
+      <nav class="flex-1 overflow-y-auto px-3 py-2 space-y-4 text-xs font-semibold text-slate-600">
+        <div class="space-y-0.5">
+          <p class="px-2.5 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Daily</p>
+          <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-clipboard-user w-4 text-center"></i> <span>Attendance</span></button>
+          <button onclick="switchTab('quizzes')" id="tab-btn-quizzes" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-file-pen w-4 text-center"></i> <span>Quizzes</span></button>
+        </div>
+
+        <div class="space-y-0.5">
+          <p class="px-2.5 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Directory</p>
+          <button onclick="switchTab('families')" id="tab-btn-families" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-people-roof w-4 text-center"></i> <span>Families</span></button>
+          <button onclick="switchTab('teachers')" id="tab-btn-teachers" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-chalkboard-user w-4 text-center"></i> <span>Teachers</span></button>
+          <button onclick="switchTab('halls')" id="tab-btn-halls" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-building-columns w-4 text-center"></i> <span>Halls</span></button>
+        </div>
+
+        <div class="space-y-0.5">
+          <p class="px-2.5 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Academy</p>
+          <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-receipt w-4 text-center"></i> <span>Fees</span></button>
+          <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-bullhorn w-4 text-center"></i> <span>Notices</span></button>
+          <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-gear w-4 text-center"></i> <span>Settings</span></button>
+        </div>
+      </nav>
+
+      <!-- Sidebar Footer: Quick Portal Switcher & Logout -->
+      <div class="p-3 border-t border-slate-100 space-y-1.5">
+        <div class="grid grid-cols-2 gap-1.5">
+          <a href="/parent" target="_blank" class="py-1.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold rounded-lg border border-indigo-200 text-center transition">
+            <i class="fa-solid fa-mobile-screen mr-1"></i>Parent
+          </a>
+          <a href="/teacher" target="_blank" class="py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold rounded-lg border border-emerald-200 text-center transition">
+            <i class="fa-solid fa-chalkboard-user mr-1"></i>Teacher
+          </a>
+        </div>
+        <a href="/logout" class="w-full py-1.5 px-2.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-[11px] font-bold rounded-lg flex items-center justify-center gap-1.5 transition">
+          <i class="fa-solid fa-right-from-bracket"></i> <span>Sign Out</span>
         </a>
       </div>
-    </div>
-
-    <!-- DESKTOP NAVIGATION TABS (Single clean line, no wrapping or scrollbar) -->
-    <nav class="hidden md:flex max-w-7xl mx-auto px-6 items-center gap-1 lg:gap-2 text-xs font-semibold border-t border-slate-100 overflow-x-auto">
-      <button onclick="switchTab('attendance')" id="tab-btn-attendance" class="tab-btn active py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-clipboard-user"></i> <span>Attendance</span>
-      </button>
-      <button onclick="switchTab('halls')" id="tab-btn-halls" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-building-columns"></i> <span>Halls</span>
-      </button>
-      <button onclick="switchTab('families')" id="tab-btn-families" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-people-roof"></i> <span>Families</span>
-      </button>
-      <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-receipt"></i> <span>Fees</span>
-      </button>
-      <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-bullhorn"></i> <span>Notices</span>
-      </button>
-      <button onclick="switchTab('quizzes')" id="tab-btn-quizzes" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-file-pen"></i> <span>Quizzes</span>
-      </button>
-      <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn py-2.5 px-2.5 text-slate-600 hover:text-blue-600 transition flex items-center gap-1.5 whitespace-nowrap">
-        <i class="fa-solid fa-gear"></i> <span>Settings</span>
-      </button>
-    </nav>
-  </header>
+    </aside>
 
   <!-- MAIN CONTENT CONTAINER -->
-  <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
+  <main class="flex-1 min-w-0 max-w-6xl mx-auto w-full px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
 
     <!-- ==================== TAB 1: HALL ATTENDANCE ==================== -->
     <section id="tab-attendance" class="tab-content space-y-2.5 sm:space-y-4">
@@ -170,6 +198,15 @@
         <!-- Per-Hall Attendance Taken / Not Taken Confirmation Strip -->
         <div id="admin-hall-status-strip" class="flex flex-wrap items-center gap-1.5 mb-3 text-[11px]"></div>
 
+        <!-- Context-Aware Sunday Classes Banner (hidden Mon-Sat, auto-shows on Sundays) -->
+        <div id="admin-sunday-banner" class="hidden mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2.5 text-xs"></div>
+
+        <!-- Draft Notice Banner (auto-shows when staff has unsaved drafts) -->
+        <div id="admin-draft-banner" class="hidden mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span id="admin-draft-banner-text" class="font-bold">Draft saved for staff — click Save Attendance to update parents &amp; send absent alerts.</span>
+          <button type="button" onclick="saveAttendance()" class="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold rounded-lg shadow-sm shrink-0">Save Now</button>
+        </div>
+
         <!-- Attendance List (Desktop Table + Mobile Cards) -->
         <div id="attendance-mobile-cards" class="md:hidden space-y-2.5">
           <p class="py-6 text-center text-slate-400 text-xs">Loading students...</p>
@@ -182,7 +219,7 @@
                 <th class="py-3 px-4">Class</th>
                 <th class="py-3 px-4">Guardian / Phone</th>
                 <th class="py-3 px-4 text-center">Attendance</th>
-                <th class="py-3 px-4 text-right">Instant Alert</th>
+                <th class="py-3 px-4 text-right">Marked By / Alert</th>
               </tr>
             </thead>
             <tbody id="attendance-tbody" class="divide-y divide-slate-100">
@@ -193,38 +230,42 @@
       </div>
 
       <!-- SUBVIEW B: CLASS-WISE ATTENDANCE HISTORY (SEPARATE PER CLASS) -->
-      <div id="att-view-history" class="hidden space-y-5">
-        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-          <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pb-4 border-b border-slate-100">
-            <div>
-              <h2 class="text-lg font-bold text-slate-900">Attendance History</h2>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="flex items-center gap-1.5">
-                <label for="att-hist-month" class="text-[11px] font-semibold text-slate-500">Month:</label>
-                <input type="month" id="att-hist-month" onchange="applyHistoryMonth()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
-              </div>
-              <input type="date" id="att-hist-start" onchange="loadAttendanceHistory()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" title="Start Date">
-              <span class="text-xs text-slate-400">to</span>
-              <input type="date" id="att-hist-end" onchange="loadAttendanceHistory()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" title="End Date">
-              <select id="att-hist-hall" onchange="loadAttendanceHistory()" class="border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2.5 py-1.5 text-xs outline-none">
+      <div id="att-view-history" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900">Attendance History</h2>
+            <button type="button" onclick="loadAttendanceHistory()" title="Refresh history" aria-label="Refresh history" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+              <i class="fa-solid fa-rotate"></i> <span>Refresh</span>
+            </button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <label class="text-[10px] font-semibold text-slate-500">Month
+              <input type="month" id="att-hist-month" onchange="applyHistoryMonth()" class="mt-1 w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-blue-500">
+            </label>
+            <label class="text-[10px] font-semibold text-slate-500">From
+              <input type="date" id="att-hist-start" onchange="loadAttendanceHistory()" class="mt-1 w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" title="Start Date">
+            </label>
+            <label class="text-[10px] font-semibold text-slate-500">To
+              <input type="date" id="att-hist-end" onchange="loadAttendanceHistory()" class="mt-1 w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" title="End Date">
+            </label>
+            <label class="text-[10px] font-semibold text-slate-500">Hall
+              <select id="att-hist-hall" onchange="loadAttendanceHistory()" class="mt-1 w-full border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold rounded-lg px-2 py-1.5 text-xs outline-none">
                 <option value="ALL">All Halls</option>
               </select>
-              <select id="att-hist-class" onchange="renderAttendanceHistory()" class="border border-slate-200 bg-white text-slate-700 font-semibold rounded-lg px-2.5 py-1.5 text-xs outline-none" aria-label="Class">
+            </label>
+            <label class="text-[10px] font-semibold text-slate-500">Class
+              <select id="att-hist-class" onchange="renderAttendanceHistory()" class="mt-1 w-full border border-slate-200 bg-white text-slate-700 font-semibold rounded-lg px-2 py-1.5 text-xs outline-none" aria-label="Class">
                 <option value="">Loading classes...</option>
               </select>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold cursor-pointer">
-                <input type="checkbox" id="att-hist-sundays-only" onchange="renderAttendanceHistory()" class="accent-amber-600">
-                <span>Custom Sundays Only</span>
-              </label>
-              <button type="button" onclick="loadAttendanceHistory()" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
-                <i class="fa-solid fa-rotate mr-1"></i> Refresh
-              </button>
-            </div>
+            </label>
+            <label class="flex items-center gap-1.5 self-end min-h-[34px] px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold cursor-pointer">
+              <input type="checkbox" id="att-hist-sundays-only" onchange="renderAttendanceHistory()" class="accent-amber-600">
+              <span>Sundays Only</span>
+            </label>
           </div>
 
           <!-- Attendance Summary -->
-          <div id="att-hist-summary" class="flex flex-wrap items-center gap-3 text-xs text-slate-600"></div>
+          <div id="att-hist-summary" class="flex flex-wrap items-center gap-2 text-xs text-slate-600 pt-1"></div>
         </div>
 
         <!-- Separate Register Card for Each Class -->
@@ -527,119 +568,249 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 6: SETTINGS ==================== -->
+    <!-- ==================== TAB 6: SETTINGS (STANDARD SAAS SIDEBAR) ==================== -->
     <section id="tab-settings" class="tab-content hidden">
-      <div class="max-w-2xl bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <h2 class="text-lg font-bold text-slate-900 mb-1">Academy & Online Payment Settings</h2>
-        <p class="text-xs text-slate-500 mb-6">Configure the online surcharge and mobile payment account numbers.</p>
+      <div class="mb-4">
+        <h2 class="text-lg font-extrabold text-slate-900">Academy Settings</h2>
+        <p class="text-xs text-slate-500">Manage payment accounts, classes, teacher reminders, permissions, and optional WhatsApp API.</p>
+      </div>
 
-        <form id="settings-form" onsubmit="saveSettings(event)" class="space-y-5">
-          <div class="p-4 rounded-xl bg-blue-50 border border-blue-200">
-            <label class="block text-xs font-bold text-blue-900 mb-1">Online Payment Extra Fee (Surcharge)</label>
-            <p class="text-xs text-blue-700 mb-2">Set any whole-rupee amount. It is added to the family fee for JazzCash payments.</p>
-            <div class="flex items-center space-x-2">
-              <span class="text-sm font-bold text-slate-700">Rs.</span>
-              <input type="number" id="set-online-fee" required min="0" step="1" class="w-32 border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none">
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Account Title</label>
-              <input type="text" id="set-jazzcash-title" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Mobile Number</label>
-              <input type="text" id="set-jazzcash-number" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
-            </div>
-          </div>
-
-          <div class="hidden grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">EasyPaisa Account Title</label>
-              <input type="text" id="set-easypaisa-title" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">EasyPaisa Mobile Number</label>
-              <input type="text" id="set-easypaisa-number" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none">
-            </div>
-          </div>
-
-          <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center space-x-2">
-            <i class="fa-solid fa-floppy-disk"></i> <span>Save Settings</span>
+      <div class="flex flex-col md:flex-row gap-4 items-start">
+        <!-- Left Category Sidebar (Horizontal pill strip on mobile) -->
+        <aside class="w-full md:w-52 shrink-0 bg-white rounded-2xl border border-slate-200 p-2 flex md:flex-col gap-1 overflow-x-auto shadow-sm">
+          <button type="button" id="set-nav-payments" onclick="switchSettingsPanel('payments')" class="settings-nav-btn active shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-wallet w-4 text-center"></i> <span>Payment Methods</span>
           </button>
-        </form>
+          <button type="button" id="set-nav-classes" onclick="switchSettingsPanel('classes')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-layer-group w-4 text-center"></i> <span>Classes</span>
+          </button>
+          <button type="button" id="set-nav-ping" onclick="switchSettingsPanel('ping')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-bell w-4 text-center"></i> <span>Teacher Ping &amp; Sundays</span>
+          </button>
+          <button type="button" id="set-nav-permissions" onclick="switchSettingsPanel('permissions')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-user-shield w-4 text-center"></i> <span>Permissions</span>
+          </button>
+          <button type="button" id="set-nav-whatsapp" onclick="switchSettingsPanel('whatsapp')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-brands fa-whatsapp w-4 text-center text-emerald-600"></i> <span>WhatsApp API</span>
+          </button>
+        </aside>
 
-        <!-- Daily Teacher Attendance Reminder Settings -->
-        <div class="mt-8">
-          <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+        <!-- Right Focused Panel -->
+        <div class="flex-1 min-w-0 w-full space-y-4">
+
+          <!-- PANEL 1: PAYMENT METHODS -->
+          <div id="set-panel-payments" class="settings-panel bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
-                <label class="block text-xs font-bold text-indigo-950">Daily Teacher Attendance Reminder</label>
-                <p class="text-xs text-indigo-700">Automatically pings subscribed teachers every day (Mon–Sat &amp; Custom Sundays) to take attendance.</p>
+                <h3 class="text-sm font-extrabold text-slate-900">Payment Methods</h3>
+                <p class="text-xs text-slate-500">Cash is always ON (Rs. 0 extra). Add or edit JazzCash, EasyPaisa, Bank/Raast, SadaPay, or NayaPay accounts.</p>
               </div>
-              <label class="inline-flex items-center gap-2 text-xs font-bold text-indigo-900 cursor-pointer select-none">
-                <input type="checkbox" id="teacher-reminder-enabled" checked class="w-4 h-4 accent-indigo-600">
+              <button type="button" onclick="openPaymentMethodForm()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                <i class="fa-solid fa-plus mr-1"></i> Add Account
+              </button>
+            </div>
+
+            <div id="payment-methods-list" class="space-y-2"></div>
+
+            <!-- Collapsible Add / Edit Online Payment Account Drawer -->
+            <div id="pm-form-drawer" class="hidden p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div class="flex items-center justify-between">
+                <p id="pm-form-title" class="text-xs font-extrabold text-slate-800">Add Online Payment Account</p>
+                <button type="button" onclick="closePaymentMethodForm()" class="text-slate-400 hover:text-slate-600 text-xs"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <input type="hidden" id="pm-edit-id" value="">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Provider / Type</label>
+                  <select id="pm-code" onchange="onPmCodeChange()" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+                    <option value="JAZZCASH">JazzCash</option>
+                    <option value="EASYPAISA">EasyPaisa</option>
+                    <option value="BANK">Bank / Raast / IBAN</option>
+                    <option value="SADAPAY">SadaPay</option>
+                    <option value="NAYAPAY">NayaPay</option>
+                    <option value="OTHER">Other Online Account</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Display Label</label>
+                  <input type="text" id="pm-label" placeholder="e.g. JazzCash / Meezan Bank" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Account Title</label>
+                  <input type="text" id="pm-title" placeholder="e.g. PEMS ACADEMY" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Account Number / IBAN</label>
+                  <input type="text" id="pm-number" placeholder="03001234567 or PK..." class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Optional Online Extra Fee (Rs.)</label>
+                  <input type="number" id="pm-extra-fee" min="0" step="1" value="0" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none">
+                </div>
+              </div>
+              <div class="flex justify-end gap-2">
+                <button type="button" onclick="closePaymentMethodForm()" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-600 text-xs font-bold rounded-lg">Cancel</button>
+                <button type="button" onclick="savePaymentMethodItem()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg">Save Account</button>
+              </div>
+            </div>
+
+            <!-- Legacy Quick Sync Form (Collapsed by default, kept for 100% compatibility) -->
+            <details class="pt-2 border-t border-slate-100">
+              <summary class="text-[11px] font-bold text-slate-500 cursor-pointer select-none">Default Online Surcharge &amp; Legacy Account Fields</summary>
+              <form id="settings-form" onsubmit="saveSettings(event)" class="mt-3 space-y-4">
+                <div class="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
+                  <label class="block text-xs font-bold text-blue-900 mb-1">Default Online Extra Fee (Surcharge)</label>
+                  <div class="flex items-center space-x-2">
+                    <span class="text-sm font-bold text-slate-700">Rs.</span>
+                    <input type="number" id="set-online-fee" required min="0" step="1" class="w-32 border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none">
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Account Title</label>
+                    <input type="text" id="set-jazzcash-title" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">JazzCash Mobile Number</label>
+                    <input type="text" id="set-jazzcash-number" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                  </div>
+                </div>
+                <div class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input type="text" id="set-easypaisa-title">
+                  <input type="text" id="set-easypaisa-number">
+                </div>
+                <button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition">
+                  <i class="fa-solid fa-floppy-disk mr-1"></i> Save Default Settings
+                </button>
+              </form>
+            </details>
+          </div>
+
+          <!-- PANEL 2: DYNAMIC CLASSES MANAGER -->
+          <div id="set-panel-classes" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="pb-3 border-b border-slate-100">
+              <h3 class="text-sm font-extrabold text-slate-900">Classes Manager</h3>
+              <p class="text-xs text-slate-500">Add, rename (auto-updates existing students), or remove classes across Attendance, Families, Quizzes, and Notices.</p>
+            </div>
+            <div class="flex gap-2">
+              <input type="text" id="new-class-name-input" placeholder="e.g. O-Level, Pre-Nursery, Spoken English" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500">
+              <button type="button" onclick="addNewClassItem()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm transition shrink-0">
+                <i class="fa-solid fa-plus mr-1"></i> Add Class
+              </button>
+            </div>
+            <div id="classes-manager-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+
+          <!-- PANEL 3: TEACHER PING & CUSTOM SUNDAYS -->
+          <div id="set-panel-ping" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
+            <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-indigo-950">Daily Teacher Attendance Reminder</label>
+                  <p class="text-xs text-indigo-700">Automatically pings subscribed teachers every day (Mon–Sat &amp; Custom Sundays) to take attendance.</p>
+                </div>
+                <label class="inline-flex items-center gap-2 text-xs font-bold text-indigo-900 cursor-pointer select-none">
+                  <input type="checkbox" id="teacher-reminder-enabled" checked class="w-4 h-4 accent-indigo-600">
+                  <span>Enabled</span>
+                </label>
+              </div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Reminder Time (Pakistan Time)</label>
+                  <input type="time" id="teacher-reminder-time" value="16:35" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div class="flex items-end gap-2 pt-4">
+                  <button type="button" onclick="saveTeacherReminderSettings()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                    <i class="fa-solid fa-clock mr-1"></i> Save Time
+                  </button>
+                  <button type="button" onclick="sendTeacherReminderNow()" class="px-3.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-xs font-bold rounded-lg transition">
+                    <i class="fa-solid fa-bell mr-1"></i> Send Test Ping
+                  </button>
+                </div>
+              </div>
+              <p id="teacher-reminder-status" class="text-[11px] text-indigo-800 font-semibold"></p>
+            </div>
+
+            <div class="space-y-3">
+              <div class="p-4 rounded-xl bg-amber-50 border border-amber-200">
+                <label class="block text-xs font-bold text-amber-900 mb-1">Custom Sunday Classes</label>
+                <p class="text-xs text-amber-700 mb-3">You can also enable/edit Sunday classes directly on the Roll Call banner whenever a Sunday is selected.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-600 mb-1">Sunday Date</label>
+                    <input type="date" id="sunday-date" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-600 mb-1">Note (optional)</label>
+                    <input type="text" id="sunday-note" placeholder="e.g. Paper preparation" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+                  </div>
+                </div>
+                <div id="sunday-class-options" class="mt-3 flex flex-wrap gap-2 text-xs"></div>
+                <button type="button" onclick="saveSundaySchedule()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg">Save Custom Sunday</button>
+              </div>
+              <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <h3 class="text-xs font-bold text-slate-800 mb-2">Configured Sundays</h3>
+                <div id="sunday-schedule-list" class="space-y-2 text-xs text-slate-600">Loading...</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 4: ADMIN -> TEACHER PERMISSIONS -->
+          <div id="set-panel-permissions" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="pb-3 border-b border-slate-100">
+              <h3 class="text-sm font-extrabold text-slate-900">Teacher Portal Permissions</h3>
+              <p class="text-xs text-slate-500">Control what teachers can manage directly inside the Teacher Portal.</p>
+            </div>
+            <label class="flex items-start justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <div>
+                <p class="text-xs font-extrabold text-slate-900">Manage Custom Sunday Classes</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">When ON, teachers can enable, edit, turn off, or notify parents about Sunday classes from their Roll Call screen. When OFF, Sunday edit controls are hidden and blocked on the server.</p>
+              </div>
+              <input type="checkbox" id="perm-teacher-sunday" onchange="saveTeacherPermissionsUI()" class="mt-1 w-4 h-4 accent-blue-600 shrink-0">
+            </label>
+            <p id="perm-save-status" class="text-xs font-semibold text-emerald-700 hidden"></p>
+          </div>
+
+          <!-- PANEL 5: OPTIONAL META WHATSAPP CLOUD API -->
+          <div id="set-panel-whatsapp" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">Optional WhatsApp Cloud API (Fee Reminders Only)</h3>
+                <p class="text-xs text-slate-500">OFF by default (100% free Web Push + 1-tap wa.me links). Enable only if you connect a Meta WhatsApp Business account.</p>
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl cursor-pointer">
+                <input type="checkbox" id="wa-api-enabled" onchange="onWaToggleChange()" class="w-4 h-4 accent-emerald-600">
                 <span>Enabled</span>
               </label>
             </div>
-            <div class="flex flex-wrap items-center gap-2.5">
-              <div>
-                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Reminder Time (Pakistan Time)</label>
-                <input type="time" id="teacher-reminder-time" value="16:35" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500">
-              </div>
-              <div class="flex items-end gap-2 pt-4">
-                <button type="button" onclick="saveTeacherReminderSettings()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
-                  <i class="fa-solid fa-clock mr-1"></i> Save Time
-                </button>
-                <button type="button" onclick="sendTeacherReminderNow()" class="px-3.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-xs font-bold rounded-lg transition">
-                  <i class="fa-solid fa-bell mr-1"></i> Send Test Ping
-                </button>
-              </div>
-            </div>
-            <p id="teacher-reminder-status" class="text-[11px] text-indigo-800 font-semibold"></p>
-          </div>
-        </div>
 
-        <!-- Custom Sunday Classes Settings -->
-        <div class="mt-8">
-          <div class="p-4 rounded-xl bg-amber-50 border border-amber-200">
-            <label class="block text-xs font-bold text-amber-900 mb-1">Custom Sunday Classes</label>
-            <p class="text-xs text-amber-700 mb-3">Normally all classes are off on Sunday. Select a Sunday and choose only the classes that should attend.</p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Sunday Date</label>
-                <input type="date" id="sunday-date" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+            <details id="wa-credentials-details" class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <summary class="text-xs font-bold text-slate-800 cursor-pointer select-none">Meta API Credentials &amp; Connection Test</summary>
+              <div class="mt-3 space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Phone Number ID</label>
+                    <input type="text" id="wa-phone-number-id" placeholder="e.g. 109876543210123" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Template Name</label>
+                    <input type="text" id="wa-template-name" value="fee_reminder" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-1">Permanent Access Token <span id="wa-token-status" class="text-emerald-700 font-semibold"></span></label>
+                  <input type="password" id="wa-access-token" placeholder="Paste Meta permanent access token (leave blank to keep saved)" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                </div>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button type="button" onclick="saveWhatsAppConfigUI()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm">Save WhatsApp Config</button>
+                  <input type="tel" id="wa-test-phone" placeholder="Test phone (03001234567)" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs w-44 outline-none">
+                  <button type="button" onclick="testWhatsAppConfigUI()" class="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold rounded-lg">Send Test</button>
+                </div>
+                <p id="wa-status-msg" class="text-xs font-semibold hidden"></p>
               </div>
-              <div>
-                <label class="block text-[10px] font-semibold text-slate-600 mb-1">Note (optional)</label>
-                <input type="text" id="sunday-note" placeholder="e.g. Paper preparation" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
-              </div>
-            </div>
-            <div id="sunday-class-options" class="mt-3 flex flex-wrap gap-2 text-xs">
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Nursery"><span>Nursery</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Prep"><span>Prep</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 1"><span>Class 1</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 2"><span>Class 2</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 3"><span>Class 3</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 4"><span>Class 4</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 5"><span>Class 5</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 6"><span>Class 6</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 7"><span>Class 7</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 8"><span>Class 8</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Pre-9th"><span>Pre-9th</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 9"><span>Class 9</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="Class 10"><span>Class 10</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="1st Year"><span>1st Year</span></label>
-              <label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="2nd Year"><span>2nd Year</span></label>
-            </div>
-            <button type="button" onclick="saveSundaySchedule()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg">Save Custom Sunday</button>
+            </details>
           </div>
 
-          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <h3 class="text-xs font-bold text-slate-800 mb-2">Configured Sundays</h3>
-            <div id="sunday-schedule-list" class="space-y-2 text-xs text-slate-600">Loading...</div>
-          </div>
         </div>
       </div>
     </section>
@@ -727,7 +898,24 @@
       </div>
     </section>
 
+    <!-- ==================== TAB 8: OPTIONAL TEACHERS MANAGER ==================== -->
+    <section id="tab-teachers" class="tab-content hidden space-y-5">
+      <div class="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold text-slate-900">Teachers Directory</h2>
+          <p class="text-xs text-slate-500">Optional individual teacher logins with per-hall access &amp; subjects. Existing shared teacher logins continue working unaffected.</p>
+        </div>
+        <button type="button" onclick="openTeacherModal()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center gap-1.5">
+          <i class="fa-solid fa-user-plus"></i> <span>Add Teacher</span>
+        </button>
+      </div>
+      <div id="teachers-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">Loading teachers...</div>
+      </div>
+    </section>
+
   </main>
+  </div><!-- /app-shell -->
 
   <!-- MODAL: NEW FAMILY ADMISSION -->
   <div id="modal-new-family" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
@@ -753,6 +941,15 @@
               <div>
                 <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Due Day</label>
                 <input type="number" id="new-due-day" min="1" max="31" value="5" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+              </div>
+            </div>
+            <div class="pt-1">
+              <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Parent Portal Password <span class="text-slate-400 font-normal">(leave blank to auto-generate unique)</span></label>
+              <div class="flex gap-1.5">
+                <input type="text" id="new-family-password" placeholder="e.g. K7M4-P9X2 or custom (min 4 chars)" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono outline-none">
+                <button type="button" onclick="generateNfPassword()" class="px-2.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold rounded-lg shrink-0">
+                  <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Generate
+                </button>
               </div>
             </div>
           </div>
@@ -808,10 +1005,95 @@
           </div>
         </div>
 
+        <!-- Extra Siblings Added at Admission -->
+        <div id="new-family-extra-siblings" class="space-y-2"></div>
+        <button type="button" onclick="addNewFamilySiblingRow()" class="w-full py-2 border border-dashed border-blue-300 bg-blue-50/50 hover:bg-blue-50 text-blue-700 font-bold text-xs rounded-xl transition">
+          <i class="fa-solid fa-user-plus mr-1"></i> + Add Another Sibling
+        </button>
+
         <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow transition">
           Confirm Admission & Save
         </button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD / EDIT TEACHER -->
+  <div id="modal-teacher" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+        <h3 id="teacher-modal-title" class="text-base font-bold text-slate-900">Add New Teacher</h3>
+        <button type="button" onclick="closeModal('modal-teacher')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="form-teacher" onsubmit="submitTeacherForm(event)" class="space-y-4">
+        <input type="hidden" id="t-edit-id" value="">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Teacher Name</label>
+            <input type="text" id="t-name" required placeholder="e.g. Sir Ahmed / Miss Sara" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-1">Phone / WhatsApp Number</label>
+            <input type="tel" id="t-phone" required placeholder="03001234567" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
+          </div>
+        </div>
+
+        <!-- Safe Password Section -->
+        <div id="t-pw-saved-banner" class="hidden p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-lock mr-1"></i> Password is set &amp; saved</span>
+          <button type="button" onclick="revealTeacherPasswordEdit(true)" class="px-2.5 py-1 bg-white border border-emerald-300 text-emerald-800 text-[11px] font-bold rounded-lg hover:bg-emerald-100">Change Password</button>
+        </div>
+        <div id="t-pw-input-wrap" class="space-y-1">
+          <div class="flex items-center justify-between">
+            <label class="block text-[10px] font-bold text-slate-600">Login Password</label>
+            <button type="button" id="t-pw-keep-btn" onclick="revealTeacherPasswordEdit(false)" class="hidden text-[10px] font-bold text-slate-500 hover:text-slate-800 underline">Keep existing password</button>
+          </div>
+          <div class="flex gap-1.5">
+            <div class="relative flex-1">
+              <input type="password" id="t-password" placeholder="Leave blank to auto-generate" class="w-full border border-slate-300 rounded-lg pl-3 pr-9 py-2 text-xs font-mono outline-none">
+              <button type="button" onclick="toggleTeacherPwEye()" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600"><i id="t-pw-eye" class="fa-solid fa-eye text-xs"></i></button>
+            </div>
+            <button type="button" onclick="generateTeacherPw()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg shrink-0">Generate</button>
+          </div>
+        </div>
+
+        <!-- Assigned Halls (Smart All Halls Behavior) -->
+        <div>
+          <label class="block text-[10px] font-bold text-slate-600 mb-1.5">Assigned Halls</label>
+          <div id="t-halls-picker" class="flex flex-wrap gap-2 text-xs"></div>
+        </div>
+
+        <!-- Subjects Taught Picker -->
+        <div>
+          <label class="block text-[10px] font-bold text-slate-600 mb-1.5">Subjects Taught</label>
+          <div id="t-subjects-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
+          <div class="flex gap-1.5">
+            <input type="text" id="t-custom-subject" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomTeacherSubject();}" placeholder="Add custom subject & press Enter..." class="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+            <button type="button" onclick="addCustomTeacherSubject()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg">Add</button>
+          </div>
+        </div>
+
+        <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition">Save Teacher</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: 1-TAP FREE WHATSAPP LOGIN SHARE -->
+  <div id="modal-share-login" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+      <div class="flex justify-between items-center pb-3 border-b border-slate-100">
+        <h3 id="share-login-title" class="text-base font-bold text-slate-900">Share Login Details</h3>
+        <button type="button" onclick="closeModal('modal-share-login')" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <textarea id="share-login-text" rows="7" readonly class="w-full border border-slate-200 rounded-xl p-3 text-xs font-mono text-slate-700 bg-slate-50 outline-none"></textarea>
+      <div class="flex gap-2">
+        <button type="button" onclick="copyShareLoginText()" class="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition">
+          <i class="fa-regular fa-copy mr-1"></i> Copy
+        </button>
+        <a id="share-login-wa-link" href="#" target="_blank" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl text-center transition">
+          <i class="fa-brands fa-whatsapp mr-1"></i> Send on WhatsApp
+        </a>
+      </div>
     </div>
   </div>
 
@@ -1074,6 +1356,9 @@
     <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-2"></div>
     <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">More Admin Tools</h3>
     <div class="grid grid-cols-2 gap-2.5">
+      <button type="button" onclick="switchTab('teachers')" class="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-left flex items-center gap-2.5 font-bold text-xs">
+        <i class="fa-solid fa-chalkboard-user text-base"></i><span>Teachers</span>
+      </button>
       <button type="button" onclick="switchTab('announcements')" class="p-3.5 rounded-2xl bg-blue-50 text-blue-800 text-left flex items-center gap-2.5 font-bold text-xs">
         <i class="fa-solid fa-bullhorn text-base"></i><span>Announcements</span>
       </button>
@@ -1187,6 +1472,7 @@
 
       if (tabId === "attendance") loadAttendance(document.getElementById("att-date-picker").value);
       if (tabId === "halls") loadHallsTab();
+      if (tabId === "teachers") loadTeachersTab();
       if (tabId === "families") loadFamilies();
       if (tabId === "fees") loadFees();
       if (tabId === "announcements") loadAnnouncements();
@@ -1232,6 +1518,7 @@
         pendingAttendanceStatuses.clear();
       }
       attendanceStatusDate = d;
+      if (!isSilent) refreshAdminSundayBanner(d);
 
       if (!isSilent) {
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">Loading students...</td></tr>`;
@@ -1282,6 +1569,10 @@
           cls = "bg-slate-100 text-slate-500 border-slate-200";
           icon = "fa-calendar-xmark";
           label = `${escapeHtml(h.hall_name)}: Off`;
+        } else if (h.status === "DRAFT") {
+          cls = "bg-amber-50 text-amber-900 border-amber-300";
+          icon = "fa-pen-to-square";
+          label = `${escapeHtml(h.hall_name)}: Draft (${h.draft || 0} unsaved${byText})`;
         } else if (h.status === "DONE") {
           cls = "bg-emerald-50 text-emerald-800 border-emerald-200";
           icon = "fa-circle-check";
@@ -1346,7 +1637,7 @@
           <div class="p-3 rounded-xl border ${mobBorder} shadow-sm space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <p class="text-sm font-bold text-slate-900 truncate">${escapeHtml(item.name)}</p>
+                <p class="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5"><span>${escapeHtml(item.name)}</span>${item.is_draft ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">Draft</span>` : ""}</p>
                 <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                   <p class="text-[11px] text-slate-500">${escapeHtml(item.class_level)} · ${escapeHtml(item.hall_name || "Hall 1")}</p>
                   ${isPresent && pickupUrl ? `<a href="${pickupUrl}" target="_blank" rel="noopener" title="Send 'Lene ajain' on WhatsApp" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition"><i class="fa-brands fa-whatsapp"></i><span>Lene ajain</span></a>` : ""}
@@ -1364,7 +1655,7 @@
 
         return `
           <tr class="hover:bg-slate-50 transition">
-            <td class="py-3 px-4 font-semibold text-slate-800">${item.name}</td>
+            <td class="py-3 px-4 font-semibold text-slate-800">${escapeHtml(item.name)}${item.is_draft ? ` <span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Draft</span>` : ""}</td>
             <td class="py-3 px-4"><span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">${item.class_level}</span></td>
             <td class="py-3 px-4 text-xs text-slate-500">${item.guardian_name || "N/A"} <br><span class="text-slate-400">${item.guardian_phone || ""}</span></td>
             <td class="py-3 px-4 text-center">
@@ -1387,21 +1678,77 @@
       if (mobEl) mobEl.innerHTML = mobCards.join("");
     }
 
-    function toggleAttendanceStatus(studentId, newStatus) {
-      const item = currentAttendanceList.find(s => s.student_id === studentId);
-      if (item) {
-        item.status = newStatus;
-        pendingAttendanceStatuses.set(studentId, newStatus);
-        filterAttendanceList();
+    let adminAttendanceWriteQueue = Promise.resolve();
+    let adminSaveSeq = 0;
+
+    function queueAdminAttendanceWrite(dateStr, payload) {
+      adminAttendanceWriteQueue = adminAttendanceWriteQueue.catch(() => {}).then(async () => {
+        const res = await fetch(`/api/attendance?date=${dateStr}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Failed to save attendance.");
+        adminLastSaveCompletedAt = Date.now();
+        return data;
+      });
+      return adminAttendanceWriteQueue;
+    }
+
+    function updateAdminDraftBanner() {
+      const banner = document.getElementById("admin-draft-banner");
+      const textEl = document.getElementById("admin-draft-banner-text");
+      if (!banner || !textEl) return;
+      const draftCount = currentAttendanceList.filter(s => s.is_draft).length;
+      if (draftCount > 0) {
+        textEl.innerText = `Draft saved for staff (${draftCount} student${draftCount === 1 ? "" : "s"} pending) — parents won't see updates or absent alerts until you click Save Attendance.`;
+        banner.classList.remove("hidden");
+      } else {
+        banner.classList.add("hidden");
       }
     }
 
+    function toggleAttendanceStatus(studentId, newStatus) {
+      const item = currentAttendanceList.find(s => s.student_id === studentId);
+      if (!item) return;
+      const seq = ++adminSaveSeq;
+      const isDraft = !(item.published_status && item.published_status === newStatus);
+      item.status = newStatus;
+      item.is_draft = isDraft;
+      item.saved = !isDraft;
+      pendingAttendanceStatuses.set(studentId, newStatus);
+      filterAttendanceList();
+
+      const dateStr = document.getElementById("att-date-picker").value;
+      queueAdminAttendanceWrite(dateStr, {
+        records: [{ student_id: studentId, status: newStatus }],
+        marked_by: "Admin",
+        draft: true
+      }).then(() => {
+        if (seq === adminSaveSeq) pendingAttendanceStatuses.delete(studentId);
+      }).catch(e => console.error("Error saving admin attendance draft", e));
+    }
+
     function markAllPresent() {
+      const batchSeq = ++adminSaveSeq;
       currentAttendanceList.forEach(s => {
+        const isDraft = !(s.published_status && s.published_status === "PRESENT");
         s.status = "PRESENT";
+        s.is_draft = isDraft;
+        s.saved = !isDraft;
         pendingAttendanceStatuses.set(s.student_id, "PRESENT");
       });
       filterAttendanceList();
+      const dateStr = document.getElementById("att-date-picker").value;
+      if (!currentAttendanceList.length) return;
+      queueAdminAttendanceWrite(dateStr, {
+        records: currentAttendanceList.map(s => ({ student_id: s.student_id, status: s.status })),
+        marked_by: "Admin",
+        draft: true
+      }).then(() => {
+        if (batchSeq === adminSaveSeq) pendingAttendanceStatuses.clear();
+      }).catch(e => console.error("Error saving admin attendance draft", e));
     }
 
     function markFilteredLeave() {
@@ -1414,12 +1761,24 @@
       });
       if (!filtered.length) return;
       const scopeLabel = cls !== "ALL" ? cls : (search ? `matching "${search}"` : "ALL shown students");
-      if (!confirm(`Mark ${filtered.length} student(s) (${scopeLabel}) as LEAVE / Chutti? Click Save afterwards to confirm.`)) return;
+      if (!confirm(`Mark ${filtered.length} student(s) (${scopeLabel}) as LEAVE / Chutti? Click Save afterwards to publish to parents.`)) return;
+      const batchSeq = ++adminSaveSeq;
       filtered.forEach(s => {
+        const isDraft = !(s.published_status && s.published_status === "LEAVE");
         s.status = "LEAVE";
+        s.is_draft = isDraft;
+        s.saved = !isDraft;
         pendingAttendanceStatuses.set(s.student_id, "LEAVE");
       });
       filterAttendanceList();
+      const dateStr = document.getElementById("att-date-picker").value;
+      queueAdminAttendanceWrite(dateStr, {
+        records: filtered.map(s => ({ student_id: s.student_id, status: "LEAVE" })),
+        marked_by: "Admin",
+        draft: true
+      }).then(() => {
+        if (batchSeq === adminSaveSeq) filtered.forEach(s => pendingAttendanceStatuses.delete(s.student_id));
+      }).catch(e => console.error("Error saving leave draft", e));
     }
 
     function filterAttendanceList() {
@@ -1454,6 +1813,7 @@
           return (a.name || "").localeCompare(b.name || "");
         });
 
+      updateAdminDraftBanner();
       renderAttendanceTable(filtered);
     }
 
@@ -1476,30 +1836,22 @@
       }
 
       const payload = {
-        records: toSave.map(s => ({ student_id: s.student_id, status: s.status }))
+        records: toSave.map(s => ({ student_id: s.student_id, status: s.status })),
+        marked_by: "Admin",
+        draft: false
       };
       try {
-        const res = await fetch(`/api/attendance?date=${dateStr}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        if (res.ok) {
-          adminLastSaveCompletedAt = Date.now();
-          toSave.forEach(s => pendingAttendanceStatuses.delete(s.student_id));
-          const scopeText = cls !== "ALL" ? `${cls} (${toSave.length} students)` : `${toSave.length} students`;
-          alert(`Attendance saved for ${scopeText}! Other classes were not changed.`);
-          await Promise.all([
-            loadStats(),
-            loadAttendance(dateStr)
-          ]);
-        } else {
-          const error = await res.json().catch(() => ({}));
-          alert(error.error || "Failed to save attendance.");
-        }
+        await queueAdminAttendanceWrite(dateStr, payload);
+        toSave.forEach(s => pendingAttendanceStatuses.delete(s.student_id));
+        const scopeText = cls !== "ALL" ? `${cls} (${toSave.length} students)` : `${toSave.length} students`;
+        alert(`Attendance saved for ${scopeText}! Parent Portal updated.`);
+        await Promise.all([
+          loadStats(),
+          loadAttendance(dateStr)
+        ]);
       } catch (e) {
         console.error("Error saving attendance", e);
-        alert("Error saving attendance.");
+        alert(e.message || "Error saving attendance.");
       }
     }
 
@@ -1608,24 +1960,56 @@
       }).join("");
     }
 
-    function openNewFamilyModal() { openModal("modal-new-family"); }
+    function openNewFamilyModal() {
+      const extraWrap = document.getElementById("new-family-extra-siblings");
+      if (extraWrap) extraWrap.innerHTML = "";
+      const pwEl = document.getElementById("new-family-password");
+      if (pwEl) pwEl.value = "";
+      openModal("modal-new-family");
+    }
 
     async function submitNewFamily(event) {
       event.preventDefault();
       const selectedSubjects = document.getElementById("new-selected-subjects").value
         .split(",").map(subject => subject.trim()).filter(Boolean);
+      const firstStudent = {
+        name: document.getElementById("new-student-name").value.trim(),
+        class_level: document.getElementById("new-student-class").value,
+        school_name: document.getElementById("new-student-school").value.trim(),
+        subjects_mode: document.querySelector('input[name="subjects_mode"]:checked').value,
+        selected_subjects: selectedSubjects,
+        hall_name: document.getElementById("new-student-hall")?.value || currentHallsList[0] || "Hall 1",
+        custom_monthly_fee: 0
+      };
+      const studentsArr = [firstStudent];
+      document.querySelectorAll("#new-family-extra-siblings .extra-sib-row").forEach(row => {
+        const name = row.querySelector(".sib-name")?.value?.trim();
+        if (!name) return;
+        studentsArr.push({
+          name,
+          class_level: row.querySelector(".sib-class")?.value || "Class 9",
+          hall_name: row.querySelector(".sib-hall")?.value || currentHallsList[0] || "Hall 1",
+          school_name: "",
+          subjects_mode: "ALL",
+          selected_subjects: [],
+          custom_monthly_fee: 0
+        });
+      });
+      const customPw = document.getElementById("new-family-password")?.value?.trim() || "";
       const payload = {
         guardian_name: document.getElementById("new-guardian-name").value.trim(),
         guardian_phone: document.getElementById("new-guardian-phone").value.trim(),
         address: document.getElementById("new-guardian-address").value.trim(),
         custom_monthly_fee: document.getElementById("new-custom-fee").value,
         custom_due_day: document.getElementById("new-due-day").value,
-        student_name: document.getElementById("new-student-name").value.trim(),
-        class_level: document.getElementById("new-student-class").value,
-        school_name: document.getElementById("new-student-school").value.trim(),
-        subjects_mode: document.querySelector('input[name="subjects_mode"]:checked').value,
-        selected_subjects: selectedSubjects,
-        hall_name: document.getElementById("new-student-hall")?.value || currentHallsList[0] || "Hall 1",
+        password: customPw,
+        students: studentsArr,
+        student_name: firstStudent.name,
+        class_level: firstStudent.class_level,
+        school_name: firstStudent.school_name,
+        subjects_mode: firstStudent.subjects_mode,
+        selected_subjects: firstStudent.selected_subjects,
+        hall_name: firstStudent.hall_name,
         student_fee: 0
       };
       try {
@@ -1638,12 +2022,16 @@
         if (!response.ok) throw new Error(data.error || "Could not create family.");
         closeModal("modal-new-family");
         document.getElementById("form-new-family").reset();
+        const extraWrap = document.getElementById("new-family-extra-siblings");
+        if (extraWrap) extraWrap.innerHTML = "";
         await Promise.all([loadFamilies(), loadFees(), loadStats(), loadAttendance()]);
-        if (data.id || data.family_id) {
-          openFamilyDetailsDrawer(data.id || data.family_id);
-        } else {
-          alert("Family and student added.");
-        }
+        openShareLoginModal({
+          type: "family",
+          name: data.guardian_name || payload.guardian_name,
+          phone: data.guardian_phone || payload.guardian_phone,
+          password: data.password || customPw,
+          extra: `Children: ${studentsArr.map(s => `${s.name} (${s.class_level})`).join(", ")}`
+        });
       } catch (error) {
         alert(error.message || "Could not create family.");
       }
@@ -1797,6 +2185,9 @@
     }
 
     // SETTINGS
+    let currentPaymentMethods = [];
+    let currentClassesList = ["Nursery","Prep","Class 1","Class 2","Class 3","Class 4","Class 5","Class 6","Class 7","Class 8","Pre-9th","Class 9","Class 10","1st Year","2nd Year"];
+
     async function loadSettings() {
       try {
         const res = await fetch("/api/settings");
@@ -1807,9 +2198,31 @@
         document.getElementById("set-jazzcash-number").value = data.jazzcash_number || "";
         document.getElementById("set-easypaisa-title").value = data.easypaisa_title || "PEMS ACADEMY";
         document.getElementById("set-easypaisa-number").value = data.easypaisa_number || "";
+
+        currentPaymentMethods = Array.isArray(data.payment_methods) ? data.payment_methods : [];
+        renderPaymentMethodsList();
+
+        const perms = data.teacher_permissions || {};
+        const permEl = document.getElementById("perm-teacher-sunday");
+        if (permEl) permEl.checked = perms.allow_teacher_sunday_schedule !== false;
+
+        const wa = data.whatsapp_config || {};
+        const waEn = document.getElementById("wa-api-enabled");
+        if (waEn) waEn.checked = Boolean(wa.enabled);
+        const waDetails = document.getElementById("wa-credentials-details");
+        if (waDetails) waDetails.open = Boolean(wa.enabled);
+        const waPid = document.getElementById("wa-phone-number-id");
+        if (waPid) waPid.value = wa.phone_number_id || "";
+        const waTpl = document.getElementById("wa-template-name");
+        if (waTpl) waTpl.value = wa.template_name || "fee_reminder";
+        const waTok = document.getElementById("wa-access-token");
+        if (waTok) waTok.value = "";
+        const waTokSt = document.getElementById("wa-token-status");
+        if (waTokSt) waTokSt.textContent = wa.has_access_token ? `(Saved: ${wa.access_token_masked})` : "(Not set)";
       } catch (e) {
         console.error("Error loading settings", e);
       }
+      loadDynamicClasses();
       loadSundaySchedule();
       loadTeacherReminderSettings();
     }
@@ -3357,13 +3770,13 @@
       `;
 
       const allClasses = data.classes || [];
-      const previousClass = classSelect.value;
+      const previousClass = classSelect.value || "ALL";
       classSelect.innerHTML = `<option value="ALL">All Classes</option>` + allClasses.map(cls =>
         `<option value="${escapeHtml(cls.class_level)}">${escapeHtml(cls.class_level)}</option>`
       ).join("");
-      classSelect.value = allClasses.some(cls => cls.class_level === previousClass)
+      classSelect.value = previousClass === "ALL" || allClasses.some(cls => cls.class_level === previousClass)
         ? previousClass
-        : (allClasses[0]?.class_level || "ALL");
+        : "ALL";
       const classes = classSelect.value === "ALL"
         ? allClasses
         : allClasses.filter(cls => cls.class_level === classSelect.value);
@@ -3483,6 +3896,768 @@
           </div>`;
       }).join("");
     }
+
+    // ==================== UPGRADED MODULES: SUNDAY BANNER, SETTINGS, CLASSES, TEACHERS, LOGIN SHARE ====================
+    let adminSundayPickerOpen = false;
+    let adminCurrentSundayRec = null;
+
+    function isAdminIsoSunday(isoDate) {
+      if (!isoDate) return false;
+      const [y, m, d] = isoDate.split("-").map(Number);
+      if (!y || !m || !d) return false;
+      return new Date(y, m - 1, d).getDay() === 0;
+    }
+
+    async function refreshAdminSundayBanner(selectedDate) {
+      const banner = document.getElementById("admin-sunday-banner");
+      if (!banner) return;
+      if (!isAdminIsoSunday(selectedDate)) {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+        adminSundayPickerOpen = false;
+        return;
+      }
+      banner.classList.remove("hidden");
+      try {
+        const res = await fetch(`/api/sunday-schedule?date=${encodeURIComponent(selectedDate)}`);
+        const list = res.ok ? await res.json() : [];
+        adminCurrentSundayRec = Array.isArray(list) && list.length ? list[0] : null;
+      } catch (e) {
+        adminCurrentSundayRec = null;
+      }
+      renderAdminSundayBanner(selectedDate);
+    }
+
+    function renderAdminSundayBanner(selectedDate) {
+      const banner = document.getElementById("admin-sunday-banner");
+      if (!banner) return;
+      const rec = adminCurrentSundayRec;
+      if (!rec) {
+        banner.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="font-extrabold text-amber-950"><i class="fa-solid fa-sun text-amber-600 mr-1"></i> Sunday Holiday (${escapeHtml(selectedDate)})</p>
+              <p class="text-[11px] text-amber-800">No classes scheduled yet. Enable all classes or pick specific classes for this Sunday.</p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="adminEnableAllSunday('${escapeHtml(selectedDate)}')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Enable All Classes</button>
+              <button type="button" onclick="toggleAdminSundayPicker('${escapeHtml(selectedDate)}')" class="px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Select Classes</button>
+            </div>
+          </div>
+          ${adminSundayPickerOpen ? renderAdminSundayPickerHtml(selectedDate, [], "") : ""}
+        `;
+        return;
+      }
+      const clsBadges = (rec.classes || []).map(c => `<span class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-amber-900">${escapeHtml(c)}</span>`).join("");
+      banner.innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="space-y-1">
+            <p class="font-extrabold text-amber-950"><i class="fa-solid fa-sun text-amber-600 mr-1"></i> Custom Sunday Active (${(rec.classes || []).length} classes)${rec.note ? ` · ${escapeHtml(rec.note)}` : ""}</p>
+            <div class="flex flex-wrap gap-1">${clsBadges}</div>
+          </div>
+          <div class="flex flex-wrap gap-1.5 shrink-0">
+            <button type="button" onclick="adminNotifySundayParents('${escapeHtml(selectedDate)}')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px]"><i class="fa-solid fa-bell mr-1"></i>Notify Parents</button>
+            <button type="button" onclick="toggleAdminSundayPicker('${escapeHtml(selectedDate)}')" class="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Edit Classes</button>
+            <button type="button" onclick="adminTurnOffSunday('${escapeHtml(selectedDate)}')" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-[11px]">Turn Off</button>
+          </div>
+        </div>
+        ${adminSundayPickerOpen ? renderAdminSundayPickerHtml(selectedDate, rec.classes || [], rec.note || "") : ""}
+      `;
+    }
+
+    function renderAdminSundayPickerHtml(selectedDate, selectedClasses, note) {
+      const selSet = new Set(selectedClasses || []);
+      const chips = currentClassesList.map(c => `
+        <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-white cursor-pointer text-[11px] font-semibold">
+          <input type="checkbox" name="a-sun-cls" value="${escapeHtml(c)}" ${selSet.has(c) ? "checked" : ""} class="accent-amber-600">
+          <span>${escapeHtml(c)}</span>
+        </label>
+      `).join("");
+      return `
+        <div class="pt-2 border-t border-amber-200 space-y-2">
+          <div class="flex flex-wrap gap-1">
+            <button type="button" onclick="applyAdminSundayPreset('ALL')" class="px-2 py-0.5 rounded bg-amber-200/70 text-amber-950 font-bold text-[10px]">All</button>
+            <button type="button" onclick="applyAdminSundayPreset('PRIMARY')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Primary</button>
+            <button type="button" onclick="applyAdminSundayPreset('MIDDLE')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Middle</button>
+            <button type="button" onclick="applyAdminSundayPreset('HIGH')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">High</button>
+            <button type="button" onclick="applyAdminSundayPreset('NONE')" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-bold text-[10px]">Clear</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">${chips}</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="a-sun-note" value="${escapeHtml(note)}" placeholder="Optional note (e.g. Exam Prep)" class="flex-1 min-w-[160px] border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-950 cursor-pointer">
+              <input type="checkbox" id="a-sun-notify" class="accent-indigo-600"> Notify Parents
+            </label>
+            <button type="button" onclick="saveAdminSundaySelection('${escapeHtml(selectedDate)}')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Save Sunday</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleAdminSundayPicker(selectedDate) {
+      adminSundayPickerOpen = !adminSundayPickerOpen;
+      renderAdminSundayBanner(selectedDate);
+    }
+
+    function applyAdminSundayPreset(preset) {
+      const primary = new Set(["Nursery","Prep","Class 1","Class 2","Class 3","Class 4","Class 5"]);
+      const middle = new Set(["Class 6","Class 7","Class 8"]);
+      const high = new Set(["Pre-9th","Class 9","Class 10","1st Year","2nd Year"]);
+      document.querySelectorAll('input[name="a-sun-cls"]').forEach(cb => {
+        if (preset === "ALL") cb.checked = true;
+        else if (preset === "NONE") cb.checked = false;
+        else if (preset === "PRIMARY") cb.checked = primary.has(cb.value);
+        else if (preset === "MIDDLE") cb.checked = middle.has(cb.value);
+        else if (preset === "HIGH") cb.checked = high.has(cb.value);
+      });
+    }
+
+    async function adminEnableAllSunday(selectedDate) {
+      try {
+        const res = await fetch("/api/sunday-schedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date: selectedDate, classes: currentClassesList, note: "", notify_parents: false })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not enable Sunday classes.");
+        adminSundayPickerOpen = false;
+        loadAttendance(selectedDate);
+      } catch (e) { alert(e.message); }
+    }
+
+    async function saveAdminSundaySelection(selectedDate) {
+      const selected = Array.from(document.querySelectorAll('input[name="a-sun-cls"]:checked')).map(cb => cb.value);
+      if (!selected.length) return alert("Select at least one class.");
+      const note = document.getElementById("a-sun-note")?.value?.trim() || "";
+      const notify = Boolean(document.getElementById("a-sun-notify")?.checked);
+      try {
+        const res = await fetch("/api/sunday-schedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date: selectedDate, classes: selected, note, notify_parents: notify })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save Sunday schedule.");
+        adminSundayPickerOpen = false;
+        if (notify) alert(`Sunday classes saved & notified ${data.notified_families || 0} families.`);
+        loadAttendance(selectedDate);
+      } catch (e) { alert(e.message); }
+    }
+
+    async function adminNotifySundayParents(selectedDate) {
+      if (!adminCurrentSundayRec) return;
+      if (!confirm("Send push notification to parents of scheduled Sunday classes?")) return;
+      try {
+        const res = await fetch("/api/sunday-schedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            date: selectedDate,
+            classes: adminCurrentSundayRec.classes || [],
+            note: adminCurrentSundayRec.note || "",
+            notify_parents: true
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not notify parents.");
+        alert(`Notified ${data.notified_families || 0} families.`);
+      } catch (e) { alert(e.message); }
+    }
+
+    async function adminTurnOffSunday(selectedDate) {
+      if (!confirm("Turn off custom Sunday classes for this date?")) return;
+      try {
+        const res = await fetch("/api/sunday-schedule", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: selectedDate })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not remove Sunday schedule.");
+        adminSundayPickerOpen = false;
+        loadAttendance(selectedDate);
+      } catch (e) { alert(e.message); }
+    }
+
+    // SAAS SETTINGS SIDEBAR
+    function switchSettingsPanel(panelKey) {
+      document.querySelectorAll(".settings-panel").forEach(el => el.classList.add("hidden"));
+      document.querySelectorAll(".settings-nav-btn").forEach(el => el.classList.remove("active"));
+      document.getElementById("set-panel-" + panelKey)?.classList.remove("hidden");
+      document.getElementById("set-nav-" + panelKey)?.classList.add("active");
+    }
+
+    // FLEXIBLE PAYMENT METHODS
+    function renderPaymentMethodsList() {
+      const el = document.getElementById("payment-methods-list");
+      if (!el) return;
+      if (!currentPaymentMethods.length) {
+        el.innerHTML = `<p class="text-xs text-slate-400">No payment methods configured yet.</p>`;
+        return;
+      }
+      el.innerHTML = currentPaymentMethods.map(pm => {
+        const isCash = pm.code === "CASH" || pm.locked;
+        return `
+          <div class="p-3 rounded-xl border ${pm.enabled ? "border-slate-200 bg-white" : "border-slate-200/70 bg-slate-50 opacity-75"} flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-extrabold text-slate-900">${escapeHtml(pm.label || pm.code)}</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${Number(pm.extra_fee) > 0 ? "bg-amber-50 text-amber-800 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}">+Rs. ${Number(pm.extra_fee) || 0}</span>
+                ${isCash ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600">Always ON</span>` : ""}
+              </div>
+              ${!isCash ? `<p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(pm.account_title || "")}${pm.account_number ? ` · <span class="font-mono font-semibold text-slate-700">${escapeHtml(pm.account_number)}</span>` : ""}</p>` : `<p class="text-[11px] text-slate-500 mt-0.5">Direct cash payment at academy counter</p>`}
+            </div>
+            ${!isCash ? `
+            <div class="flex items-center gap-1.5 shrink-0">
+              <label class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 mr-1 cursor-pointer">
+                <input type="checkbox" ${pm.enabled ? "checked" : ""} onchange="togglePaymentMethod('${escapeHtml(pm.id)}', this.checked)" class="accent-blue-600"> ON
+              </label>
+              <button type="button" onclick="openPaymentMethodForm('${escapeHtml(pm.id)}')" class="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 text-[11px] font-bold rounded-lg">Edit</button>
+              <button type="button" onclick="deletePaymentMethod('${escapeHtml(pm.id)}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold rounded-lg"><i class="fa-solid fa-trash"></i></button>
+            </div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function openPaymentMethodForm(editId = "") {
+      const drawer = document.getElementById("pm-form-drawer");
+      if (!drawer) return;
+      drawer.classList.remove("hidden");
+      document.getElementById("pm-edit-id").value = editId || "";
+      if (editId) {
+        const pm = currentPaymentMethods.find(m => m.id === editId);
+        if (pm) {
+          document.getElementById("pm-form-title").textContent = "Edit Online Payment Account";
+          document.getElementById("pm-code").value = pm.code || "OTHER";
+          document.getElementById("pm-label").value = pm.label || "";
+          document.getElementById("pm-title").value = pm.account_title || "";
+          document.getElementById("pm-number").value = pm.account_number || "";
+          document.getElementById("pm-extra-fee").value = pm.extra_fee ?? 0;
+          return;
+        }
+      }
+      document.getElementById("pm-form-title").textContent = "Add Online Payment Account";
+      document.getElementById("pm-code").value = "JAZZCASH";
+      document.getElementById("pm-label").value = "JazzCash";
+      document.getElementById("pm-title").value = "PEMS ACADEMY";
+      document.getElementById("pm-number").value = "";
+      document.getElementById("pm-extra-fee").value = 0;
+    }
+
+    function closePaymentMethodForm() {
+      document.getElementById("pm-form-drawer")?.classList.add("hidden");
+    }
+
+    function onPmCodeChange() {
+      const code = document.getElementById("pm-code")?.value;
+      const labelEl = document.getElementById("pm-label");
+      if (!labelEl || document.getElementById("pm-edit-id")?.value) return;
+      const map = { JAZZCASH: "JazzCash", EASYPAISA: "EasyPaisa", BANK: "Bank / Raast", SADAPAY: "SadaPay", NAYAPAY: "NayaPay", OTHER: "Online Account" };
+      labelEl.value = map[code] || "Online Account";
+    }
+
+    async function persistPaymentMethods(updated) {
+      try {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ payment_methods: updated })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save payment methods.");
+        currentPaymentMethods = Array.isArray(data.payment_methods) ? data.payment_methods : updated;
+        renderPaymentMethodsList();
+        closePaymentMethodForm();
+      } catch (e) { alert(e.message); }
+    }
+
+    function savePaymentMethodItem() {
+      const editId = document.getElementById("pm-edit-id").value;
+      const code = document.getElementById("pm-code").value;
+      const label = document.getElementById("pm-label").value.trim() || code;
+      const account_title = document.getElementById("pm-title").value.trim();
+      const account_number = document.getElementById("pm-number").value.trim();
+      const extra_fee = Math.max(0, Number(document.getElementById("pm-extra-fee").value) || 0);
+      if (!account_number) return alert("Enter an account number or IBAN.");
+      const updated = currentPaymentMethods.map(m => ({ ...m }));
+      if (editId) {
+        const idx = updated.findIndex(m => m.id === editId);
+        if (idx >= 0) updated[idx] = { ...updated[idx], code, label, account_title, account_number, extra_fee };
+      } else {
+        updated.push({ id: "pm-" + Date.now(), code, label, account_title, account_number, extra_fee, enabled: true });
+      }
+      persistPaymentMethods(updated);
+    }
+
+    function togglePaymentMethod(id, enabled) {
+      const updated = currentPaymentMethods.map(m => m.id === id ? { ...m, enabled } : m);
+      persistPaymentMethods(updated);
+    }
+
+    function deletePaymentMethod(id) {
+      if (!confirm("Remove this payment account?")) return;
+      const updated = currentPaymentMethods.filter(m => m.id !== id);
+      persistPaymentMethods(updated);
+    }
+
+    // DYNAMIC CLASSES MANAGER
+    async function loadDynamicClasses() {
+      try {
+        const res = await fetch("/api/classes");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.classes) && data.classes.length) {
+          currentClassesList = data.classes;
+          syncAllClassDropdowns();
+          renderClassesManagerList();
+        }
+      } catch (e) {}
+    }
+
+    function syncAllClassDropdowns() {
+      const opts = currentClassesList.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      ["new-student-class", "sibling-class", "quiz-class"].forEach(id => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = opts;
+        if (currentClassesList.includes(prev)) sel.value = prev;
+      });
+      const attCls = document.getElementById("att-class-filter");
+      if (attCls) {
+        const prev = attCls.value;
+        attCls.innerHTML = `<option value="ALL">All Classes</option>` + opts;
+        attCls.value = (prev === "ALL" || currentClassesList.includes(prev)) ? prev : "ALL";
+      }
+      const sunWrap = document.getElementById("sunday-class-options");
+      if (sunWrap) {
+        sunWrap.innerHTML = currentClassesList.map(c => `<label class="flex items-center space-x-1 px-2 py-1 border border-amber-200 rounded-lg bg-white"><input type="checkbox" name="sunday-class" value="${escapeHtml(c)}"><span>${escapeHtml(c)}</span></label>`).join("");
+      }
+    }
+
+    function renderClassesManagerList() {
+      const el = document.getElementById("classes-manager-list");
+      if (!el) return;
+      el.innerHTML = currentClassesList.map(c => `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50">
+          <span class="text-xs font-bold text-slate-800 truncate">${escapeHtml(c)}</span>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="renameClassItem('${escapeHtml(c).replace(/'/g, "\\'")}')" class="px-2 py-1 bg-white border border-slate-200 hover:bg-blue-50 text-blue-700 text-[10px] font-bold rounded-lg">Rename</button>
+            <button type="button" onclick="deleteClassItem('${escapeHtml(c).replace(/'/g, "\\'")}')" class="px-2 py-1 bg-white border border-slate-200 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function addNewClassItem() {
+      const inp = document.getElementById("new-class-name-input");
+      const name = inp?.value?.trim();
+      if (!name) return alert("Enter a class name.");
+      try {
+        const res = await fetch("/api/classes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not add class.");
+        inp.value = "";
+        currentClassesList = data.classes || currentClassesList;
+        syncAllClassDropdowns();
+        renderClassesManagerList();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function renameClassItem(oldName) {
+      const newName = prompt(`Rename class "${oldName}" to:`, oldName);
+      if (!newName || newName.trim() === oldName) return;
+      try {
+        const res = await fetch("/api/classes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old_name: oldName, new_name: newName.trim() }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not rename class.");
+        currentClassesList = data.classes || currentClassesList;
+        syncAllClassDropdowns();
+        renderClassesManagerList();
+        loadFamilies();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function deleteClassItem(name) {
+      if (!confirm(`Remove "${name}" from the class list?`)) return;
+      try {
+        const res = await fetch("/api/classes", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not delete class.");
+        currentClassesList = data.classes || currentClassesList;
+        syncAllClassDropdowns();
+        renderClassesManagerList();
+      } catch (e) { alert(e.message); }
+    }
+
+    // TEACHER PERMISSIONS & OPTIONAL WHATSAPP API
+    async function saveTeacherPermissionsUI() {
+      const allow = Boolean(document.getElementById("perm-teacher-sunday")?.checked);
+      const st = document.getElementById("perm-save-status");
+      try {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ teacher_permissions: { allow_teacher_sunday_schedule: allow } })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save permissions.");
+        if (st) {
+          st.textContent = allow ? "Saved: Teachers can manage Custom Sunday Classes." : "Saved: Teachers cannot modify Custom Sunday Classes.";
+          st.classList.remove("hidden");
+        }
+      } catch (e) { alert(e.message); }
+    }
+
+    function onWaToggleChange() {
+      const on = Boolean(document.getElementById("wa-api-enabled")?.checked);
+      const details = document.getElementById("wa-credentials-details");
+      if (details) details.open = on;
+      saveWhatsAppConfigUI();
+    }
+
+    async function saveWhatsAppConfigUI() {
+      const msgEl = document.getElementById("wa-status-msg");
+      try {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            whatsapp_config: {
+              enabled: Boolean(document.getElementById("wa-api-enabled")?.checked),
+              phone_number_id: document.getElementById("wa-phone-number-id")?.value?.trim() || "",
+              template_name: document.getElementById("wa-template-name")?.value?.trim() || "fee_reminder",
+              access_token: document.getElementById("wa-access-token")?.value?.trim() || ""
+            }
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save WhatsApp config.");
+        const wa = data.whatsapp_config || {};
+        const tokSt = document.getElementById("wa-token-status");
+        if (tokSt) tokSt.textContent = wa.has_access_token ? `(Saved: ${wa.access_token_masked})` : "(Not set)";
+        const tokInp = document.getElementById("wa-access-token");
+        if (tokInp) tokInp.value = "";
+        if (msgEl) {
+          msgEl.className = "text-xs font-semibold text-emerald-700";
+          msgEl.textContent = "WhatsApp API configuration saved.";
+          msgEl.classList.remove("hidden");
+        }
+      } catch (e) {
+        if (msgEl) {
+          msgEl.className = "text-xs font-semibold text-rose-600";
+          msgEl.textContent = e.message;
+          msgEl.classList.remove("hidden");
+        }
+      }
+    }
+
+    async function testWhatsAppConfigUI() {
+      const phone = document.getElementById("wa-test-phone")?.value?.trim();
+      if (!phone) return alert("Enter a test phone number first.");
+      const msgEl = document.getElementById("wa-status-msg");
+      try {
+        const res = await fetch("/api/settings/test-whatsapp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Test failed.");
+        if (msgEl) {
+          msgEl.className = "text-xs font-semibold text-emerald-700";
+          msgEl.textContent = data.message || "Test message sent!";
+          msgEl.classList.remove("hidden");
+        }
+      } catch (e) {
+        if (msgEl) {
+          msgEl.className = "text-xs font-semibold text-rose-600";
+          msgEl.textContent = e.message;
+          msgEl.classList.remove("hidden");
+        }
+      }
+    }
+
+    // MULTI-SIBLING ADMISSION & UNIQUE PASSWORD GENERATOR
+    function generateReadableCode() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      const arr = Array.from(bytes, b => chars[b % chars.length]);
+      return arr.slice(0, 4).join("") + "-" + arr.slice(4).join("");
+    }
+
+    function generateNfPassword() {
+      const existing = new Set((currentFamiliesList || []).map(f => (f.password || "").toUpperCase()));
+      let code = generateReadableCode();
+      for (let i = 0; i < 20 && existing.has(code); i++) code = generateReadableCode();
+      const inp = document.getElementById("new-family-password");
+      if (inp) inp.value = code;
+    }
+
+    function addNewFamilySiblingRow() {
+      const wrap = document.getElementById("new-family-extra-siblings");
+      if (!wrap) return;
+      const clsOpts = currentClassesList.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      const hallOpts = (currentHallsList.length ? currentHallsList : ["Hall 1", "Hall 2"]).map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join("");
+      const div = document.createElement("div");
+      div.className = "extra-sib-row p-3 rounded-xl bg-blue-50/60 border border-blue-100 space-y-2";
+      div.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold text-blue-900">Additional Sibling</span>
+          <button type="button" onclick="this.closest('.extra-sib-row').remove()" class="text-rose-500 hover:text-rose-700 text-xs font-bold">Remove</button>
+        </div>
+        <input type="text" required placeholder="Sibling Full Name" class="sib-name w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+        <div class="grid grid-cols-2 gap-2">
+          <select class="sib-class w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs outline-none">${clsOpts}</select>
+          <select class="sib-hall w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs outline-none">${hallOpts}</select>
+        </div>
+      `;
+      wrap.appendChild(div);
+    }
+
+    // 1-TAP FREE WHATSAPP LOGIN SHARE MODAL
+    function openShareLoginModal({ type, name, phone, password, extra }) {
+      const origin = window.location.origin;
+      const url = type === "teacher" ? `${origin}/login?role=teacher` : `${origin}/parent`;
+      const roleLabel = type === "teacher" ? "Teacher Portal" : "Parent Portal";
+      const lines = [
+        `Assalam-o-Alaikum ${name},`,
+        `Your PEMS Academy ${roleLabel} login details:`,
+        `Portal Link: ${url}`,
+        `Phone: ${phone}`,
+        password ? `Password: ${password}` : `(Use your existing saved password)`,
+        extra || ""
+      ].filter(Boolean);
+      const msg = lines.join("\n");
+      document.getElementById("share-login-title").textContent = `Share ${roleLabel} Login`;
+      document.getElementById("share-login-text").value = msg;
+      const digits = String(phone || "").replace(/\D+/g, "");
+      const waNum = digits.startsWith("0") ? ("92" + digits.slice(1)) : digits;
+      document.getElementById("share-login-wa-link").href = `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`;
+      openModal("modal-share-login");
+    }
+
+    function copyShareLoginText() {
+      const ta = document.getElementById("share-login-text");
+      if (!ta) return;
+      navigator.clipboard?.writeText(ta.value).then(() => alert("Login details copied!"));
+    }
+
+    // OPTIONAL TEACHERS TAB CRUD
+    let currentTeachersList = [];
+    const DEFAULT_TEACHER_SUBJECTS = ["Math", "Physics", "Chemistry", "Biology", "Computer", "English", "Urdu", "Islamiat", "Pak Studies", "General Science", "All Primary"];
+    let selectedTeacherSubjects = new Set();
+
+    async function loadTeachersTab() {
+      const grid = document.getElementById("teachers-grid");
+      if (!grid) return;
+      try {
+        const res = await fetch("/api/teachers");
+        if (!res.ok) throw new Error("Could not load teachers.");
+        currentTeachersList = await res.json();
+        renderTeachersGrid();
+      } catch (e) {
+        grid.innerHTML = `<div class="col-span-full bg-white rounded-2xl border border-rose-200 p-6 text-center text-xs text-rose-600">${escapeHtml(e.message)}</div>`;
+      }
+    }
+
+    function renderTeachersGrid() {
+      const grid = document.getElementById("teachers-grid");
+      if (!grid) return;
+      if (!currentTeachersList.length) {
+        grid.innerHTML = `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2"><p class="text-xs font-bold text-slate-700">No individual teacher accounts added yet.</p><p class="text-[11px] text-slate-400">Your existing Teacher Portal login continues working as normal. Add teachers here whenever you want individual phone logins &amp; per-hall isolation.</p></div>`;
+        return;
+      }
+      grid.innerHTML = currentTeachersList.map(t => {
+        const hallsText = (t.halls || ["ALL"]).includes("ALL") ? "All Halls" : (t.halls || []).join(", ");
+        const subChips = (t.subjects || []).map(s => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">${escapeHtml(s)}</span>`).join("");
+        return `
+          <div class="bg-white rounded-2xl border ${t.is_active ? "border-slate-200" : "border-rose-200 opacity-75"} p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div class="space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(t.name)}</h3>
+                  <p class="text-xs text-slate-500 font-mono">${escapeHtml(t.phone)}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${t.is_active ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}">${t.is_active ? "Active" : "Disabled"}</span>
+              </div>
+              <p class="text-[11px] font-bold text-slate-600"><i class="fa-solid fa-building-columns mr-1 text-indigo-500"></i>${escapeHtml(hallsText)}</p>
+              ${subChips ? `<div class="flex flex-wrap gap-1">${subChips}</div>` : ""}
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+              <button type="button" onclick="openShareLoginModal({type:'teacher', name:'${escapeHtml(t.name).replace(/'/g,"\\'")}', phone:'${escapeHtml(t.phone)}', password:'', extra:'Halls: ${escapeHtml(hallsText).replace(/'/g,"\\'")}'})" class="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold rounded-lg"><i class="fa-brands fa-whatsapp mr-1"></i>Login</button>
+              <button type="button" onclick="openTeacherModal('${escapeHtml(t.id)}')" class="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 text-[11px] font-bold rounded-lg">Edit</button>
+              <button type="button" onclick="toggleTeacherActive('${escapeHtml(t.id)}', ${!t.is_active})" class="px-2.5 py-1 bg-slate-100 hover:bg-amber-50 text-amber-800 text-[11px] font-bold rounded-lg">${t.is_active ? "Disable" : "Enable"}</button>
+              <button type="button" onclick="deleteTeacher('${escapeHtml(t.id)}')" class="ml-auto px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold rounded-lg"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function openTeacherModal(editId = "") {
+      document.getElementById("t-edit-id").value = editId || "";
+      const existing = editId ? currentTeachersList.find(t => t.id === editId) : null;
+      document.getElementById("teacher-modal-title").textContent = existing ? "Edit Teacher" : "Add New Teacher";
+      document.getElementById("t-name").value = existing ? existing.name : "";
+      document.getElementById("t-phone").value = existing ? existing.phone : "";
+      document.getElementById("t-password").value = "";
+      document.getElementById("t-password").type = "password";
+
+      if (existing) {
+        document.getElementById("t-pw-saved-banner").classList.remove("hidden");
+        document.getElementById("t-pw-input-wrap").classList.add("hidden");
+        document.getElementById("t-pw-keep-btn").classList.remove("hidden");
+      } else {
+        document.getElementById("t-pw-saved-banner").classList.add("hidden");
+        document.getElementById("t-pw-input-wrap").classList.remove("hidden");
+        document.getElementById("t-pw-keep-btn").classList.add("hidden");
+      }
+
+      renderTeacherHallsPicker(existing ? existing.halls : ["ALL"]);
+      selectedTeacherSubjects = new Set(existing ? (existing.subjects || []) : []);
+      renderTeacherSubjectsPicker();
+      openModal("modal-teacher");
+    }
+
+    function revealTeacherPasswordEdit(show) {
+      document.getElementById("t-pw-saved-banner").classList.toggle("hidden", show);
+      document.getElementById("t-pw-input-wrap").classList.toggle("hidden", !show);
+      if (!show) document.getElementById("t-password").value = "";
+    }
+
+    function toggleTeacherPwEye() {
+      const inp = document.getElementById("t-password");
+      const eye = document.getElementById("t-pw-eye");
+      if (inp.type === "password") { inp.type = "text"; eye.classList.replace("fa-eye", "fa-eye-slash"); }
+      else { inp.type = "password"; eye.classList.replace("fa-eye-slash", "fa-eye"); }
+    }
+
+    function generateTeacherPw() {
+      const inp = document.getElementById("t-password");
+      inp.value = generateReadableCode();
+      inp.type = "text";
+    }
+
+    function renderTeacherHallsPicker(selectedHalls) {
+      const wrap = document.getElementById("t-halls-picker");
+      if (!wrap) return;
+      const halls = currentHallsList.length ? currentHallsList : ["Hall 1", "Hall 2"];
+      const isAll = !selectedHalls || !selectedHalls.length || selectedHalls.includes("ALL");
+      const selSet = new Set(selectedHalls || []);
+      wrap.innerHTML = `
+        <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold cursor-pointer">
+          <input type="checkbox" id="t-hall-all" value="ALL" ${isAll ? "checked" : ""} onchange="onTeacherHallCheck(true)" class="accent-indigo-600"> All Halls
+        </label>
+        ${halls.map(h => `
+          <label class="t-ind-hall-lbl inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold cursor-pointer ${isAll ? "opacity-50" : ""}">
+            <input type="checkbox" name="t-hall-item" value="${escapeHtml(h)}" ${!isAll && selSet.has(h) ? "checked" : ""} onchange="onTeacherHallCheck(false)" class="accent-blue-600"> ${escapeHtml(h)}
+          </label>
+        `).join("")}
+      `;
+    }
+
+    function onTeacherHallCheck(allClicked) {
+      const allCb = document.getElementById("t-hall-all");
+      const indCbs = document.querySelectorAll('input[name="t-hall-item"]');
+      if (allClicked && allCb.checked) {
+        indCbs.forEach(cb => { cb.checked = false; });
+      } else if (!allClicked) {
+        const anyInd = Array.from(indCbs).some(cb => cb.checked);
+        allCb.checked = !anyInd;
+      }
+      document.querySelectorAll(".t-ind-hall-lbl").forEach(lbl => lbl.classList.toggle("opacity-50", allCb.checked));
+    }
+
+    function renderTeacherSubjectsPicker() {
+      const wrap = document.getElementById("t-subjects-chips");
+      if (!wrap) return;
+      const allSubs = Array.from(new Set([...DEFAULT_TEACHER_SUBJECTS, ...selectedTeacherSubjects]));
+      wrap.innerHTML = allSubs.map(sub => {
+        const active = selectedTeacherSubjects.has(sub);
+        return `<button type="button" onclick="toggleTeacherSubject('${escapeHtml(sub).replace(/'/g,"\\'")}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${active ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}">${escapeHtml(sub)}</button>`;
+      }).join("");
+    }
+
+    function toggleTeacherSubject(sub) {
+      if (selectedTeacherSubjects.has(sub)) selectedTeacherSubjects.delete(sub);
+      else selectedTeacherSubjects.add(sub);
+      renderTeacherSubjectsPicker();
+    }
+
+    function addCustomTeacherSubject() {
+      const inp = document.getElementById("t-custom-subject");
+      const val = inp?.value?.trim();
+      if (!val) return;
+      selectedTeacherSubjects.add(val);
+      inp.value = "";
+      renderTeacherSubjectsPicker();
+    }
+
+    async function submitTeacherForm(event) {
+      event.preventDefault();
+      const editId = document.getElementById("t-edit-id").value;
+      const allCb = document.getElementById("t-hall-all");
+      const halls = allCb?.checked
+        ? ["ALL"]
+        : Array.from(document.querySelectorAll('input[name="t-hall-item"]:checked')).map(cb => cb.value);
+      const payload = {
+        name: document.getElementById("t-name").value.trim(),
+        phone: document.getElementById("t-phone").value.trim(),
+        halls: halls.length ? halls : ["ALL"],
+        subjects: Array.from(selectedTeacherSubjects)
+      };
+      const pwVal = document.getElementById("t-password").value.trim();
+      if (pwVal) payload.password = pwVal;
+
+      try {
+        const res = await fetch(editId ? `/api/teachers/${editId}` : "/api/teachers", {
+          method: editId ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not save teacher.");
+        closeModal("modal-teacher");
+        await loadTeachersTab();
+        if (!editId || data.plain_password) {
+          openShareLoginModal({
+            type: "teacher",
+            name: data.name,
+            phone: data.phone,
+            password: data.plain_password || "",
+            extra: `Halls: ${(data.halls || ["ALL"]).includes("ALL") ? "All Halls" : data.halls.join(", ")}`
+          });
+        }
+      } catch (e) { alert(e.message); }
+    }
+
+    async function toggleTeacherActive(id, isActive) {
+      try {
+        const res = await fetch(`/api/teachers/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: isActive })
+        });
+        if (!res.ok) throw new Error("Could not update teacher status.");
+        loadTeachersTab();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function deleteTeacher(id) {
+      if (!confirm("Delete this teacher account?")) return;
+      try {
+        const res = await fetch(`/api/teachers/${id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("Could not delete teacher.");
+        loadTeachersTab();
+      } catch (e) { alert(e.message); }
+    }
+
+    // Load dynamic classes on startup so dropdowns always reflect custom classes
+    loadDynamicClasses();
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});

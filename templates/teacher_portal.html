@@ -155,6 +155,9 @@
         </div>
       </div>
 
+      <!-- Context-Aware Sunday Classes Banner (hidden Mon-Sat, auto-shows on Sundays) -->
+      <div id="teacher-sunday-banner" class="hidden rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2.5 text-xs"></div>
+
       <!-- Students Attendance Cards -->
       <div id="teacher-attendance-list" class="space-y-2 pb-16">
         <p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>
@@ -187,6 +190,9 @@
           </button>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <label class="text-[10px] font-semibold text-slate-500">Month
+            <input id="teacher-history-month" type="month" onchange="applyTeacherHistoryMonth()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
+          </label>
           <label class="text-[10px] font-semibold text-slate-500">From
             <input id="teacher-history-start" type="date" onchange="loadTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
           </label>
@@ -200,7 +206,7 @@
           </label>
           <label class="text-[10px] font-semibold text-slate-500">Class
             <select id="teacher-history-class" onchange="renderTeacherAttendanceHistory()" class="mt-1 w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-800">
-              <option value="">Loading classes...</option>
+              <option value="ALL">All Classes</option>
             </select>
           </label>
           <label class="col-span-2 sm:col-span-1 flex items-center gap-2 self-end min-h-9 text-xs font-semibold text-slate-600">
@@ -494,15 +500,235 @@
     }
 
     let teacherAttendanceHistoryData = null;
+    let teacherClassesList = ["Nursery","Prep","Class 1","Class 2","Class 3","Class 4","Class 5","Class 6","Class 7","Class 8","Pre-9th","Class 9","Class 10","1st Year","2nd Year"];
+    let teacherCanManageSunday = true;
+    let teacherSundayPickerOpen = false;
+    let teacherCurrentSundayRec = null;
+
+    async function loadTeacherPermissionsAndClasses() {
+      try {
+        const [pRes, cRes] = await Promise.all([
+          fetch("/api/teacher/permissions"),
+          fetch("/api/classes")
+        ]);
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          teacherCanManageSunday = Boolean(pData.allow_teacher_sunday_schedule ?? true);
+        }
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          if (Array.isArray(cData.classes) && cData.classes.length) {
+            teacherClassesList = cData.classes;
+            const quizCls = document.getElementById("t-quiz-class");
+            if (quizCls) {
+              const prev = quizCls.value;
+              quizCls.innerHTML = teacherClassesList.map(c => `<option value="${escapeTeacherHtml(c)}">${escapeTeacherHtml(c)}</option>`).join("");
+              if (teacherClassesList.includes(prev)) quizCls.value = prev;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("Could not load teacher permissions/classes", e);
+      }
+    }
+    loadTeacherPermissionsAndClasses();
+
+    function isIsoSunday(isoDate) {
+      if (!isoDate) return false;
+      const [y, m, d] = isoDate.split("-").map(Number);
+      if (!y || !m || !d) return false;
+      return new Date(y, m - 1, d).getDay() === 0;
+    }
+
+    async function refreshTeacherSundayBanner(selectedDate) {
+      const banner = document.getElementById("teacher-sunday-banner");
+      if (!banner) return;
+      if (!isIsoSunday(selectedDate)) {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+        teacherSundayPickerOpen = false;
+        return;
+      }
+      banner.classList.remove("hidden");
+      try {
+        const res = await fetch(`/api/sunday-schedule?date=${encodeURIComponent(selectedDate)}`);
+        const list = res.ok ? await res.json() : [];
+        teacherCurrentSundayRec = Array.isArray(list) && list.length ? list[0] : null;
+      } catch (e) {
+        teacherCurrentSundayRec = null;
+      }
+      renderTeacherSundayBanner(selectedDate);
+    }
+
+    function renderTeacherSundayBanner(selectedDate) {
+      const banner = document.getElementById("teacher-sunday-banner");
+      if (!banner) return;
+      const rec = teacherCurrentSundayRec;
+      const canEdit = teacherCanManageSunday;
+
+      if (!rec) {
+        banner.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="font-extrabold text-amber-950"><i class="fa-solid fa-sun text-amber-600 mr-1"></i> Sunday Holiday (${escapeTeacherHtml(selectedDate)})</p>
+              <p class="text-[11px] text-amber-800">${canEdit ? "No classes scheduled yet. Enable all or pick specific classes for today." : "No custom Sunday classes scheduled by Admin for this date."}</p>
+            </div>
+            ${canEdit ? `
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="teacherEnableAllSunday('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Enable All Classes</button>
+              <button type="button" onclick="toggleTeacherSundayPicker('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Select Classes</button>
+            </div>` : ""}
+          </div>
+          ${canEdit && teacherSundayPickerOpen ? renderTeacherSundayPickerHtml(selectedDate, [], "") : ""}
+        `;
+        return;
+      }
+
+      const clsBadges = (rec.classes || []).map(c => `<span class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-amber-900">${escapeTeacherHtml(c)}</span>`).join("");
+      banner.innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="space-y-1">
+            <p class="font-extrabold text-amber-950"><i class="fa-solid fa-sun text-amber-600 mr-1"></i> Custom Sunday Active (${(rec.classes || []).length} classes)${rec.note ? ` · ${escapeTeacherHtml(rec.note)}` : ""}</p>
+            <div class="flex flex-wrap gap-1">${clsBadges}</div>
+          </div>
+          ${canEdit ? `
+          <div class="flex flex-wrap gap-1.5 shrink-0">
+            <button type="button" onclick="teacherNotifySundayParents('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px]"><i class="fa-solid fa-bell mr-1"></i>Notify Parents</button>
+            <button type="button" onclick="toggleTeacherSundayPicker('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Edit Classes</button>
+            <button type="button" onclick="teacherTurnOffSunday('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-[11px]">Turn Off</button>
+          </div>` : ""}
+        </div>
+        ${canEdit && teacherSundayPickerOpen ? renderTeacherSundayPickerHtml(selectedDate, rec.classes || [], rec.note || "") : ""}
+      `;
+    }
+
+    function renderTeacherSundayPickerHtml(selectedDate, selectedClasses, note) {
+      const selSet = new Set(selectedClasses || []);
+      const chips = teacherClassesList.map(c => `
+        <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-white cursor-pointer text-[11px] font-semibold">
+          <input type="checkbox" name="t-sun-cls" value="${escapeTeacherHtml(c)}" ${selSet.has(c) ? "checked" : ""} class="accent-amber-600">
+          <span>${escapeTeacherHtml(c)}</span>
+        </label>
+      `).join("");
+      return `
+        <div class="pt-2 border-t border-amber-200 space-y-2">
+          <div class="flex flex-wrap gap-1">
+            <button type="button" onclick="applyTeacherSundayPreset('ALL')" class="px-2 py-0.5 rounded bg-amber-200/70 text-amber-950 font-bold text-[10px]">All</button>
+            <button type="button" onclick="applyTeacherSundayPreset('PRIMARY')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Primary</button>
+            <button type="button" onclick="applyTeacherSundayPreset('MIDDLE')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Middle</button>
+            <button type="button" onclick="applyTeacherSundayPreset('HIGH')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">High</button>
+            <button type="button" onclick="applyTeacherSundayPreset('NONE')" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-bold text-[10px]">Clear</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">${chips}</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="t-sun-note" value="${escapeTeacherHtml(note)}" placeholder="Optional note (e.g. Exam Prep)" class="flex-1 min-w-[140px] border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-950 cursor-pointer">
+              <input type="checkbox" id="t-sun-notify" class="accent-indigo-600"> Notify Parents
+            </label>
+            <button type="button" onclick="saveTeacherSundaySelection('${escapeTeacherHtml(selectedDate)}')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Save Sunday</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleTeacherSundayPicker(selectedDate) {
+      teacherSundayPickerOpen = !teacherSundayPickerOpen;
+      renderTeacherSundayBanner(selectedDate);
+    }
+
+    function applyTeacherSundayPreset(preset) {
+      const primary = new Set(["Nursery","Prep","Class 1","Class 2","Class 3","Class 4","Class 5"]);
+      const middle = new Set(["Class 6","Class 7","Class 8"]);
+      const high = new Set(["Pre-9th","Class 9","Class 10","1st Year","2nd Year"]);
+      document.querySelectorAll('input[name="t-sun-cls"]').forEach(cb => {
+        if (preset === "ALL") cb.checked = true;
+        else if (preset === "NONE") cb.checked = false;
+        else if (preset === "PRIMARY") cb.checked = primary.has(cb.value);
+        else if (preset === "MIDDLE") cb.checked = middle.has(cb.value);
+        else if (preset === "HIGH") cb.checked = high.has(cb.value);
+      });
+    }
+
+    async function teacherEnableAllSunday(selectedDate) {
+      const res = await fetch("/api/sunday-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: selectedDate, classes: teacherClassesList, note: "", notify_parents: false })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "Could not enable Sunday classes.");
+      teacherSundayPickerOpen = false;
+      loadTeacherAttendance();
+    }
+
+    async function saveTeacherSundaySelection(selectedDate) {
+      const selected = Array.from(document.querySelectorAll('input[name="t-sun-cls"]:checked')).map(cb => cb.value);
+      if (!selected.length) return alert("Select at least one class.");
+      const note = document.getElementById("t-sun-note")?.value?.trim() || "";
+      const notify = Boolean(document.getElementById("t-sun-notify")?.checked);
+      const res = await fetch("/api/sunday-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: selectedDate, classes: selected, note, notify_parents: notify })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "Could not save Sunday schedule.");
+      teacherSundayPickerOpen = false;
+      if (notify) alert(`Sunday classes saved & notified ${data.notified_families || 0} families.`);
+      loadTeacherAttendance();
+    }
+
+    async function teacherNotifySundayParents(selectedDate) {
+      if (!teacherCurrentSundayRec) return;
+      if (!confirm("Send a push notification to parents of the scheduled Sunday classes?")) return;
+      const res = await fetch("/api/sunday-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date: selectedDate,
+          classes: teacherCurrentSundayRec.classes || [],
+          note: teacherCurrentSundayRec.note || "",
+          notify_parents: true
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "Could not notify parents.");
+      alert(`Notified ${data.notified_families || 0} families about Sunday classes.`);
+    }
+
+    async function teacherTurnOffSunday(selectedDate) {
+      if (!confirm("Turn off custom Sunday classes for this date?")) return;
+      const res = await fetch("/api/sunday-schedule", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedDate })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "Could not remove Sunday schedule.");
+      teacherSundayPickerOpen = false;
+      loadTeacherAttendance();
+    }
+
+    function applyTeacherHistoryMonth() {
+      const m = document.getElementById("teacher-history-month")?.value;
+      if (!m || !m.includes("-")) return;
+      const [y, mo] = m.split("-").map(Number);
+      const lastDay = new Date(y, mo, 0).getDate();
+      document.getElementById("teacher-history-start").value = `${m}-01`;
+      document.getElementById("teacher-history-end").value = `${m}-${String(lastDay).padStart(2, "0")}`;
+      loadTeacherAttendanceHistory();
+    }
 
     async function loadTeacherAttendanceHistory() {
       const startEl = document.getElementById("teacher-history-start");
       const endEl = document.getElementById("teacher-history-end");
+      const monthEl = document.getElementById("teacher-history-month");
       const resultsEl = document.getElementById("teacher-history-results");
       if (!startEl || !endEl || !resultsEl) return;
       const today = getPktTodayIso();
       if (!startEl.value) startEl.value = `${today.slice(0, 7)}-01`;
       if (!endEl.value) endEl.value = today;
+      if (monthEl && !monthEl.value) monthEl.value = today.slice(0, 7);
       resultsEl.innerHTML = `<p class="py-8 text-center text-xs text-slate-400">Loading attendance history...</p>`;
       const params = new URLSearchParams({
         start_date: startEl.value,
@@ -527,13 +753,13 @@
       const summaryEl = document.getElementById("teacher-history-summary");
       const resultsEl = document.getElementById("teacher-history-results");
       const allClasses = data.classes || [];
-      const previousClass = classSelect.value;
+      const previousClass = classSelect.value || "ALL";
       classSelect.innerHTML = `<option value="ALL">All Classes</option>` + allClasses.map(cls =>
         `<option value="${escapeTeacherHtml(cls.class_level)}">${escapeTeacherHtml(cls.class_level)}</option>`
       ).join("");
-      classSelect.value = allClasses.some(cls => cls.class_level === previousClass)
+      classSelect.value = previousClass === "ALL" || allClasses.some(cls => cls.class_level === previousClass)
         ? previousClass
-        : (allClasses[0]?.class_level || "ALL");
+        : "ALL";
       const classes = classSelect.value === "ALL"
         ? allClasses
         : allClasses.filter(cls => cls.class_level === classSelect.value);
@@ -602,6 +828,7 @@
         pendingTeacherStatuses.clear();
       }
       teacherPendingDate = selectedDate;
+      if (!isSilent) refreshTeacherSundayBanner(selectedDate);
 
       if (!isSilent && teacherAttendanceData.length === 0) {
         listEl.innerHTML = `<p class="text-xs text-slate-400 py-6 text-center">Loading hall students...</p>`;
@@ -627,6 +854,10 @@
           if (pending) {
             item.status = pending.status;
             if (pending.marked_by) item.marked_by = pending.marked_by;
+            if (typeof pending.is_draft === "boolean") {
+              item.is_draft = pending.is_draft;
+              item.saved = !pending.is_draft;
+            }
           }
         });
         teacherAttendanceData = freshData;
@@ -657,6 +888,10 @@
           cls = "bg-slate-100 text-slate-500 border-slate-200";
           icon = "fa-calendar-xmark";
           label = `${h.hall_name}: Off`;
+        } else if (h.status === "DRAFT") {
+          cls = "bg-amber-50 text-amber-900 border-amber-300";
+          icon = "fa-pen-to-square";
+          label = `${h.hall_name}: Draft (${h.draft || 0} unsaved${byText})`;
         } else if (h.status === "DONE") {
           cls = "bg-emerald-50 text-emerald-800 border-emerald-200";
           icon = "fa-circle-check";
@@ -754,13 +989,25 @@
         return;
       }
       let savedCount = 0;
+      let draftCount = 0;
       let unsavedCount = 0;
       for (const s of items) {
-        if (s.saved || pendingTeacherStatuses.has(s.student_id)) savedCount++;
-        else unsavedCount++;
+        const pending = pendingTeacherStatuses.get(s.student_id);
+        const isDraft = Boolean(pending ? pending.is_draft : s.is_draft);
+        const isSaved = Boolean(pending ? !pending.is_draft : s.saved);
+        if (isDraft) {
+          draftCount++;
+          unsavedCount++;
+        } else if (isSaved) {
+          savedCount++;
+        } else {
+          unsavedCount++;
+        }
       }
-      // Show friendly sticky reminder whenever teacher started marking this hall (saved > 0) and other Present students aren't saved yet
-      if (savedCount > 0 && unsavedCount > 0) {
+      if (draftCount > 0) {
+        txt.innerText = `Draft saved for staff (${draftCount} pending) — tap Save Now to update parents & send absent alerts.`;
+        bar.classList.remove("hidden");
+      } else if (savedCount > 0 && unsavedCount > 0) {
         txt.innerText = `Almost done! ${unsavedCount} student${unsavedCount === 1 ? "" : "s"} still unsaved — tap Save Now when finished.`;
         bar.classList.remove("hidden");
       } else {
@@ -798,7 +1045,7 @@
                 <p class="text-[10px] text-slate-500">${escapeTeacherHtml(s.class_level)} • <span class="text-indigo-600 font-bold">${escapeTeacherHtml(s.hall_name || 'Hall 1')}</span>${s.guardian_name ? ` · ${escapeTeacherHtml(s.guardian_name)}` : ''}</p>
                 ${pickupUrl ? `<a href="${pickupUrl}" target="_blank" rel="noopener" title="Send 'Lene ajain' on WhatsApp" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition"><i class="fa-brands fa-whatsapp"></i><span>Lene ajain</span></a>` : ''}
               </div>
-              ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic mt-0.5">Marked by: ${escapeTeacherHtml(s.marked_by)}</p>` : ''}
+              ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic mt-0.5 flex items-center gap-1.5"><span>Marked by: ${escapeTeacherHtml(s.marked_by)}</span>${s.is_draft ? `<span class="not-italic px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Draft</span>` : ''}</p>` : ''}
             </div>
             <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
               <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
@@ -821,9 +1068,12 @@
       if (!s) return;
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
       const seq = ++teacherSaveSeq;
+      const isDraft = !(s.published_status && s.published_status === newStatus);
       s.status = newStatus;
       s.marked_by = teacherName;
-      pendingTeacherStatuses.set(studentId, { status: newStatus, marked_by: teacherName, seq });
+      s.is_draft = isDraft;
+      s.saved = !isDraft;
+      pendingTeacherStatuses.set(studentId, { status: newStatus, marked_by: teacherName, is_draft: isDraft, seq });
       renderTeacherAttendanceList(teacherAttendanceData);
 
       // Persist edits for staff while keeping them unpublished to parents until Save Attendance.
@@ -847,9 +1097,12 @@
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
       const batchSeq = ++teacherSaveSeq;
       teacherAttendanceData.forEach(s => {
+        const isDraft = !(s.published_status && s.published_status === 'PRESENT');
         s.status = 'PRESENT';
         s.marked_by = teacherName;
-        pendingTeacherStatuses.set(s.student_id, { status: 'PRESENT', marked_by: teacherName, seq: batchSeq });
+        s.is_draft = isDraft;
+        s.saved = !isDraft;
+        pendingTeacherStatuses.set(s.student_id, { status: 'PRESENT', marked_by: teacherName, is_draft: isDraft, seq: batchSeq });
       });
       renderTeacherAttendanceList(teacherAttendanceData);
       const selectedDate = getTeacherAttendanceDate();
@@ -869,7 +1122,7 @@
       const teacherName = document.getElementById("teacher-name-input").value.trim() || "Teacher";
       const batchSeq = ++teacherSaveSeq;
       teacherAttendanceData.forEach(s => {
-        pendingTeacherStatuses.set(s.student_id, { status: s.status, marked_by: teacherName, seq: batchSeq });
+        pendingTeacherStatuses.set(s.student_id, { status: s.status, marked_by: teacherName, is_draft: false, seq: batchSeq });
       });
       const payload = {
         records: teacherAttendanceData.map(s => ({ student_id: s.student_id, status: s.status })),

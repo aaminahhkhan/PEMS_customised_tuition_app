@@ -1120,6 +1120,205 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(r2["skipped"], "all_saved")
             self.assertEqual(mock_push.call_count, 1)
 
+    def test_draft_attendance_reports_draft_status_in_attendance_and_hall_status(self):
+        students = [
+            {"id": "s1", "name": "Ali", "class_level": "Class 5", "hall_name": "Hall 1", "families": {}},
+            {"id": "s2", "name": "Sara", "class_level": "Class 5", "hall_name": "Hall 1", "families": {}},
+        ]
+        att_state = {
+            "rows": [
+                {"student_id": "s1", "status": "ABSENT", "marked_by": "[DRAFT] Khadija"},
+                {"student_id": "s2", "status": "PRESENT", "marked_by": "[DRAFT] Khadija"},
+            ]
+        }
+
+        def supabase_get(url, **kwargs):
+            if "/students?" in url:
+                return response(students)
+            if "/attendance?" in url:
+                return response(att_state["rows"])
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=supabase_get):
+            att_res = self.client.get("/api/attendance?date=2026-12-07&hall=Hall+1")
+            self.assertEqual(att_res.status_code, 200)
+            rows = att_res.get_json()
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r["is_draft"] for r in rows))
+            self.assertTrue(all(not r["saved"] for r in rows))
+
+            hs_res = self.client.get("/api/attendance/hall-status?date=2026-12-07")
+            self.assertEqual(hs_res.status_code, 200)
+            hall1 = next(h for h in hs_res.get_json()["halls"] if h["hall_name"] == "Hall 1")
+            self.assertEqual(hall1["status"], "DRAFT")
+            self.assertEqual(hall1["draft"], 2)
+            self.assertEqual(hall1["saved"], 0)
+
+            # Once finalized (no [DRAFT] prefix), hall status becomes DONE and saved=True
+            att_state["rows"] = [
+                {"student_id": "s1", "status": "ABSENT", "marked_by": "Khadija"},
+                {"student_id": "s2", "status": "PRESENT", "marked_by": "Khadija"},
+            ]
+            att_final = self.client.get("/api/attendance?date=2026-12-07&hall=Hall+1").get_json()
+            self.assertTrue(all(r["saved"] and not r["is_draft"] for r in att_final))
+            hall1_final = next(
+                h for h in self.client.get("/api/attendance/hall-status?date=2026-12-07").get_json()["halls"]
+                if h["hall_name"] == "Hall 1"
+            )
+            self.assertEqual(hall1_final["status"], "DONE")
+            self.assertEqual(hall1_final["draft"], 0)
+            self.assertEqual(hall1_final["saved"], 2)
+
+    def test_dynamic_classes_crud(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "CLASSES_FILE", str(Path(directory) / "classes.json")):
+                with patch.object(app.requests, "patch", return_value=response([])):
+                    r_get = self.client.get("/api/classes")
+                    self.assertEqual(r_get.status_code, 200)
+                    self.assertIn("Class 9", r_get.get_json()["classes"])
+
+                    r_add = self.client.post("/api/classes", json={"name": "O-Level"})
+                    self.assertEqual(r_add.status_code, 201)
+                    self.assertIn("O-Level", r_add.get_json()["classes"])
+
+                    r_ren = self.client.patch("/api/classes", json={"old_name": "O-Level", "new_name": "Cambridge O-Level"})
+                    self.assertEqual(r_ren.status_code, 200)
+                    self.assertIn("Cambridge O-Level", r_ren.get_json()["classes"])
+                    self.assertNotIn("O-Level", r_ren.get_json()["classes"])
+
+                    r_del = self.client.delete("/api/classes", json={"name": "Cambridge O-Level"})
+                    self.assertEqual(r_del.status_code, 200)
+                    self.assertNotIn("Cambridge O-Level", r_del.get_json()["classes"])
+
+    def test_teacher_sunday_permission_blocks_teacher_when_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "SUNDAY_SCHEDULE_FILE", str(Path(directory) / "sun.json")), \
+                 patch.object(app, "TEACHER_PERMISSIONS_FILE", str(Path(directory) / "perms.json")):
+                # Disable teacher permission
+                app.save_teacher_permissions({"allow_teacher_sunday_schedule": False})
+                with self.client.session_transaction() as sess:
+                    sess["role"] = "teacher"
+                    sess["teacher_name"] = "Legacy Teacher"
+                blocked = self.client.post("/api/sunday-schedule", json={"date": "2026-12-06", "classes": ["Class 9"]})
+                self.assertEqual(blocked.status_code, 403)
+
+                # Re-enable teacher permission
+                app.save_teacher_permissions({"allow_teacher_sunday_schedule": True})
+                allowed = self.client.post("/api/sunday-schedule", json={"date": "2026-12-06", "classes": ["Class 9"]})
+                self.assertEqual(allowed.status_code, 201)
+
+    def test_kv_teacher_hall_isolation_and_legacy_teacher_never_logged_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "TEACHERS_FILE", str(Path(directory) / "teachers.json")), \
+                 patch.object(app, "HALLS_FILE", str(Path(directory) / "halls.json")), \
+                 patch.object(app, "ADMIN_PASSWORD", "admin123"), \
+                 patch.object(app, "TEACHER_PASSWORD", "teach123"), \
+                 patch.dict(app.app.config, {"ENFORCE_AUTH_IN_TESTS": True}):
+                # Admin creates a Hall 2-only teacher
+                with self.client.session_transaction() as sess:
+                    sess["role"] = "admin"
+                created = self.client.post("/api/teachers", json={
+                    "name": "Sir Bilal",
+                    "phone": "03001112233",
+                    "password": "my-secret-pw",
+                    "halls": ["Hall 2"],
+                    "subjects": ["Math", "Physics"],
+                })
+                self.assertEqual(created.status_code, 201)
+                tid = created.get_json()["id"]
+
+                # KV teacher logs in with phone + password
+                login_res = self.client.post("/login", data={
+                    "role": "teacher",
+                    "phone": "03001112233",
+                    "password": "my-secret-pw",
+                })
+                self.assertEqual(login_res.status_code, 302)
+
+                # KV teacher only sees Hall 2 in /api/halls
+                with patch.object(app.requests, "get", return_value=response([{"hall_name": "Hall 1"}, {"hall_name": "Hall 2"}])):
+                    halls_res = self.client.get("/api/halls")
+                    self.assertEqual(halls_res.status_code, 200)
+                    self.assertEqual(halls_res.get_json()["halls"], ["Hall 2"])
+
+                # Deactivating KV teacher immediately locks them out
+                teachers = app.load_teachers()
+                teachers[0]["is_active"] = False
+                app.save_teachers(teachers)
+                locked_res = self.client.get("/api/halls")
+                self.assertEqual(locked_res.status_code, 401)
+
+                # Meanwhile, an existing legacy teacher session (without teacher_id) is NEVER logged out and sees all halls
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess["role"] = "teacher"
+                    sess["teacher_name"] = "Existing Teacher"
+                with patch.object(app.requests, "get", return_value=response([{"hall_name": "Hall 1"}, {"hall_name": "Hall 2"}])):
+                    legacy_halls = self.client.get("/api/halls")
+                    self.assertEqual(legacy_halls.status_code, 200)
+                    self.assertEqual(legacy_halls.get_json()["halls"], ["Hall 1", "Hall 2"])
+
+    def test_multi_sibling_admission_and_custom_password(self):
+        posted_students = []
+
+        def fake_post(url, **kwargs):
+            if "/families" in url:
+                return response([{**kwargs["json"], "id": "fam-multi"}], status_code=201)
+            if "/students" in url:
+                posted_students.append(kwargs["json"])
+                return response([{**kwargs["json"], "id": f"std-{len(posted_students)}"}], status_code=201)
+            return response([])
+
+        with patch.object(app.requests, "get", return_value=response([])), \
+             patch.object(app.requests, "post", side_effect=fake_post):
+            res = self.client.post("/api/families", json={
+                "guardian_name": "Mr. Tariq",
+                "guardian_phone": "03009998877",
+                "custom_monthly_fee": 9000,
+                "custom_due_day": 5,
+                "password": "CUSTOM-99",
+                "students": [
+                    {"name": "Ali", "class_level": "Class 9", "hall_name": "Hall 1"},
+                    {"name": "Sara", "class_level": "Class 6", "hall_name": "Hall 2"},
+                ],
+            })
+            self.assertEqual(res.status_code, 201)
+            body = res.get_json()
+            self.assertEqual(body["password"], "CUSTOM-99")
+            self.assertEqual(len(posted_students), 2)
+            self.assertEqual(posted_students[0]["password"], "CUSTOM-99")
+            self.assertEqual(posted_students[1]["password"], "CUSTOM-99")
+
+    def test_flexible_payment_methods_and_masked_whatsapp_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "PAYMENT_METHODS_FILE", str(Path(directory) / "pm.json")), \
+                 patch.object(app, "WHATSAPP_CONFIG_FILE", str(Path(directory) / "wa.json")), \
+                 patch.object(app.requests, "patch", return_value=response([{"id": 1, "online_extra_fee": 150}])), \
+                 patch.object(app.requests, "get", return_value=response([{"id": 1, "online_extra_fee": 150}])):
+                save_res = self.client.post("/api/settings", json={
+                    "payment_methods": [
+                        {"id": "cash", "code": "CASH", "label": "Cash", "extra_fee": 0, "enabled": True},
+                        {"id": "pm-bank", "code": "BANK", "label": "Meezan Bank", "account_title": "PEMS", "account_number": "PK12MEZN0001", "extra_fee": 0, "enabled": True},
+                    ],
+                    "whatsapp_config": {
+                        "enabled": False,
+                        "phone_number_id": "12345",
+                        "access_token": "EAAGsupersecret9876",
+                        "template_name": "fee_reminder",
+                    },
+                })
+                self.assertEqual(save_res.status_code, 200)
+                wa = save_res.get_json()["whatsapp_config"]
+                self.assertTrue(wa["has_access_token"])
+                self.assertEqual(wa["access_token_masked"], "••••9876")
+                self.assertNotIn("EAAGsupersecret", json.dumps(wa))
+
+    def test_friendly_error_handlers_for_timeout(self):
+        with patch.object(app.requests, "get", side_effect=app.requests.exceptions.Timeout("timed out")):
+            res = self.client.get("/api/settings")
+            self.assertEqual(res.status_code, 504)
+            self.assertIn("timed out", res.get_json()["error"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

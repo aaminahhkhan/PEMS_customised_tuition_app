@@ -6,11 +6,14 @@ import hmac
 import secrets
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import requests
 from requests.adapters import HTTPAdapter
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory
+from werkzeug.exceptions import HTTPException
+from werkzeug.security import generate_password_hash, check_password_hash
 import random, logging, json
 
 try:
@@ -188,6 +191,75 @@ def optimize_response_headers_and_compression(response):
     return response
 
 
+def _friendly_supabase_error(resp, fallback="Database request failed. Please try again."):
+    """Translate raw Supabase REST error payloads into clean, user-friendly (message, status_code)."""
+    status = getattr(resp, "status_code", 502) or 502
+    code = ""
+    raw_msg = ""
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            code = str(body.get("code") or "").strip()
+            raw_msg = str(body.get("message") or body.get("error") or "").strip()
+    except Exception:
+        raw_msg = (getattr(resp, "text", "") or "").strip()[:200]
+
+    if status in (401, 403):
+        return "Database authentication failed. Please verify SUPABASE_KEY in server settings.", 503
+    if code == "42501":
+        return "Database permission denied for this table. Please check service_role grants in Supabase.", 503
+    if code == "23505":
+        return "A record with this unique value already exists.", 409
+    if code == "23503":
+        return "This action references a related record that does not exist or is still linked.", 400
+    if code in ("42P01", "PGRST205"):
+        return "Required database table is missing. Please run the schema setup SQL in Supabase.", 500
+    if status >= 500:
+        return fallback, 502
+    if raw_msg and not raw_msg.startswith("{") and not raw_msg.startswith("<"):
+        return raw_msg, status
+    return fallback, status
+
+
+def _supabase_error_response(resp, fallback="Database request failed. Please try again."):
+    msg, code = _friendly_supabase_error(resp, fallback=fallback)
+    return jsonify({"error": msg}), code
+
+
+@app.errorhandler(requests.exceptions.Timeout)
+def _handle_upstream_timeout(err):
+    logging.warning("Upstream request timed out: %s", err)
+    if (request.path or "").startswith("/api/"):
+        return jsonify({"error": "Database request timed out. Please try again."}), 504
+    return "Service temporarily timed out. Please refresh and try again.", 504
+
+
+@app.errorhandler(requests.exceptions.ConnectionError)
+def _handle_upstream_connection_error(err):
+    logging.warning("Upstream connection error: %s", err)
+    if (request.path or "").startswith("/api/"):
+        return jsonify({"error": "Could not reach the database server. Check your internet connection."}), 503
+    return "Database connection unavailable. Please try again shortly.", 503
+
+
+@app.errorhandler(requests.exceptions.RequestException)
+def _handle_upstream_request_error(err):
+    logging.warning("Upstream request error: %s", err)
+    if (request.path or "").startswith("/api/"):
+        return jsonify({"error": "Upstream database error. Please try again."}), 502
+    return "Upstream service error. Please try again.", 502
+
+
+@app.errorhandler(Exception)
+def _handle_unexpected_exception(err):
+    if isinstance(err, HTTPException):
+        return err
+    logging.exception("Unhandled error on %s", request.path)
+    if (request.path or "").startswith("/api/"):
+        return jsonify({"error": "An unexpected server error occurred. Please try again."}), 500
+    return "An unexpected server error occurred. Please refresh and try again.", 500
+
+
 def generate_password() -> str:
     """Generate a stronger 8-char readable password (e.g. K7M4-P9X2), easy to type or copy."""
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -196,10 +268,61 @@ def generate_password() -> str:
     return f"{part1}-{part2}"
 
 
+def generate_unique_family_password(headers=None) -> str:
+    """Generate an 8-char readable password checked against existing family passwords in Supabase."""
+    existing = set()
+    if SUPABASE_URL and SUPABASE_KEY and not app.config.get("TESTING"):
+        try:
+            r = _sb_get(
+                f"{SUPABASE_URL}/rest/v1/families?select=password",
+                headers=headers or get_headers(),
+            )
+            if r.ok and isinstance(r.json(), list):
+                existing = {
+                    (row.get("password") or "").strip().upper()
+                    for row in r.json()
+                    if row.get("password")
+                }
+        except Exception:
+            pass
+    for _ in range(25):
+        candidate = generate_password()
+        if candidate.upper() not in existing:
+            return candidate
+    return generate_password()
+
+
 def _auth_enabled():
     if app.config.get("TESTING") and not app.config.get("ENFORCE_AUTH_IN_TESTS"):
         return False
     return bool(ADMIN_PASSWORD or TEACHER_PASSWORD or TEACHER_ACCOUNTS)
+
+
+def _get_active_kv_teacher(teacher_id):
+    """Look up a KV-managed teacher by id; returns None if not found or deactivated."""
+    if not teacher_id:
+        return None
+    for t in load_teachers():
+        if str(t.get("id")) == str(teacher_id):
+            return t if t.get("is_active", True) else None
+    return None
+
+
+def _get_allowed_teacher_halls():
+    """Return None if user can access all halls (Admin or legacy teacher), or a set of allowed hall names."""
+    if session.get("role") != "teacher":
+        return None
+    teacher_id = session.get("teacher_id")
+    if not teacher_id:
+        # Legacy teacher session (TEACHER_PASSWORD / TEACHER_ACCOUNTS) keeps full hall access.
+        return None
+    teacher = _get_active_kv_teacher(teacher_id)
+    if not teacher:
+        return set()
+    halls = teacher.get("halls") or ["ALL"]
+    if "ALL" in halls or not halls:
+        return None
+    return set(halls)
 
 
 @app.before_request
@@ -227,12 +350,25 @@ def enforce_staff_auth():
         or (path == "/api/attendance/hall-status" and request.method == "GET")
         or (path == "/api/attendance/history" and request.method == "GET")
         or (path == "/api/halls" and request.method == "GET")
+        or (path == "/api/classes" and request.method == "GET")
         or (path == "/api/students" and request.method == "GET")
+        or (path == "/api/sunday-schedule" and request.method in ("GET", "POST", "DELETE"))
         or path == "/api/quizzes"
         or path.startswith("/api/quizzes/")
         or path.startswith("/api/teacher/")
     )
     if role == "teacher" and teacher_allowed:
+        # Live re-validation ONLY for KV-managed teachers (never logs out legacy env-auth teachers)
+        tid = session.get("teacher_id")
+        if tid:
+            active_t = _get_active_kv_teacher(tid)
+            if not active_t:
+                session.clear()
+                if path.startswith("/api/"):
+                    return jsonify({"error": "Your teacher account has been deactivated. Please contact Admin."}), 401
+                return redirect(url_for("staff_login", role="teacher"))
+            session["teacher_name"] = active_t.get("name") or session.get("teacher_name") or "Teacher"
+            session["teacher_halls"] = active_t.get("halls") or ["ALL"]
         return None
 
     if path.startswith("/api/"):
@@ -247,6 +383,321 @@ CLASS_LEVELS = (
     "Pre-9th", "Class 9", "Class 10",
     "1st Year", "2nd Year",
 )
+CLASSES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "classes.json")
+TEACHERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teachers.json")
+TEACHER_PERMISSIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teacher_permissions.json")
+PAYMENT_METHODS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payment_methods.json")
+WHATSAPP_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "whatsapp_config.json")
+
+
+def load_classes():
+    """Return dynamic class list (KV-backed with local fallback to default CLASS_LEVELS)."""
+    remote = supabase_kv_get("classes_list")
+    if isinstance(remote, list) and remote:
+        cleaned = [str(c).strip() for c in remote if str(c).strip()]
+        if cleaned:
+            return cleaned
+    if os.path.exists(CLASSES_FILE):
+        try:
+            with open(CLASSES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list) and data:
+                cleaned = [str(c).strip() for c in data if str(c).strip()]
+                if cleaned:
+                    return cleaned
+        except (OSError, ValueError):
+            pass
+    return list(CLASS_LEVELS)
+
+
+def save_classes(classes):
+    cleaned = []
+    seen = set()
+    for item in (classes or []):
+        name = str(item).strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            cleaned.append(name)
+    if not cleaned:
+        cleaned = list(CLASS_LEVELS)
+    supabase_kv_set("classes_list", cleaned)
+    try:
+        with open(CLASSES_FILE, "w", encoding="utf-8") as f:
+            json.dump(cleaned, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return cleaned
+
+
+def load_teacher_permissions():
+    default = {"allow_teacher_sunday_schedule": True}
+    remote = supabase_kv_get("teacher_permissions")
+    if isinstance(remote, dict):
+        return {
+            "allow_teacher_sunday_schedule": bool(remote.get("allow_teacher_sunday_schedule", True)),
+        }
+    if os.path.exists(TEACHER_PERMISSIONS_FILE):
+        try:
+            with open(TEACHER_PERMISSIONS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {
+                    "allow_teacher_sunday_schedule": bool(data.get("allow_teacher_sunday_schedule", True)),
+                }
+        except (OSError, ValueError):
+            pass
+    return default
+
+
+def save_teacher_permissions(perms):
+    clean = {
+        "allow_teacher_sunday_schedule": bool((perms or {}).get("allow_teacher_sunday_schedule", True)),
+    }
+    supabase_kv_set("teacher_permissions", clean)
+    try:
+        with open(TEACHER_PERMISSIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return clean
+
+
+def _normalize_phone_digits(phone: str) -> str:
+    digits = re.sub(r"\D+", "", str(phone or ""))
+    if digits.startswith("92") and len(digits) == 12:
+        digits = "0" + digits[2:]
+    return digits
+
+
+def _normalize_teacher_subjects(raw):
+    if isinstance(raw, str):
+        items = [p.strip() for p in raw.split(",")]
+    elif isinstance(raw, list):
+        items = [str(p).strip() for p in raw]
+    else:
+        items = []
+    out = []
+    seen = set()
+    for s in items:
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s[:40])
+    return out[:20]
+
+
+def load_teachers():
+    remote = supabase_kv_get("teachers_list")
+    if isinstance(remote, list):
+        return [t for t in remote if isinstance(t, dict)]
+    if os.path.exists(TEACHERS_FILE):
+        try:
+            with open(TEACHERS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return [t for t in data if isinstance(t, dict)]
+        except (OSError, ValueError):
+            pass
+    return []
+
+
+def save_teachers(teachers):
+    clean = [t for t in (teachers or []) if isinstance(t, dict)]
+    supabase_kv_set("teachers_list", clean)
+    try:
+        with open(TEACHERS_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return clean
+
+
+def _public_teacher(t):
+    return {
+        "id": t.get("id"),
+        "name": t.get("name", ""),
+        "phone": t.get("phone", ""),
+        "halls": t.get("halls") or ["ALL"],
+        "subjects": t.get("subjects") or [],
+        "is_active": bool(t.get("is_active", True)),
+        "has_password": bool(t.get("password_hash")),
+        "created_at": t.get("created_at", ""),
+    }
+
+
+def _default_payment_methods(settings_row=None):
+    s = settings_row or {}
+    extra = float(s.get("online_extra_fee", 200) or 0)
+    jc_title = (s.get("jazzcash_title") or "PEMS ACADEMY").strip()
+    jc_num = (s.get("jazzcash_number") or "03001234567").strip()
+    ep_title = (s.get("easypaisa_title") or "PEMS ACADEMY").strip()
+    ep_num = (s.get("easypaisa_number") or "").strip()
+    methods = [
+        {
+            "id": "cash",
+            "code": "CASH",
+            "label": "Cash at Academy",
+            "account_title": "Academy Counter",
+            "account_number": "",
+            "extra_fee": 0,
+            "enabled": True,
+            "locked": True,
+        },
+        {
+            "id": "jazzcash",
+            "code": "JAZZCASH",
+            "label": "JazzCash",
+            "account_title": jc_title,
+            "account_number": jc_num,
+            "extra_fee": extra,
+            "enabled": True,
+        },
+    ]
+    if ep_num:
+        methods.append({
+            "id": "easypaisa",
+            "code": "EASYPAISA",
+            "label": "EasyPaisa",
+            "account_title": ep_title,
+            "account_number": ep_num,
+            "extra_fee": extra,
+            "enabled": False,
+        })
+    return methods
+
+
+def load_payment_methods(settings_row=None):
+    remote = supabase_kv_get("payment_methods")
+    if isinstance(remote, list) and remote:
+        return _normalize_payment_methods(remote)
+    if os.path.exists(PAYMENT_METHODS_FILE):
+        try:
+            with open(PAYMENT_METHODS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list) and data:
+                return _normalize_payment_methods(data)
+        except (OSError, ValueError):
+            pass
+    return _default_payment_methods(settings_row)
+
+
+def _normalize_payment_methods(raw_list):
+    out = []
+    has_cash = False
+    for idx, item in enumerate(raw_list or []):
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "OTHER").strip().upper()
+        mid = str(item.get("id") or f"pm-{idx+1}").strip()
+        is_cash = code == "CASH" or mid == "cash"
+        if is_cash:
+            if has_cash:
+                continue
+            has_cash = True
+            out.insert(0, {
+                "id": "cash",
+                "code": "CASH",
+                "label": str(item.get("label") or "Cash at Academy").strip(),
+                "account_title": str(item.get("account_title") or "Academy Counter").strip(),
+                "account_number": "",
+                "extra_fee": 0,
+                "enabled": True,
+                "locked": True,
+            })
+            continue
+        try:
+            extra_fee = max(0.0, float(item.get("extra_fee", 0) or 0))
+        except (TypeError, ValueError):
+            extra_fee = 0.0
+        out.append({
+            "id": mid,
+            "code": code,
+            "label": str(item.get("label") or code.title()).strip(),
+            "account_title": str(item.get("account_title") or "").strip(),
+            "account_number": str(item.get("account_number") or "").strip(),
+            "extra_fee": extra_fee,
+            "enabled": bool(item.get("enabled", True)),
+        })
+    if not has_cash:
+        out.insert(0, {
+            "id": "cash",
+            "code": "CASH",
+            "label": "Cash at Academy",
+            "account_title": "Academy Counter",
+            "account_number": "",
+            "extra_fee": 0,
+            "enabled": True,
+            "locked": True,
+        })
+    return out
+
+
+def save_payment_methods(methods):
+    clean = _normalize_payment_methods(methods)
+    supabase_kv_set("payment_methods", clean)
+    try:
+        with open(PAYMENT_METHODS_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return clean
+
+
+def load_whatsapp_config():
+    default = {
+        "enabled": False,
+        "phone_number_id": os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip(),
+        "access_token": os.environ.get("WHATSAPP_ACCESS_TOKEN", "").strip(),
+        "template_name": os.environ.get("WHATSAPP_TEMPLATE_NAME", "fee_reminder").strip() or "fee_reminder",
+    }
+    remote = supabase_kv_get("whatsapp_config")
+    if isinstance(remote, dict):
+        merged = {**default, **remote}
+        if not merged.get("access_token"):
+            merged["access_token"] = default["access_token"]
+        if not merged.get("phone_number_id"):
+            merged["phone_number_id"] = default["phone_number_id"]
+        return merged
+    if os.path.exists(WHATSAPP_CONFIG_FILE):
+        try:
+            with open(WHATSAPP_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {**default, **data}
+        except (OSError, ValueError):
+            pass
+    return default
+
+
+def save_whatsapp_config(cfg):
+    existing = load_whatsapp_config()
+    new_token = str((cfg or {}).get("access_token") or "").strip()
+    if not new_token or new_token.startswith("••••"):
+        new_token = existing.get("access_token", "")
+    clean = {
+        "enabled": bool((cfg or {}).get("enabled", False)),
+        "phone_number_id": str((cfg or {}).get("phone_number_id") or "").strip(),
+        "access_token": new_token,
+        "template_name": str((cfg or {}).get("template_name") or "fee_reminder").strip() or "fee_reminder",
+    }
+    supabase_kv_set("whatsapp_config", clean)
+    try:
+        with open(WHATSAPP_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return clean
+
+
+def _public_whatsapp_config(cfg):
+    token = (cfg or {}).get("access_token") or ""
+    masked = f"••••{token[-4:]}" if len(token) >= 4 else ("••••" if token else "")
+    return {
+        "enabled": bool((cfg or {}).get("enabled", False)),
+        "phone_number_id": (cfg or {}).get("phone_number_id") or "",
+        "template_name": (cfg or {}).get("template_name") or "fee_reminder",
+        "has_access_token": bool(token),
+        "access_token_masked": masked,
+    }
 OVERDUE_MODE_ENABLED = False
 
 
@@ -463,6 +914,8 @@ def staff_login():
         role = "admin"
     teacher_names = list(TEACHER_ACCOUNTS.keys())
     selected_teacher = (request.values.get("teacher_name") or (teacher_names[0] if teacher_names else "")).strip()
+    teacher_phone_input = (request.values.get("phone") or "").strip()
+    has_kv_teachers = any(t.get("is_active", True) for t in load_teachers())
 
     if request.method == "POST":
         provided = (request.form.get("password") or "").strip()
@@ -476,7 +929,47 @@ def staff_login():
                 target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/"
                 return redirect(target)
         else:
-            # Check individual teacher account first, then fallback shared teacher password
+            # 1. Try KV-managed teacher login by phone + hashed password if phone is provided
+            norm_phone = _normalize_phone_digits(teacher_phone_input)
+            if norm_phone:
+                matched_teacher = None
+                for t in load_teachers():
+                    if _normalize_phone_digits(t.get("phone", "")) == norm_phone:
+                        matched_teacher = t
+                        break
+                if matched_teacher:
+                    if not matched_teacher.get("is_active", True):
+                        return render_template(
+                            "login.html",
+                            error="This teacher account is currently deactivated. Please contact Admin.",
+                            next_url=next_url,
+                            role=role,
+                            teacher_names=teacher_names,
+                            selected_teacher=selected_teacher,
+                            teacher_phone=teacher_phone_input,
+                            has_kv_teachers=has_kv_teachers,
+                        ), 403
+                    if matched_teacher.get("password_hash") and check_password_hash(matched_teacher["password_hash"], provided):
+                        session.clear()
+                        session.permanent = True
+                        session["role"] = "teacher"
+                        session["teacher_id"] = matched_teacher["id"]
+                        session["teacher_name"] = matched_teacher.get("name") or "Teacher"
+                        session["teacher_halls"] = matched_teacher.get("halls") or ["ALL"]
+                        target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
+                        return redirect(target)
+                    return render_template(
+                        "login.html",
+                        error="Incorrect phone number or password. Please try again.",
+                        next_url=next_url,
+                        role=role,
+                        teacher_names=teacher_names,
+                        selected_teacher=selected_teacher,
+                        teacher_phone=teacher_phone_input,
+                        has_kv_teachers=has_kv_teachers,
+                    ), 401
+
+            # 2. Existing legacy teacher login (TEACHER_ACCOUNTS or shared TEACHER_PASSWORD) — 100% preserved
             if TEACHER_ACCOUNTS:
                 expected = TEACHER_ACCOUNTS.get(selected_teacher, "")
                 ok = bool(expected) and hmac.compare_digest(provided, expected)
@@ -498,6 +991,8 @@ def staff_login():
             role=role,
             teacher_names=teacher_names,
             selected_teacher=selected_teacher,
+            teacher_phone=teacher_phone_input,
+            has_kv_teachers=has_kv_teachers,
         ), 401
 
     return render_template(
@@ -507,6 +1002,8 @@ def staff_login():
         role=role,
         teacher_names=teacher_names,
         selected_teacher=selected_teacher,
+        teacher_phone=teacher_phone_input,
+        has_kv_teachers=has_kv_teachers,
     )
 
 
@@ -593,13 +1090,53 @@ def handle_families():
             return jsonify({"error": "Due day must be between 1 and 31."}), 400
         if family_fee < 0:
             return jsonify({"error": "Monthly family fee cannot be negative."}), 400
-        if data.get("student_name") and data.get("class_level", "Class 9") not in CLASS_LEVELS:
-            return jsonify({"error": "Select a valid student class."}), 400
+
+        valid_classes = set(load_classes())
+        # Support both multi-sibling students:[...] array and legacy single student_name
+        students_to_create = []
+        if isinstance(data.get("students"), list) and data.get("students"):
+            for st in data["students"]:
+                if not isinstance(st, dict):
+                    continue
+                sname = (st.get("name") or "").strip()
+                if not sname:
+                    continue
+                sclass = (st.get("class_level") or "Class 9").strip()
+                if sclass not in valid_classes:
+                    return jsonify({"error": f"Select a valid student class ({sclass})."}), 400
+                students_to_create.append({
+                    "name": sname,
+                    "class_level": sclass,
+                    "school_name": (st.get("school_name") or "").strip(),
+                    "subjects_mode": st.get("subjects_mode") or "ALL",
+                    "selected_subjects": st.get("selected_subjects") or [],
+                    "hall_name": (st.get("hall_name") or data.get("hall_name") or "Hall 1").strip(),
+                    "custom_monthly_fee": float(st.get("custom_monthly_fee", st.get("student_fee", 0)) or 0),
+                })
+        elif (data.get("student_name") or "").strip():
+            sclass = (data.get("class_level") or "Class 9").strip()
+            if sclass not in valid_classes:
+                return jsonify({"error": "Select a valid student class."}), 400
+            students_to_create.append({
+                "name": (data.get("student_name") or "").strip(),
+                "class_level": sclass,
+                "school_name": (data.get("school_name") or "").strip(),
+                "subjects_mode": data.get("subjects_mode") or "ALL",
+                "selected_subjects": data.get("selected_subjects") or [],
+                "hall_name": (data.get("hall_name") or "Hall 1").strip(),
+                "custom_monthly_fee": float(data.get("student_fee", 0) or 0),
+            })
+
         phone_error = check_unique_guardian_phone(data.get("guardian_phone"))
         if phone_error:
             return phone_error
+
+        custom_pw = (data.get("password") or "").strip()
+        if custom_pw and len(custom_pw) < 4:
+            return jsonify({"error": "Parent password must be at least 4 characters."}), 400
+        password = custom_pw or generate_unique_family_password(headers=headers)
+
         # 1. Create family
-        password = generate_password()
         fam_payload = {
             "guardian_name": data.get("guardian_name"),
             "guardian_phone": data.get("guardian_phone"),
@@ -611,28 +1148,33 @@ def handle_families():
         }
         r = requests.post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
         if not r.ok:
-            return jsonify({"error": r.text}), r.status_code
+            return _supabase_error_response(r, "Could not create family.")
         new_fam = r.json()[0]
-        
-        # 2. Add first student if provided
-        if data.get("student_name"):
+        created_students = []
+
+        # 2. Add one or more students
+        for st in students_to_create:
             std_payload = {
                 "family_id": new_fam["id"],
-                "name": data.get("student_name"),
-                "class_level": data.get("class_level", "Class 9"),
-                "school_name": data.get("school_name", ""),
-                "subjects_mode": data.get("subjects_mode", "ALL"),
-                "selected_subjects": data.get("selected_subjects", []),
-                "hall_name": data.get("hall_name", "Hall 1"),
-                "custom_monthly_fee": data.get("student_fee", 0),
+                "name": st["name"],
+                "class_level": st["class_level"],
+                "school_name": st["school_name"],
+                "subjects_mode": st["subjects_mode"],
+                "selected_subjects": st["selected_subjects"],
+                "hall_name": st["hall_name"],
+                "custom_monthly_fee": st["custom_monthly_fee"],
                 "password": password,
             }
             student_response = requests.post(
                 f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload
             )
             if not student_response.ok:
-                return jsonify({"error": "Family was created, but the first student could not be saved."}), 502
+                return jsonify({"error": "Family was created, but a student could not be saved."}), 502
+            if isinstance(student_response.json(), list) and student_response.json():
+                created_students.append(student_response.json()[0])
 
+        if created_students:
+            new_fam["students"] = created_students
         return jsonify(new_fam), 201
     
     # GET families with linked students + parent login/push status
@@ -729,7 +1271,7 @@ def handle_students():
         data = request.json or {}
         class_level = data.get("class_level", "Class 9")
         fee = float(data.get("custom_monthly_fee", 0) or 0)
-        if class_level not in CLASS_LEVELS:
+        if class_level not in set(load_classes()):
             return jsonify({"error": "Select a valid student class."}), 400
         if fee < 0:
             return jsonify({"error": "Student fee cannot be negative."}), 400
@@ -760,7 +1302,11 @@ def handle_students():
     # GET students with family info
     r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=*,families(guardian_name,guardian_phone,custom_monthly_fee,custom_due_day)&order=class_level.asc,name.asc", headers=headers)
     if r_std.ok:
-        return jsonify(r_std.json())
+        rows = r_std.json()
+        allowed_halls = _get_allowed_teacher_halls()
+        if allowed_halls is not None:
+            rows = [s for s in rows if (s.get("hall_name") or "Hall 1") in allowed_halls]
+        return jsonify(rows)
     return jsonify({"error": "Could not load students."}), 502
 
 # ----------------- SINGLE-SCREEN ATTENDANCE (2-HALL SUPPORT) -----------------
@@ -1251,14 +1797,18 @@ def handle_attendance():
         else:
             students = []
 
+    allowed_halls = _get_allowed_teacher_halls()
     for s in students:
         hall = s.get("hall_name") or "Hall 1"
+        if allowed_halls is not None and hall not in allowed_halls:
+            continue
         if hall_filter != "ALL" and hall != hall_filter:
             continue
         s_id = s["id"]
         att_record = att_map.get(s_id, {})
         status = att_record.get("status", "PRESENT") # default to PRESENT
         marked_by = att_record.get("marked_by", "")
+        is_draft = bool(att_record and att_record.get("is_draft"))
         fam = s.get("families") or {}
         result.append({
             "student_id": s_id,
@@ -1270,7 +1820,9 @@ def handle_attendance():
             "guardian_phone": fam.get("guardian_phone", ""),
             "status": status,
             "marked_by": marked_by,
-            "saved": bool(att_record)
+            "saved": bool(att_record and not is_draft),
+            "is_draft": is_draft,
+            "published_status": att_record.get("published_status") if att_record else None,
         })
 
     return jsonify(result)
@@ -1317,16 +1869,23 @@ def attendance_hall_status():
 
     att_map = {a["student_id"]: normalize_attendance_row(a) for a in r_att.json()}
     halls_order = load_halls()
-    by_hall = {h: {"hall_name": h, "total": 0, "saved": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()} for h in halls_order}
+    allowed_halls = _get_allowed_teacher_halls()
+    if allowed_halls is not None:
+        halls_order = [h for h in halls_order if h in allowed_halls]
+        students = [s for s in students if (s.get("hall_name") or "Hall 1") in allowed_halls]
+    by_hall = {h: {"hall_name": h, "total": 0, "saved": 0, "draft": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()} for h in halls_order}
     for s in students:
         h = s.get("hall_name") or "Hall 1"
         if h not in by_hall:
-            by_hall[h] = {"hall_name": h, "total": 0, "saved": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()}
+            by_hall[h] = {"hall_name": h, "total": 0, "saved": 0, "draft": 0, "present": 0, "leave": 0, "absent": 0, "marked_by": set()}
         bucket = by_hall[h]
         bucket["total"] += 1
         rec = att_map.get(s["id"])
         if rec:
-            bucket["saved"] += 1
+            if rec.get("is_draft"):
+                bucket["draft"] += 1
+            else:
+                bucket["saved"] += 1
             st = rec.get("status")
             if st == "PRESENT":
                 bucket["present"] += 1
@@ -1340,8 +1899,10 @@ def attendance_hall_status():
 
     out_halls = []
     for h_name, b in by_hall.items():
-        if b["total"] == 0 and b["saved"] == 0:
+        if b["total"] == 0 and b["saved"] == 0 and b["draft"] == 0:
             status = "NO_CLASS"
+        elif b["draft"] > 0:
+            status = "DRAFT"
         elif b["saved"] == 0:
             status = "NOT_TAKEN"
         elif b["saved"] >= b["total"]:
@@ -1352,6 +1913,7 @@ def attendance_hall_status():
             "hall_name": h_name,
             "total": b["total"],
             "saved": b["saved"],
+            "draft": b["draft"],
             "present": b["present"],
             "leave": b["leave"],
             "absent": b["absent"],
@@ -1400,6 +1962,9 @@ def attendance_history():
         return jsonify({"error": "Could not load attendance history."}), 502
 
     students = r_std.json()
+    allowed_halls = _get_allowed_teacher_halls()
+    if allowed_halls is not None:
+        students = [s for s in students if (s.get("hall_name") or "Hall 1") in allowed_halls]
     if hall_filter and hall_filter != "ALL":
         students = [s for s in students if (s.get("hall_name") or "Hall 1") == hall_filter]
 
@@ -1435,7 +2000,7 @@ def attendance_history():
         cls = s.get("class_level") or "Unassigned"
         students_by_class.setdefault(cls, []).append(s)
 
-    class_order = {cls: idx for idx, cls in enumerate(CLASS_LEVELS)}
+    class_order = {cls: idx for idx, cls in enumerate(load_classes())}
     ordered_classes = sorted(
         students_by_class.keys(),
         key=lambda c: (class_order.get(c, 999), c),
@@ -1817,12 +2382,14 @@ def handle_announcements():
             if "ALL" in cleaned:
                 target_list = ["ALL"]
             else:
-                if any(c not in CLASS_LEVELS for c in cleaned):
+                valid_classes_list = load_classes()
+                if any(c not in valid_classes_list for c in cleaned):
                     return jsonify({"error": "Select valid announcement classes."}), 400
-                target_list = sorted(set(cleaned), key=lambda c: CLASS_LEVELS.index(c))
+                target_list = sorted(set(cleaned), key=lambda c: valid_classes_list.index(c))
         else:
+            valid_classes_list = load_classes()
             single = (data.get("target_class") or "ALL").strip()
-            if single != "ALL" and single not in CLASS_LEVELS:
+            if single != "ALL" and single not in valid_classes_list:
                 return jsonify({"error": "Select a valid announcement class."}), 400
             target_list = [single]
 
@@ -2009,7 +2576,7 @@ def handle_quizzes():
     if request.method == "POST":
         data = request.json
         class_level = data.get("class_level")
-        if class_level not in CLASS_LEVELS:
+        if class_level not in set(load_classes()):
             return jsonify({"error": "Select a valid quiz class."}), 400
         payload = {
             "title": data.get("title"),
@@ -2051,7 +2618,7 @@ def modify_quiz(quiz_id):
         payload["subject"] = subject
     if "class_level" in data:
         class_level = data.get("class_level")
-        if class_level not in CLASS_LEVELS:
+        if class_level not in set(load_classes()):
             return jsonify({"error": "Select a valid quiz class."}), 400
         payload["class_level"] = class_level
     if "total_marks" in data:
@@ -2156,29 +2723,262 @@ def handle_settings():
     headers = get_headers()
     if request.method == "POST":
         data = request.json or {}
-        try:
-            online_extra_fee = float(data.get("online_extra_fee", 200))
-        except (TypeError, ValueError):
-            return jsonify({"error": "Online payment extra fee must be a valid amount."}), 400
-        if not math.isfinite(online_extra_fee) or online_extra_fee < 0:
-            return jsonify({"error": "Online payment extra fee must be zero or more."}), 400
-        payload = {
-            "online_extra_fee": online_extra_fee,
-            "jazzcash_title": data.get("jazzcash_title", "PEMS ACADEMY"),
-            "jazzcash_number": data.get("jazzcash_number", "03001234567"),
-            "easypaisa_title": data.get("easypaisa_title", "PEMS ACADEMY"),
-            "easypaisa_number": data.get("easypaisa_number", "03451234567")
-        }
-        r = requests.patch(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, json=payload)
-        if r.ok:
+        # Optional KV-backed settings sections (can be saved independently or alongside legacy fields)
+        if "teacher_permissions" in data and isinstance(data.get("teacher_permissions"), dict):
+            save_teacher_permissions(data["teacher_permissions"])
+        if "whatsapp_config" in data and isinstance(data.get("whatsapp_config"), dict):
+            save_whatsapp_config(data["whatsapp_config"])
+        saved_methods = None
+        if "payment_methods" in data and isinstance(data.get("payment_methods"), list):
+            saved_methods = save_payment_methods(data["payment_methods"])
+
+        # Only patch academy_settings if legacy fields or payment_methods are provided
+        has_legacy_fields = any(
+            k in data for k in ("online_extra_fee", "jazzcash_title", "jazzcash_number", "easypaisa_title", "easypaisa_number")
+        )
+        if has_legacy_fields or saved_methods is not None:
+            if has_legacy_fields:
+                try:
+                    online_extra_fee = float(data.get("online_extra_fee", 200))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "Online payment extra fee must be a valid amount."}), 400
+                if not math.isfinite(online_extra_fee) or online_extra_fee < 0:
+                    return jsonify({"error": "Online payment extra fee must be zero or more."}), 400
+                payload = {
+                    "online_extra_fee": online_extra_fee,
+                    "jazzcash_title": data.get("jazzcash_title", "PEMS ACADEMY"),
+                    "jazzcash_number": data.get("jazzcash_number", "03001234567"),
+                    "easypaisa_title": data.get("easypaisa_title", "PEMS ACADEMY"),
+                    "easypaisa_number": data.get("easypaisa_number", "03451234567"),
+                }
+            else:
+                # Sync primary online account from flexible payment_methods back to academy_settings
+                online_methods = [m for m in saved_methods if m.get("code") != "CASH" and m.get("enabled")]
+                jc = next((m for m in online_methods if m.get("code") == "JAZZCASH"), None) or (online_methods[0] if online_methods else None)
+                ep = next((m for m in saved_methods if m.get("code") == "EASYPAISA"), None)
+                payload = {
+                    "online_extra_fee": float(jc.get("extra_fee", 0)) if jc else 0,
+                    "jazzcash_title": (jc.get("account_title") or "PEMS ACADEMY") if jc else "PEMS ACADEMY",
+                    "jazzcash_number": (jc.get("account_number") or "") if jc else "",
+                    "easypaisa_title": (ep.get("account_title") or "PEMS ACADEMY") if ep else "PEMS ACADEMY",
+                    "easypaisa_number": (ep.get("account_number") or "") if ep else "",
+                }
+            r = requests.patch(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, json=payload)
+            if not r.ok:
+                return _supabase_error_response(r, "Could not save academy settings.")
             _cache_invalidate("academy_settings")
-            return jsonify(r.json()[0] if r.json() else payload)
-        return jsonify({"error": r.text}), r.status_code
+            result = dict(r.json()[0] if r.json() else payload)
+        else:
+            result = {"success": True}
+
+        result["payment_methods"] = saved_methods if saved_methods is not None else load_payment_methods(result)
+        result["teacher_permissions"] = load_teacher_permissions()
+        result["whatsapp_config"] = _public_whatsapp_config(load_whatsapp_config())
+        return jsonify(result)
 
     r = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
     if r.ok and r.json():
-        return jsonify(r.json()[0])
+        row = dict(r.json()[0])
+        row["payment_methods"] = load_payment_methods(row)
+        row["teacher_permissions"] = load_teacher_permissions()
+        row["whatsapp_config"] = _public_whatsapp_config(load_whatsapp_config())
+        return jsonify(row)
     return jsonify({"error": "Could not load academy settings."}), 502
+
+
+@app.route("/api/settings/test-whatsapp", methods=["POST"])
+def test_whatsapp_settings():
+    data = request.json or {}
+    to_phone = _normalize_phone_digits(data.get("phone") or "")
+    if not to_phone or len(to_phone) < 10:
+        return jsonify({"error": "Enter a valid recipient phone number (e.g. 03001234567)."}), 400
+    cfg = load_whatsapp_config()
+    if not cfg.get("phone_number_id") or not cfg.get("access_token"):
+        return jsonify({"error": "Please save your Meta Phone Number ID and Access Token first."}), 400
+    intl_phone = ("92" + to_phone[1:]) if to_phone.startswith("0") else to_phone
+    url = f"https://graph.facebook.com/v21.0/{cfg['phone_number_id']}/messages"
+    body = {
+        "messaging_product": "whatsapp",
+        "to": intl_phone,
+        "type": "text",
+        "text": {"body": "PEMS Academy test message: WhatsApp Cloud API is connected successfully."},
+    }
+    resp = requests.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {cfg['access_token']}",
+            "Content-Type": "application/json",
+        },
+        json=body,
+        timeout=15,
+    )
+    if resp.ok:
+        return jsonify({"success": True, "message": f"Test WhatsApp sent to {intl_phone}."})
+    try:
+        err_msg = (resp.json().get("error") or {}).get("message") or "Meta WhatsApp API rejected the request."
+    except Exception:
+        err_msg = "Meta WhatsApp API rejected the request."
+    return jsonify({"error": err_msg}), 400
+
+
+# ----------------- DYNAMIC CLASSES MANAGER -----------------
+@app.route("/api/classes", methods=["GET", "POST", "PATCH", "DELETE"])
+def handle_classes():
+    classes = load_classes()
+    if request.method == "GET":
+        return jsonify({"classes": classes})
+
+    data = request.json or {}
+    if request.method == "POST":
+        name = (data.get("name") or "").strip()
+        if not name or len(name) > 40:
+            return jsonify({"error": "Enter a valid class name (1–40 characters)."}), 400
+        if any(c.lower() == name.lower() for c in classes):
+            return jsonify({"error": f"Class '{name}' already exists."}), 409
+        classes.append(name)
+        saved = save_classes(classes)
+        return jsonify({"classes": saved, "added": name}), 201
+
+    if request.method == "PATCH":
+        old_name = (data.get("old_name") or "").strip()
+        new_name = (data.get("new_name") or "").strip()
+        if not old_name or not new_name or len(new_name) > 40:
+            return jsonify({"error": "Both current and new class names are required."}), 400
+        if old_name not in classes:
+            return jsonify({"error": f"Class '{old_name}' not found."}), 404
+        if old_name.lower() != new_name.lower() and any(c.lower() == new_name.lower() for c in classes):
+            return jsonify({"error": f"Class '{new_name}' already exists."}), 409
+        updated = [new_name if c == old_name else c for c in classes]
+        saved = save_classes(updated)
+        # Auto-update students in Supabase who belong to old_name
+        if SUPABASE_URL and SUPABASE_KEY and old_name != new_name:
+            try:
+                requests.patch(
+                    f"{SUPABASE_URL}/rest/v1/students",
+                    headers=get_headers(),
+                    params={"class_level": f"eq.{old_name}"},
+                    json={"class_level": new_name},
+                )
+                _cache_invalidate("active_students_att")
+            except Exception:
+                logging.exception("Failed updating students class_level on class rename")
+        return jsonify({"classes": saved, "renamed_from": old_name, "renamed_to": new_name})
+
+    # DELETE
+    name = (data.get("name") or "").strip()
+    if not name or name not in classes:
+        return jsonify({"error": "Class not found."}), 404
+    if len(classes) <= 1:
+        return jsonify({"error": "At least one class must remain."}), 400
+    remaining = [c for c in classes if c != name]
+    saved = save_classes(remaining)
+    return jsonify({"classes": saved, "deleted": name})
+
+
+# ----------------- TEACHER PERMISSIONS & OPTIONAL TEACHER MANAGEMENT -----------------
+@app.route("/api/teacher/permissions", methods=["GET"])
+def get_teacher_permissions_api():
+    return jsonify(load_teacher_permissions())
+
+
+@app.route("/api/teachers", methods=["GET", "POST"])
+def handle_teachers():
+    teachers = load_teachers()
+    if request.method == "GET":
+        return jsonify([_public_teacher(t) for t in teachers])
+
+    data = request.json or {}
+    name = (data.get("name") or "").strip()
+    phone = (data.get("phone") or "").strip()
+    password = (data.get("password") or "").strip()
+    if not name:
+        return jsonify({"error": "Teacher name is required."}), 400
+    norm_phone = _normalize_phone_digits(phone)
+    if not norm_phone or len(norm_phone) < 10:
+        return jsonify({"error": "Enter a valid teacher phone number."}), 400
+    if any(_normalize_phone_digits(t.get("phone", "")) == norm_phone for t in teachers):
+        return jsonify({"error": "A teacher with this phone number already exists."}), 409
+    if not password:
+        password = generate_password()
+    elif len(password) < 4:
+        return jsonify({"error": "Password must be at least 4 characters."}), 400
+
+    raw_halls = data.get("halls") or ["ALL"]
+    if isinstance(raw_halls, str):
+        raw_halls = [raw_halls]
+    halls = [str(h).strip() for h in raw_halls if str(h).strip()] or ["ALL"]
+    if "ALL" in halls:
+        halls = ["ALL"]
+
+    new_teacher = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "phone": phone,
+        "password_hash": generate_password_hash(password),
+        "halls": halls,
+        "subjects": _normalize_teacher_subjects(data.get("subjects")),
+        "is_active": bool(data.get("is_active", True)),
+        "created_at": pkt_now().isoformat(),
+    }
+    teachers.append(new_teacher)
+    save_teachers(teachers)
+    resp = _public_teacher(new_teacher)
+    resp["plain_password"] = password
+    return jsonify(resp), 201
+
+
+@app.route("/api/teachers/<teacher_id>", methods=["PATCH", "DELETE"])
+def handle_teacher_item(teacher_id):
+    teachers = load_teachers()
+    idx = next((i for i, t in enumerate(teachers) if str(t.get("id")) == str(teacher_id)), None)
+    if idx is None:
+        return jsonify({"error": "Teacher not found."}), 404
+
+    if request.method == "DELETE":
+        teachers.pop(idx)
+        save_teachers(teachers)
+        return jsonify({"success": True})
+
+    data = request.json or {}
+    t = dict(teachers[idx])
+    if "name" in data:
+        new_name = (data.get("name") or "").strip()
+        if not new_name:
+            return jsonify({"error": "Teacher name cannot be empty."}), 400
+        t["name"] = new_name
+    if "phone" in data:
+        new_phone = (data.get("phone") or "").strip()
+        norm_phone = _normalize_phone_digits(new_phone)
+        if not norm_phone or len(norm_phone) < 10:
+            return jsonify({"error": "Enter a valid teacher phone number."}), 400
+        if any(
+            i != idx and _normalize_phone_digits(other.get("phone", "")) == norm_phone
+            for i, other in enumerate(teachers)
+        ):
+            return jsonify({"error": "Another teacher already uses this phone number."}), 409
+        t["phone"] = new_phone
+    if "halls" in data:
+        raw_halls = data.get("halls") or ["ALL"]
+        if isinstance(raw_halls, str):
+            raw_halls = [raw_halls]
+        halls = [str(h).strip() for h in raw_halls if str(h).strip()] or ["ALL"]
+        t["halls"] = ["ALL"] if "ALL" in halls else halls
+    if "subjects" in data:
+        t["subjects"] = _normalize_teacher_subjects(data.get("subjects"))
+    if "is_active" in data:
+        t["is_active"] = bool(data.get("is_active"))
+    new_pw = (data.get("password") or "").strip()
+    if new_pw:
+        if len(new_pw) < 4:
+            return jsonify({"error": "Password must be at least 4 characters."}), 400
+        t["password_hash"] = generate_password_hash(new_pw)
+
+    teachers[idx] = t
+    save_teachers(teachers)
+    resp = _public_teacher(t)
+    if new_pw:
+        resp["plain_password"] = new_pw
+    return jsonify(resp)
 
 # ----------------- MOBILE PARENT & STUDENT APIS -----------------
 def _parent_auth_enforced():
@@ -2307,6 +3107,8 @@ def _build_parent_portal_payload(family, headers):
     days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
     clean_family = _sanitize_family_for_parent(family)
+    enriched_settings = dict(settings or {})
+    enriched_settings["payment_methods"] = load_payment_methods(enriched_settings)
     return {
         "family": clean_family,
         "students": clean_family.get("students", []),
@@ -2325,7 +3127,7 @@ def _build_parent_portal_payload(family, headers):
             "payment_method": summary["payment_method"],
             "transaction_ref": (family_invoice or {}).get("transaction_ref")
         },
-        "settings": settings,
+        "settings": enriched_settings,
         "announcements": announcements
     }, None
 
@@ -2490,6 +3292,24 @@ def parent_submit_payment():
     r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
     settings = r_set.json()[0] if r_set.ok and r_set.json() else {}
     surcharge = settings.get("online_extra_fee", 200)
+    method_id = (data.get("payment_method_id") or "").strip()
+    method_label = ""
+    if method_id:
+        for pm in load_payment_methods(settings):
+            if pm.get("id") == method_id or pm.get("code") == str(method).upper():
+                surcharge = float(pm.get("extra_fee", surcharge) or 0)
+                method_label = pm.get("label") or ""
+                method = pm.get("code") or method
+                break
+
+    # Keep DB CHECK constraint (CASH / JAZZCASH / EASYPAISA) 100% satisfied without SQL migration
+    db_method = str(method or "JAZZCASH").strip().upper()
+    if db_method not in ("CASH", "JAZZCASH", "EASYPAISA"):
+        label_prefix = f"[{method_label or db_method}] "
+        if not tx_ref.startswith(label_prefix):
+            tx_ref = f"{label_prefix}{tx_ref}".strip()
+        db_method = "JAZZCASH"
+    method = db_method
 
     r_inv = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices?family_id=eq.{family_id}&month_year=eq.{current_month_name}&select=*",
@@ -2686,7 +3506,7 @@ def update_student(student_id):
                     return jsonify({"error": "Student fee cannot be negative."}), 400
                 payload[db_key] = fee
             elif input_key == "class_level":
-                if data[input_key] not in CLASS_LEVELS:
+                if data[input_key] not in set(load_classes()):
                     return jsonify({"error": "Select a valid class."}), 400
                 payload[db_key] = data[input_key]
             elif input_key == "subjects_mode":
@@ -2766,6 +3586,12 @@ def sunday_schedule():
             records = [r for r in records if r.get("date") == selected_date]
         return jsonify(records)
 
+    # Enforce Admin -> Teacher permission toggle for modifying Sunday schedule
+    if session.get("role") == "teacher":
+        perms = load_teacher_permissions()
+        if not perms.get("allow_teacher_sunday_schedule", True):
+            return jsonify({"error": "Admin has disabled teacher permission to manage Custom Sunday Classes."}), 403
+
     if request.method == "DELETE":
         schedule_id = (request.json or {}).get("id")
         if not schedule_id:
@@ -2784,6 +3610,7 @@ def sunday_schedule():
     schedule_date = (data.get("date") or "").strip()
     classes = data.get("classes") or []
     note = (data.get("note") or "").strip()
+    notify_parents = bool(data.get("notify_parents", False))
 
     if not schedule_date:
         return jsonify({"error": "Sunday date is required"}), 400
@@ -2798,7 +3625,8 @@ def sunday_schedule():
 
     if not isinstance(classes, list) or not classes:
         return jsonify({"error": "Select at least one class."}), 400
-    invalid_classes = sorted(set(str(item) for item in classes) - set(CLASS_LEVELS))
+    valid_classes = set(load_classes())
+    invalid_classes = sorted(set(str(item) for item in classes) - valid_classes)
     if invalid_classes:
         return jsonify({"error": "Schedule contains an invalid class."}), 400
 
@@ -2816,6 +3644,34 @@ def sunday_schedule():
     except OSError:
         logging.exception("Could not save Sunday schedule")
         return jsonify({"error": "Sunday schedule could not be saved."}), 500
+
+    notified_families = 0
+    if notify_parents and SUPABASE_URL and SUPABASE_KEY and not app.config.get("TESTING"):
+        try:
+            r_std = _sb_get(
+                f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=family_id,class_level",
+                headers=get_headers(),
+            )
+            if r_std.ok:
+                target_set = set(record["classes"])
+                fam_ids = sorted({
+                    s.get("family_id")
+                    for s in r_std.json()
+                    if s.get("family_id") and s.get("class_level") in target_set
+                })
+                nice_date = parsed_date.strftime("%A, %d %b %Y")
+                note_part = f" ({note})" if note else ""
+                title = f"Sunday Class Scheduled — {nice_date}"
+                body = f"PEMS Academy: Special Sunday class is scheduled on {nice_date}{note_part}."
+                for fid in fam_ids:
+                    append_notif_history(fid, title, body, kind="announcement")
+                    send_push_to_family(fid, title, body, tag=f"sunday-{schedule_date}")
+                notified_families = len(fam_ids)
+        except Exception:
+            logging.exception("Failed sending Sunday schedule notifications")
+
+    if notify_parents:
+        return jsonify({**record, "notified_families": notified_families}), 201
     return jsonify(record), 201
 
 
@@ -2878,6 +3734,9 @@ def manage_halls():
                         existing_lower.add(hn.lower())
         except Exception:
             pass
+        allowed_halls = _get_allowed_teacher_halls()
+        if allowed_halls is not None:
+            halls = [h for h in halls if h in allowed_halls]
         return jsonify({"halls": halls})
 
     data = request.json or {}
@@ -3563,9 +4422,8 @@ def parent_notifications():
             headers=headers,
             params={
                 "student_id": f"in.({id_filter})",
-                "status": "eq.ABSENT",
                 "attendance_date": f"gte.{since_date}",
-                "select": "id,student_id,attendance_date,created_at,marked_by",
+                "select": "id,student_id,attendance_date,status,created_at,marked_by",
                 "order": "attendance_date.desc",
             },
         )

@@ -47,6 +47,13 @@
         </div>
       </div>
 
+      {% if has_kv_teachers %}
+      <div id="teacher-phone-wrap" class="{% if role != 'teacher' %}hidden{% endif %}">
+        <label for="teacher-phone-input" class="block text-xs font-bold text-slate-700 mb-1.5">Teacher Phone Number <span class="text-[10px] font-normal text-slate-400">(optional if using shared password)</span></label>
+        <input type="tel" id="teacher-phone-input" name="phone" value="{{ teacher_phone or '' }}" placeholder="e.g. 03001234567" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-emerald-500">
+      </div>
+      {% endif %}
+
       {% if teacher_names %}
       <div id="teacher-picker-wrap" class="{% if role != 'teacher' %}hidden{% endif %}">
         <label for="teacher-account-select" class="block text-xs font-bold text-slate-700 mb-1.5">Teacher Account</label>
@@ -85,10 +92,11 @@
 
   <script>
     function toggleTeacherPicker() {
-      const wrap = document.getElementById("teacher-picker-wrap");
-      if (!wrap) return;
       const isTeacher = document.querySelector('input[name="role"]:checked')?.value === "teacher";
-      wrap.classList.toggle("hidden", !isTeacher);
+      const wrap = document.getElementById("teacher-picker-wrap");
+      if (wrap) wrap.classList.toggle("hidden", !isTeacher);
+      const phoneWrap = document.getElementById("teacher-phone-wrap");
+      if (phoneWrap) phoneWrap.classList.toggle("hidden", !isTeacher);
     }
 
     function toggleStaffPw() {

@@ -300,7 +300,7 @@
               <form onsubmit="submitParentPayment(event)" class="space-y-2 pt-1">
                 <label class="block text-[11px] font-bold text-slate-700" data-key="tid_label">Payment Transaction ID (TID) yahan likhein:</label>
                 <div class="flex space-x-2">
-                  <select id="parent-pay-method" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none">
+                  <select id="parent-pay-method" onchange="onParentPayMethodChange()" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none">
                     <option value="JAZZCASH">JazzCash</option>
                   </select>
                   <input type="text" id="parent-tx-ref" required placeholder="e.g. 1234567890" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
@@ -1402,14 +1402,50 @@
 
       updateFeeBadgeText();
 
-      // Settings numbers
+      // Settings numbers & flexible online payment accounts
       document.getElementById("disp-jazzcash-num").innerText = settings.jazzcash_number || "03001234567";
       document.getElementById("disp-jazzcash-title").innerText = settings.jazzcash_title || "PEMS ACADEMY";
       document.getElementById("disp-easypaisa-num").innerText = settings.easypaisa_number || "03451234567";
       document.getElementById("disp-easypaisa-title").innerText = settings.easypaisa_title || "PEMS ACADEMY";
+      populateParentPaymentMethods(settings);
 
       renderSiblingTabs(Boolean(opts.isRefresh));
       renderParentNotices();
+    }
+
+    function populateParentPaymentMethods(settings) {
+      const sel = document.getElementById("parent-pay-method");
+      if (!sel) return;
+      const onlineMethods = (Array.isArray(settings.payment_methods) ? settings.payment_methods : [])
+        .filter(m => m && m.enabled && m.code !== "CASH");
+      if (!onlineMethods.length) {
+        sel.innerHTML = `<option value="JAZZCASH" data-id="">JazzCash</option>`;
+        return;
+      }
+      const prevId = sel.selectedOptions?.[0]?.dataset?.id || "";
+      sel.innerHTML = onlineMethods.map(m =>
+        `<option value="${escapeParentHtml(m.code || 'JAZZCASH')}" data-id="${escapeParentHtml(m.id || '')}" data-title="${escapeParentHtml(m.account_title || '')}" data-number="${escapeParentHtml(m.account_number || '')}" data-fee="${Number(m.extra_fee) || 0}">${escapeParentHtml(m.label || m.code)}</option>`
+      ).join("");
+      if (prevId) {
+        const match = Array.from(sel.options).find(o => o.dataset.id === prevId);
+        if (match) sel.value = match.value;
+      }
+      onParentPayMethodChange();
+    }
+
+    function onParentPayMethodChange() {
+      const sel = document.getElementById("parent-pay-method");
+      const opt = sel?.selectedOptions?.[0];
+      if (!opt || !currentFamilyData) return;
+      if (opt.dataset.number) document.getElementById("disp-jazzcash-num").innerText = opt.dataset.number;
+      if (opt.dataset.title) document.getElementById("disp-jazzcash-title").innerText = opt.dataset.title;
+      if (opt.dataset.fee !== undefined && opt.dataset.fee !== "") {
+        const extra = Number(opt.dataset.fee) || 0;
+        const fee = currentFamilyData.fee_info || {};
+        const amountDue = fee.status === "PARTIALLY_PAID" ? Number(fee.balance_due || 0) : Number(fee.base_fee || 0);
+        document.getElementById("fee-surcharge-tag").innerText = extra;
+        document.getElementById("fee-online-amount").innerText = `Rs. ${amountDue + extra}`;
+      }
     }
 
     function updateFeeBadgeText() {
@@ -1647,9 +1683,11 @@
         return;
       }
 
+      const methodSel = document.getElementById("parent-pay-method");
       const payload = {
         family_id: currentFamilyData.family.id,
-        payment_method: document.getElementById("parent-pay-method").value,
+        payment_method: methodSel.value,
+        payment_method_id: methodSel.selectedOptions?.[0]?.dataset?.id || "",
         transaction_ref: document.getElementById("parent-tx-ref").value.trim()
       };
       if (btnEl) btnEl.disabled = true;
