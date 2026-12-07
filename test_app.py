@@ -1319,6 +1319,160 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(res.status_code, 504)
             self.assertIn("timed out", res.get_json()["error"].lower())
 
+    def test_123456_banned_stranger_enumeration_blocked_and_admin_only_password_visibility(self):
+        # 1. Weak 123456 password cannot be set on family create/update or used as default login backdoor
+        bad_create = self.client.post(
+            "/api/families",
+            json={"guardian_name": "Fam", "guardian_phone": "03009998877", "password": "123456"},
+        )
+        self.assertEqual(bad_create.status_code, 400)
+        bad_patch = self.client.patch("/api/families/fam-1", json={"password": "123456"})
+        self.assertEqual(bad_patch.status_code, 400)
+
+        fam_blank_pw = {
+            "id": "fam-blank",
+            "guardian_phone": "03005556677",
+            "guardian_name": "Blank Pw Family",
+            "password": "",
+            "students": [],
+        }
+        with patch.object(app.requests, "get", return_value=response([fam_blank_pw])):
+            backdoor_try = self.client.post(
+                "/api/parent/login",
+                json={"phone": "03005556677", "password": "123456"},
+            )
+        self.assertEqual(backdoor_try.status_code, 401)
+
+        # 2. Stranger phone enumeration blocked: unknown phone and wrong password return identical 401 + message
+        fam_real = {
+            "id": "fam-real",
+            "guardian_phone": "03001112233",
+            "guardian_name": "Real Family",
+            "password": "K7M4-P9X2",
+            "students": [],
+        }
+        with patch.object(app.requests, "get", return_value=response([])):
+            unknown_phone_res = self.client.post(
+                "/api/parent/login",
+                json={"phone": "03009990000", "password": "WRONG-PW"},
+            )
+        with patch.object(app.requests, "get", return_value=response([fam_real])):
+            wrong_pw_res = self.client.post(
+                "/api/parent/login",
+                json={"phone": "03001112233", "password": "WRONG-PW"},
+            )
+        self.assertEqual(unknown_phone_res.status_code, 401)
+        self.assertEqual(wrong_pw_res.status_code, 401)
+        self.assertEqual(unknown_phone_res.get_json()["error"], wrong_pw_res.get_json()["error"])
+
+        # 3. Admin can still see student/family passwords, while Teacher cannot see them
+        student_rows = [{"id": "s1", "name": "Ali", "class_level": "Class 5", "hall_name": "Hall 1", "password": "K7M4-P9X2"}]
+        with self.client.session_transaction() as sess:
+            sess["role"] = "admin"
+        with patch.object(app.requests, "get", return_value=response(student_rows)):
+            admin_students = self.client.get("/api/students").get_json()
+        self.assertEqual(admin_students[0]["password"], "K7M4-P9X2")
+
+        with self.client.session_transaction() as sess:
+            sess["role"] = "teacher"
+            sess["teacher_name"] = "Amina"
+        with patch.object(app.requests, "get", return_value=response(student_rows)):
+            teacher_students = self.client.get("/api/students").get_json()
+        self.assertNotIn("password", teacher_students[0])
+
+    def test_staff_login_rate_limiting_and_csrf_headers_never_logout_live_sessions(self):
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = True
+        app._login_attempts.clear()
+        try:
+            with patch.object(app, "ADMIN_PASSWORD", "ADM-STRONG-99"):
+                # Pre-existing live Parent and Teacher sessions stay logged in and untouched
+                with self.client.session_transaction() as sess:
+                    sess["parent_family_id"] = "fam-live-1"
+                    sess["role"] = "teacher"
+                    sess["teacher_name"] = "Amina"
+
+                # Cross-site CSRF attempt on /logout is blocked without logging out the live session!
+                csrf_logout = self.client.get("/logout", headers={"Sec-Fetch-Site": "cross-site"})
+                self.assertEqual(csrf_logout.status_code, 403)
+                csrf_origin = self.client.post(
+                    "/api/parent/logout",
+                    headers={"Origin": "https://evil-site.example"},
+                )
+                self.assertEqual(csrf_origin.status_code, 403)
+
+                # Verify live parent session and teacher session are still active!
+                fam_live = {
+                    "id": "fam-live-1",
+                    "guardian_name": "Live Parent",
+                    "guardian_phone": "03001234567",
+                    "password": "ABCD-9999",
+                    "custom_monthly_fee": 5000,
+                    "custom_due_day": 10,
+                    "students": [],
+                }
+                with patch.object(app.requests, "get", side_effect=lambda u, **kw: response([fam_live]) if "/families" in u else response([])):
+                    live_parent_res = self.client.get("/api/parent/session")
+                self.assertEqual(live_parent_res.status_code, 200)
+                self.assertEqual(live_parent_res.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(live_parent_res.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertIn("frame-ancestors 'none'", live_parent_res.headers.get("Content-Security-Policy", ""))
+                self.assertEqual(self.client.get("/teacher").status_code, 200)
+
+                # Brute-forcing /login triggers 429 after 15 failed attempts
+                for _ in range(15):
+                    r = self.client.post("/login", data={"role": "admin", "password": "wrong"})
+                    self.assertEqual(r.status_code, 401)
+                blocked = self.client.post("/login", data={"role": "admin", "password": "wrong"})
+                self.assertEqual(blocked.status_code, 429)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+            app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = False
+            app._login_attempts.clear()
+
+    def test_fast_push_subscribe_and_embedded_vapid_and_popup_for_unsubscribed_parents(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
+            with patch.object(app, "PUSH_SUBS_FILE", temp_subs), \
+                 patch.object(app, "VAPID_PUBLIC_KEY", "VAPID-FAST-KEY-123"), \
+                 patch.object(app, "VAPID_PRIVATE_KEY", "VAPID-PRIV-123"):
+                page = self.client.get("/parent")
+                self.assertEqual(page.status_code, 200)
+                html = page.get_data(as_text=True)
+                # Embedded VAPID key avoids extra HTTP round-trip on notification enable
+                self.assertIn("VAPID-FAST-KEY-123", html)
+                # Dashboard checks push banner immediately on open so unsubscribed parents always get popup
+                self.assertIn("modal-push-nudge", html)
+                self.assertIn("checkPushNotificationBanner();", html)
+
+                with self.client.session_transaction() as sess:
+                    sess["parent_family_id"] = "fam-fast-1"
+                # Unsubscribed check returns subscribed=False quickly
+                st_before = self.client.post(
+                    "/api/parent/push/status",
+                    json={"endpoint": "https://push.example/fast-1"},
+                )
+                self.assertEqual(st_before.status_code, 200)
+                self.assertFalse(st_before.get_json()["subscribed"])
+
+                # Subscribe succeeds without extra full-database reload
+                with patch.object(app, "load_push_subscriptions", side_effect=AssertionError("Should not reload all subs on subscribe!")):
+                    sub_res = self.client.post(
+                        "/api/parent/push/subscribe",
+                        json={
+                            "family_id": "fam-fast-1",
+                            "subscription": {"endpoint": "https://push.example/fast-1", "keys": {"p256dh": "k1", "auth": "a1"}},
+                        },
+                    )
+                self.assertEqual(sub_res.status_code, 201)
+                self.assertTrue(sub_res.get_json()["success"])
+
+                st_after = self.client.post(
+                    "/api/parent/push/status",
+                    json={"endpoint": "https://push.example/fast-1"},
+                )
+                self.assertTrue(st_after.get_json()["subscribed"])
+
 
 if __name__ == "__main__":
     unittest.main()

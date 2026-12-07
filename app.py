@@ -9,9 +9,10 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlparse
 import requests
 from requests.adapters import HTTPAdapter
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory, g
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -121,6 +122,27 @@ def _sb_get(url, **kwargs):
     return _http_session.get(url, **kwargs)
 
 
+def _sb_post(url, **kwargs):
+    if app.config.get("TESTING"):
+        return requests.post(url, **kwargs)
+    kwargs.setdefault("timeout", 15)
+    return _http_session.post(url, **kwargs)
+
+
+def _sb_patch(url, **kwargs):
+    if app.config.get("TESTING"):
+        return requests.patch(url, **kwargs)
+    kwargs.setdefault("timeout", 15)
+    return _http_session.patch(url, **kwargs)
+
+
+def _sb_delete(url, **kwargs):
+    if app.config.get("TESTING"):
+        return requests.delete(url, **kwargs)
+    kwargs.setdefault("timeout", 15)
+    return _http_session.delete(url, **kwargs)
+
+
 # Short-lived in-memory TTL cache for rarely changing Supabase reads
 _ttl_cache = {}
 _ttl_cache_lock = threading.Lock()
@@ -163,7 +185,7 @@ def get_cached_academy_settings(headers):
 
 @app.after_request
 def optimize_response_headers_and_compression(response):
-    """Add safe caching headers and gzip-compress HTML/JSON/CSS/JS responses."""
+    """Add safe caching headers, security headers, and gzip-compress HTML/JSON/CSS/JS responses."""
     path = request.path or ""
     if path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "public, max-age=86400")
@@ -172,8 +194,22 @@ def optimize_response_headers_and_compression(response):
         if request.method in ("POST", "PATCH", "DELETE") and response.status_code < 400:
             if path.startswith(("/api/students", "/api/families", "/api/admin/create-family-student", "/api/halls", "/api/teacher/edit-names")):
                 _cache_invalidate("active_students_att")
+            if path.startswith("/api/announcements"):
+                _cache_invalidate("announcements_top30")
+            if path.startswith("/api/settings"):
+                _cache_invalidate("academy_settings")
     elif path != "/sw.js":
         response.headers.setdefault("Cache-Control", "private, no-cache, must-revalidate")
+
+    # Baseline browser security headers (100% compatible with existing sessions, Tailwind CDN, and PWA standalone mode)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+    )
 
     if request.is_secure:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -304,14 +340,53 @@ def _auth_enabled():
     return bool(ADMIN_PASSWORD or TEACHER_PASSWORD or TEACHER_ACCOUNTS)
 
 
+WEAK_BANNED_PASSWORDS = {"123456"}
+
+
 def _get_active_kv_teacher(teacher_id):
-    """Look up a KV-managed teacher by id; returns None if not found or deactivated."""
+    """Look up a KV-managed teacher by id (memoized per request); returns None if not found or deactivated."""
     if not teacher_id:
         return None
+    req_cache = getattr(g, "_kv_teacher_lookup", None)
+    if req_cache is None:
+        req_cache = {}
+        g._kv_teacher_lookup = req_cache
+    key = str(teacher_id)
+    if key in req_cache:
+        return req_cache[key]
+    found = None
     for t in load_teachers():
-        if str(t.get("id")) == str(teacher_id):
-            return t if t.get("is_active", True) else None
-    return None
+        if str(t.get("id")) == key:
+            found = t if t.get("is_active", True) else None
+            break
+    req_cache[key] = found
+    return found
+
+
+def _is_cross_site_csrf_request() -> bool:
+    """Block cross-origin CSRF on state-changing requests & /logout without disrupting any live sessions."""
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE") and request.path != "/logout":
+        return False
+    sec_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_site in ("same-origin", "none"):
+        return False
+    if sec_site == "cross-site":
+        return True
+    expected_host = (request.host or "").split(":", 1)[0].strip().lower()
+    if not expected_host:
+        return False
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and origin.lower() != "null":
+        parsed_host = (urlparse(origin).hostname or "").strip().lower()
+        if parsed_host and parsed_host != expected_host:
+            return True
+        return False
+    referer = (request.headers.get("Referer") or "").strip()
+    if referer:
+        parsed_ref_host = (urlparse(referer).hostname or "").strip().lower()
+        if parsed_ref_host and parsed_ref_host != expected_host:
+            return True
+    return False
 
 
 def _get_allowed_teacher_halls():
@@ -333,6 +408,10 @@ def _get_allowed_teacher_halls():
 
 @app.before_request
 def enforce_staff_auth():
+    if _is_cross_site_csrf_request():
+        if (request.path or "").startswith("/api/"):
+            return jsonify({"error": "Cross-site request blocked for security."}), 403
+        return "Cross-site request blocked for security.", 403
     if not _auth_enabled():
         return None
     path = request.path
@@ -872,7 +951,7 @@ def find_fee_invoice(family_id, month_year, student_id=None):
         "select": select_fields,
     }
     params["student_id"] = f"eq.{student_id}" if student_id else "is.null"
-    response = requests.get(
+    response = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices",
         headers=get_headers(),
         params=params,
@@ -882,7 +961,7 @@ def find_fee_invoice(family_id, month_year, student_id=None):
             return None, "Run docs/fee_invoice_student_migration.sql in Supabase to enable individual fee marking.", 503
         legacy_params = {key: value for key, value in params.items() if key != "student_id"}
         legacy_params["select"] = select_fields.replace("student_id,", "")
-        response = requests.get(
+        response = _sb_get(
             f"{SUPABASE_URL}/rest/v1/fee_invoices",
             headers=get_headers(),
             params=legacy_params,
@@ -904,7 +983,7 @@ def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=Fa
 
     url = f"{SUPABASE_URL}/rest/v1/fee_invoices"
     if existing:
-        response = requests.patch(
+        response = _sb_patch(
             f"{url}?id=eq.{existing['id']}",
             headers=get_headers(),
             json=payload,
@@ -917,7 +996,7 @@ def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=Fa
         }
         if student_id:
             invoice_payload["student_id"] = student_id
-        response = requests.post(url, headers=get_headers(), json=invoice_payload)
+        response = _sb_post(url, headers=get_headers(), json=invoice_payload)
     if not response.ok:
         return None, response.text, response.status_code
     rows = response.json()
@@ -938,7 +1017,7 @@ def phone_digits(phone):
 def check_unique_guardian_phone(phone, exclude_family_id=None):
     if len(phone_digits(phone)) < 7:
         return jsonify({"error": "Enter a valid guardian phone number."}), 400
-    response = requests.get(
+    response = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=get_headers(),
         params={"select": "id,guardian_phone"},
@@ -975,7 +1054,7 @@ def send_whatsapp(phone: str, password: str):
         "To": f"whatsapp:{phone}",
         "Body": f"Your PE‑MS login password is {password}. Use it with your phone number to sign in."
     }
-    resp = requests.post(url, data=data, auth=(sid, token))
+    resp = _sb_post(url, data=data, auth=(sid, token))
     resp.raise_for_status()
     logging.info(f"[WhatsApp] Sent password to {phone}")
 
@@ -993,10 +1072,22 @@ def staff_login():
     has_kv_teachers = any(t.get("is_active", True) for t in load_teachers())
 
     if request.method == "POST":
+        if _check_login_rate_limit("staff"):
+            return render_template(
+                "login.html",
+                error="Too many failed login attempts. Please wait a few minutes and try again.",
+                next_url=next_url,
+                role=role,
+                teacher_names=teacher_names,
+                selected_teacher=selected_teacher,
+                teacher_phone=teacher_phone_input,
+                has_kv_teachers=has_kv_teachers,
+            ), 429
         provided = (request.form.get("password") or "").strip()
         if role == "admin":
             ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(provided, ADMIN_PASSWORD)
             if ok:
+                _clear_login_failures("staff")
                 session.clear()
                 session.permanent = True
                 session["role"] = "admin"
@@ -1025,6 +1116,7 @@ def staff_login():
                             has_kv_teachers=has_kv_teachers,
                         ), 403
                     if matched_teacher.get("password_hash") and check_password_hash(matched_teacher["password_hash"], provided):
+                        _clear_login_failures("staff")
                         session.clear()
                         session.permanent = True
                         session["role"] = "teacher"
@@ -1033,6 +1125,7 @@ def staff_login():
                         session["teacher_halls"] = matched_teacher.get("halls") or ["ALL"]
                         target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                         return redirect(target)
+                    _record_login_failure("staff")
                     return render_template(
                         "login.html",
                         error="Incorrect phone number or password. Please try again.",
@@ -1052,6 +1145,7 @@ def staff_login():
                 ok = bool(TEACHER_PASSWORD) and hmac.compare_digest(provided, TEACHER_PASSWORD)
 
             if ok:
+                _clear_login_failures("staff")
                 session.clear()
                 session.permanent = True
                 session["role"] = "teacher"
@@ -1063,6 +1157,7 @@ def staff_login():
             if not norm_phone and provided:
                 for t in load_teachers():
                     if t.get("is_active", True) and t.get("password_hash") and check_password_hash(t["password_hash"], provided):
+                        _clear_login_failures("staff")
                         session.clear()
                         session.permanent = True
                         session["role"] = "teacher"
@@ -1072,6 +1167,7 @@ def staff_login():
                         target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                         return redirect(target)
 
+        _record_login_failure("staff")
         return render_template(
             "login.html",
             error="Incorrect password. Please try again.",
@@ -1108,7 +1204,11 @@ def index():
 @app.route("/parent")
 @app.route("/portal")
 def parent_portal():
-    return render_template("parent_portal.html")
+    return render_template(
+        "parent_portal.html",
+        vapid_public_key=VAPID_PUBLIC_KEY,
+        push_enabled=bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
+    )
 
 @app.route("/teacher")
 def teacher_portal():
@@ -1116,6 +1216,8 @@ def teacher_portal():
         "teacher_portal.html",
         teacher_name=session.get("teacher_name") or "Admin",
         user_role=session.get("role") or "admin",
+        vapid_public_key=VAPID_PUBLIC_KEY,
+        push_enabled=bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
     )
 
 # ----------------- STATS OVERVIEW -----------------
@@ -1125,9 +1227,9 @@ def get_stats():
     today_str = pkt_today().isoformat()
 
     if app.config.get("TESTING"):
-        r_students = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=id,is_active", headers=headers)
-        r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=id,custom_monthly_fee,custom_due_day", headers=headers)
-        r_att = requests.get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{today_str}&select=status,marked_by", headers=headers)
+        r_students = _sb_get(f"{SUPABASE_URL}/rest/v1/students?select=id,is_active", headers=headers)
+        r_fam = _sb_get(f"{SUPABASE_URL}/rest/v1/families?select=id,custom_monthly_fee,custom_due_day", headers=headers)
+        r_att = _sb_get(f"{SUPABASE_URL}/rest/v1/attendance?attendance_date=eq.{today_str}&select=status,marked_by", headers=headers)
         settings, set_ok = get_cached_academy_settings(headers)
     else:
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -1215,13 +1317,16 @@ def handle_families():
                 "custom_monthly_fee": float(data.get("student_fee", 0) or 0),
             })
 
+        custom_pw = (data.get("password") or "").strip()
+        if custom_pw and len(custom_pw) < 4:
+            return jsonify({"error": "Parent password must be at least 4 characters."}), 400
+        if custom_pw in WEAK_BANNED_PASSWORDS:
+            return jsonify({"error": "Please choose a stronger password than 123456, or leave blank to auto-generate one."}), 400
+
         phone_error = check_unique_guardian_phone(data.get("guardian_phone"))
         if phone_error:
             return phone_error
 
-        custom_pw = (data.get("password") or "").strip()
-        if custom_pw and len(custom_pw) < 4:
-            return jsonify({"error": "Parent password must be at least 4 characters."}), 400
         password = custom_pw or generate_unique_family_password(headers=headers)
 
         # 1. Create family
@@ -1234,7 +1339,7 @@ def handle_families():
             "parent_pin": data.get("parent_pin", "1234"),
             "password": password,
         }
-        r = requests.post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
+        r = _sb_post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
         if not r.ok:
             return _supabase_error_response(r, "Could not create family.")
         new_fam = r.json()[0]
@@ -1253,7 +1358,7 @@ def handle_families():
                 "custom_monthly_fee": st["custom_monthly_fee"],
                 "password": password,
             }
-            student_response = requests.post(
+            student_response = _sb_post(
                 f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload
             )
             if not student_response.ok:
@@ -1266,7 +1371,7 @@ def handle_families():
         return jsonify(new_fam), 201
     
     # GET families with linked students + parent login/push status
-    r_fam = requests.get(f"{SUPABASE_URL}/rest/v1/families?select=*,students(*)", headers=headers)
+    r_fam = _sb_get(f"{SUPABASE_URL}/rest/v1/families?select=*,students(*)", headers=headers)
     if r_fam.ok:
         families = r_fam.json()
         subs = load_push_subscriptions()
@@ -1323,7 +1428,7 @@ def admin_create_family_student():
         "password": password,
         "parent_pin": data.get("parent_pin", "1234")
     }
-    fam_resp = requests.post(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), json=fam_payload)
+    fam_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), json=fam_payload)
     if not fam_resp.ok:
         return jsonify({"error": fam_resp.text}), fam_resp.status_code
     family_id = fam_resp.json()[0]["id"]
@@ -1340,7 +1445,7 @@ def admin_create_family_student():
             "custom_monthly_fee": stu.get("fee", 0),
             "is_active": True
         }
-        std_resp = requests.post(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), json=student_payload)
+        std_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), json=student_payload)
         if not std_resp.ok:
             # Could log or handle error; continue for now
             continue
@@ -1363,13 +1468,22 @@ def handle_students():
             return jsonify({"error": "Select a valid student class."}), 400
         if fee < 0:
             return jsonify({"error": "Student fee cannot be negative."}), 400
-        family_response = requests.get(
+        family_response = _sb_get(
             f"{SUPABASE_URL}/rest/v1/families?id=eq.{data.get('family_id')}&select=password",
             headers=headers,
         )
         if not family_response.ok or not family_response.json():
             return jsonify({"error": "Family not found."}), 404
-        family_password = family_response.json()[0].get("password") or "123456"
+        raw_family_pw = (family_response.json()[0].get("password") or "").strip()
+        if not raw_family_pw or raw_family_pw in WEAK_BANNED_PASSWORDS:
+            family_password = generate_unique_family_password(headers=headers)
+            _sb_patch(
+                f"{SUPABASE_URL}/rest/v1/families?id=eq.{data.get('family_id')}",
+                headers=headers,
+                json={"password": family_password},
+            )
+        else:
+            family_password = raw_family_pw
         std_payload = {
             "family_id": data.get("family_id"),
             "name": data.get("name"),
@@ -1382,18 +1496,20 @@ def handle_students():
             "password": family_password,
             "is_active": True,
         }
-        r = requests.post(f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload)
+        r = _sb_post(f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=std_payload)
         if r.ok:
             return jsonify(r.json()[0]), 201
         return jsonify({"error": r.text}), r.status_code
 
-    # GET students with family info
-    r_std = requests.get(f"{SUPABASE_URL}/rest/v1/students?select=*,families(guardian_name,guardian_phone,custom_monthly_fee,custom_due_day)&order=class_level.asc,name.asc", headers=headers)
+    # GET students with family info (Admin sees passwords; Teacher never receives family/student passwords)
+    r_std = _sb_get(f"{SUPABASE_URL}/rest/v1/students?select=*,families(guardian_name,guardian_phone,custom_monthly_fee,custom_due_day)&order=class_level.asc,name.asc", headers=headers)
     if r_std.ok:
         rows = r_std.json()
         allowed_halls = _get_allowed_teacher_halls()
         if allowed_halls is not None:
             rows = [s for s in rows if (s.get("hall_name") or "Hall 1") in allowed_halls]
+        if session.get("role") == "teacher":
+            rows = [{k: v for k, v in s.items() if k != "password"} for s in rows]
         return jsonify(rows)
     return jsonify({"error": "Could not load students."}), 502
 
@@ -1684,7 +1800,7 @@ def handle_attendance():
                 })
 
             upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
-            resp = requests.post(
+            resp = _sb_post(
                 f"{SUPABASE_URL}/rest/v1/attendance",
                 headers=upsert_headers,
                 params={"on_conflict": "attendance_date,student_id"},
@@ -1699,7 +1815,7 @@ def handle_attendance():
                     if row["status"] == "LEAVE" else row
                     for row in payload
                 ]
-                compat_resp = requests.post(
+                compat_resp = _sb_post(
                     f"{SUPABASE_URL}/rest/v1/attendance",
                     headers=upsert_headers,
                     params={"on_conflict": "attendance_date,student_id"},
@@ -1813,7 +1929,7 @@ def handle_attendance():
                 ).start()
 
         upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
-        resp = requests.post(
+        resp = _sb_post(
             f"{SUPABASE_URL}/rest/v1/attendance",
             headers=upsert_headers,
             params={"on_conflict": "attendance_date,student_id"},
@@ -1830,7 +1946,7 @@ def handle_attendance():
                 if row["status"] == "LEAVE" else row
                 for row in payload
             ]
-            compat_resp = requests.post(
+            compat_resp = _sb_post(
                 f"{SUPABASE_URL}/rest/v1/attendance",
                 headers=upsert_headers,
                 params={"on_conflict": "attendance_date,student_id"},
@@ -2028,24 +2144,49 @@ def attendance_history():
     if start_dt > end_dt:
         return jsonify({"error": "start_date cannot be after end_date."}), 400
 
-    r_std = requests.get(
-        f"{SUPABASE_URL}/rest/v1/students",
-        headers=headers,
-        params={
-            "is_active": "eq.true",
-            "select": "id,name,class_level,hall_name,families(guardian_name,guardian_phone)",
-            "order": "name.asc",
-        },
-    )
-    r_att = requests.get(
-        f"{SUPABASE_URL}/rest/v1/attendance",
-        headers=headers,
-        params={
-            "and": f"(attendance_date.gte.{start_dt.isoformat()},attendance_date.lte.{end_dt.isoformat()})",
-            "select": "attendance_date,student_id,status,marked_by",
-            "order": "attendance_date.asc",
-        },
-    )
+    if app.config.get("TESTING"):
+        r_std = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/students",
+            headers=headers,
+            params={
+                "is_active": "eq.true",
+                "select": "id,name,class_level,hall_name,families(guardian_name,guardian_phone)",
+                "order": "name.asc",
+            },
+        )
+        r_att = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/attendance",
+            headers=headers,
+            params={
+                "and": f"(attendance_date.gte.{start_dt.isoformat()},attendance_date.lte.{end_dt.isoformat()})",
+                "select": "attendance_date,student_id,status,marked_by",
+                "order": "attendance_date.asc",
+            },
+        )
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_std = pool.submit(
+                _sb_get,
+                f"{SUPABASE_URL}/rest/v1/students",
+                headers=headers,
+                params={
+                    "is_active": "eq.true",
+                    "select": "id,name,class_level,hall_name,families(guardian_name,guardian_phone)",
+                    "order": "name.asc",
+                },
+            )
+            f_att = pool.submit(
+                _sb_get,
+                f"{SUPABASE_URL}/rest/v1/attendance",
+                headers=headers,
+                params={
+                    "and": f"(attendance_date.gte.{start_dt.isoformat()},attendance_date.lte.{end_dt.isoformat()})",
+                    "select": "attendance_date,student_id,status,marked_by",
+                    "order": "attendance_date.asc",
+                },
+            )
+            r_std = f_std.result()
+            r_att = f_att.result()
     if not r_std.ok or not r_att.ok:
         return jsonify({"error": "Could not load attendance history."}), 502
 
@@ -2210,27 +2351,44 @@ def get_fees():
     current_month_name = resolve_fee_month_name(request.args.get("month"))
     if not current_month_name:
         return jsonify({"error": "Invalid month format. Use YYYY-MM."}), 400
-    # Get settings for surcharge
-    r_set = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
-    if not r_set.ok:
-        return jsonify({"error": "Could not load fee settings."}), 502
-    settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+    if app.config.get("TESTING"):
+        r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
+        if not r_set.ok:
+            return jsonify({"error": "Could not load fee settings."}), 502
+        settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+        r_fam = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/families?select=*,students(id,name,class_level,custom_monthly_fee,is_active)",
+            headers=headers,
+        )
+        r_inv = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month_name}&select=*",
+            headers=headers,
+        )
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_set = pool.submit(get_cached_academy_settings, headers)
+            f_fam = pool.submit(
+                _sb_get,
+                f"{SUPABASE_URL}/rest/v1/families?select=*,students(id,name,class_level,custom_monthly_fee,is_active)",
+                headers=headers,
+            )
+            f_inv = pool.submit(
+                _sb_get,
+                f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month_name}&select=*",
+                headers=headers,
+            )
+            settings, set_ok = f_set.result()
+            r_fam = f_fam.result()
+            r_inv = f_inv.result()
+        if not set_ok:
+            return jsonify({"error": "Could not load fee settings."}), 502
+        settings = settings or {"online_extra_fee": 200}
     surcharge = settings.get("online_extra_fee", 200)
 
-    # Get fee amounts for active siblings as well as each family total.
-    r_fam = requests.get(
-        f"{SUPABASE_URL}/rest/v1/families?select=*,students(id,name,class_level,custom_monthly_fee,is_active)",
-        headers=headers,
-    )
     if not r_fam.ok:
         return jsonify({"error": "Could not load fee families."}), 502
     families = r_fam.json()
 
-    # Check fee invoices
-    r_inv = requests.get(
-        f"{SUPABASE_URL}/rest/v1/fee_invoices?month_year=eq.{current_month_name}&select=*",
-        headers=headers,
-    )
     if not r_inv.ok:
         return jsonify({
             "error": "Could not load monthly invoices. Apply the student-payment invoice migration first."
@@ -2332,7 +2490,7 @@ def set_fee_paid():
     if payment_method not in ("CASH", "JAZZCASH", "EASYPAISA"):
         return jsonify({"error": "Select Cash, JazzCash, or EasyPaisa."}), 400
 
-    family_response = requests.get(
+    family_response = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=get_headers(),
         params={
@@ -2376,7 +2534,7 @@ def set_fee_paid():
 
     surcharge = 0
     if is_paid and payment_method != "CASH":
-        settings_response = requests.get(
+        settings_response = _sb_get(
             f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1",
             headers=get_headers(),
         )
@@ -2492,7 +2650,7 @@ def handle_announcements():
             "message": message,
             "target_class": target_str,
         }
-        r = requests.post(f"{SUPABASE_URL}/rest/v1/announcements", headers=headers, json=payload)
+        r = _sb_post(f"{SUPABASE_URL}/rest/v1/announcements", headers=headers, json=payload)
         if not r.ok:
             return jsonify({"error": r.text}), r.status_code
 
@@ -2505,7 +2663,7 @@ def handle_announcements():
                 if target_str == "ALL":
                     target_family_ids = {s.get("family_id") for s in subs if s.get("family_id")}
                 else:
-                    r_st = requests.get(
+                    r_st = _sb_get(
                         f"{SUPABASE_URL}/rest/v1/students",
                         headers=headers,
                         params={"is_active": "eq.true", "select": "family_id,class_level"},
@@ -2530,7 +2688,7 @@ def handle_announcements():
         created["push_sent"] = push_sent
         return jsonify(created), 201
 
-    r = requests.get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc", headers=headers)
+    r = _sb_get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc", headers=headers)
     if r.ok:
         return jsonify([a for a in r.json() if a.get("target_class") != SYS_STORE_CLASS])
     return jsonify([]), r.status_code
@@ -2538,7 +2696,7 @@ def handle_announcements():
 
 @app.route("/api/announcements/<ann_id>", methods=["DELETE"])
 def delete_announcement(ann_id):
-    r = requests.delete(f"{SUPABASE_URL}/rest/v1/announcements", headers=get_headers(), params={"id": f"eq.{ann_id}"})
+    r = _sb_delete(f"{SUPABASE_URL}/rest/v1/announcements", headers=get_headers(), params={"id": f"eq.{ann_id}"})
     if r.ok:
         _cache_invalidate("announcements_top10", "announcements_top30")
         return jsonify({"success": True, "deleted": ann_id})
@@ -2673,12 +2831,12 @@ def handle_quizzes():
             "total_marks": float(data.get("total_marks", 20)),
             "quiz_date": data.get("quiz_date", date.today().isoformat())
         }
-        r = requests.post(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, json=payload)
+        r = _sb_post(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, json=payload)
         if r.ok:
             return jsonify(r.json()[0]), 201
         return jsonify({"error": r.text}), r.status_code
 
-    r = requests.get(f"{SUPABASE_URL}/rest/v1/quizzes?select=*,quiz_scores(*)&order=quiz_date.desc", headers=headers)
+    r = _sb_get(f"{SUPABASE_URL}/rest/v1/quizzes?select=*,quiz_scores(*)&order=quiz_date.desc", headers=headers)
     if r.ok:
         return jsonify(r.json())
     return jsonify([]), r.status_code
@@ -2687,7 +2845,7 @@ def handle_quizzes():
 def modify_quiz(quiz_id):
     headers = get_headers()
     if request.method == "DELETE":
-        r = requests.delete(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"})
+        r = _sb_delete(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"})
         if r.ok:
             return jsonify({"success": True, "deleted": quiz_id})
         return jsonify({"error": r.text}), r.status_code
@@ -2728,7 +2886,7 @@ def modify_quiz(quiz_id):
     if not payload:
         return jsonify({"error": "No valid fields to update."}), 400
 
-    r = requests.patch(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"}, json=payload)
+    r = _sb_patch(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, params={"id": f"eq.{quiz_id}"}, json=payload)
     if r.ok:
         rows = r.json()
         return jsonify(rows[0] if rows else payload)
@@ -2749,7 +2907,7 @@ def save_quiz_scores(quiz_id):
     } for s in scores]
 
     upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
-    r = requests.post(
+    r = _sb_post(
         f"{SUPABASE_URL}/rest/v1/quiz_scores",
         headers=upsert_headers,
         params={"on_conflict": "quiz_id,student_id"},
@@ -2796,7 +2954,7 @@ def save_quiz_scores(quiz_id):
 @app.route("/api/quizzes/<quiz_id>/scores/<student_id>", methods=["DELETE"])
 def delete_quiz_score(quiz_id, student_id):
     headers = get_headers()
-    r = requests.delete(
+    r = _sb_delete(
         f"{SUPABASE_URL}/rest/v1/quiz_scores",
         headers=headers,
         params={"quiz_id": f"eq.{quiz_id}", "student_id": f"eq.{student_id}"},
@@ -2851,7 +3009,7 @@ def handle_settings():
                     "easypaisa_title": (ep.get("account_title") or "PEMS ACADEMY") if ep else "PEMS ACADEMY",
                     "easypaisa_number": (ep.get("account_number") or "") if ep else "",
                 }
-            r = requests.patch(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, json=payload)
+            r = _sb_patch(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, json=payload)
             if not r.ok:
                 return _supabase_error_response(r, "Could not save academy settings.")
             _cache_invalidate("academy_settings")
@@ -2864,7 +3022,7 @@ def handle_settings():
         result["whatsapp_config"] = _public_whatsapp_config(load_whatsapp_config())
         return jsonify(result)
 
-    r = requests.get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
+    r = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
     if r.ok and r.json():
         row = dict(r.json()[0])
         row["payment_methods"] = load_payment_methods(row)
@@ -2891,7 +3049,7 @@ def test_whatsapp_settings():
         "type": "text",
         "text": {"body": "PEMS Academy test message: WhatsApp Cloud API is connected successfully."},
     }
-    resp = requests.post(
+    resp = _sb_post(
         url,
         headers={
             "Authorization": f"Bearer {cfg['access_token']}",
@@ -2941,7 +3099,7 @@ def handle_classes():
         # Auto-update students in Supabase who belong to old_name
         if SUPABASE_URL and SUPABASE_KEY and old_name != new_name:
             try:
-                requests.patch(
+                _sb_patch(
                     f"{SUPABASE_URL}/rest/v1/students",
                     headers=get_headers(),
                     params={"class_level": f"eq.{old_name}"},
@@ -3276,9 +3434,10 @@ def parent_login():
         f"{SUPABASE_URL}/rest/v1/families?guardian_phone=ilike.%25{search_tail}%25&select=*,students(*)",
         headers=headers,
     )
+    generic_auth_err = "Phone number ya password durust nahi hai (Incorrect phone number or password)."
     if not r.ok or not r.json():
         _record_login_failure("parent")
-        return jsonify({"error": "No family account found with this phone number. Please check with academy administration."}), 404
+        return jsonify({"error": generic_auth_err}), 401
 
     candidates = r.json()
     family = None
@@ -3289,13 +3448,18 @@ def parent_login():
             break
     if not family:
         _record_login_failure("parent")
-        return jsonify({"error": "No family account found with this phone number. Please check with academy administration."}), 404
+        return jsonify({"error": generic_auth_err}), 401
 
-    stored_password = (family.get("password") or "123456").strip()
+    stored_password = (family.get("password") or "").strip()
+    # Reject empty or banned weak default password (123456); keep existing real passwords 100% intact
+    if not stored_password or stored_password in WEAK_BANNED_PASSWORDS:
+        _record_login_failure("parent")
+        return jsonify({"error": generic_auth_err}), 401
+
     # Constant-time case-insensitive password check (never allow empty password)
     if not hmac.compare_digest(provided_password.upper(), stored_password.upper()):
         _record_login_failure("parent")
-        return jsonify({"error": "Ghalat Password! Baraye meharbani durust password darj karein (Incorrect Password)."}), 401
+        return jsonify({"error": generic_auth_err}), 401
 
     _clear_login_failures("parent")
 
@@ -3516,7 +3680,7 @@ def student_details(student_id):
 @app.route("/api/families/<family_id>", methods=["PATCH", "DELETE"])
 def update_family(family_id):
     if request.method == "DELETE":
-        r = requests.delete(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), params={"id": f"eq.{family_id}"})
+        r = _sb_delete(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), params={"id": f"eq.{family_id}"})
         if r.ok:
             return jsonify({"success": True, "deleted": family_id})
         return jsonify({"error": r.text}), r.status_code
@@ -3540,21 +3704,26 @@ def update_family(family_id):
             return jsonify({"error": "Due day must be between 1 and 31."}), 400
         payload["custom_due_day"] = due_day
     if "password" in data:
-        payload["password"] = str(data["password"] or "")
+        new_fam_pw = str(data["password"] or "").strip()
+        if len(new_fam_pw) < 4:
+            return jsonify({"error": "Parent password must be at least 4 characters."}), 400
+        if new_fam_pw in WEAK_BANNED_PASSWORDS:
+            return jsonify({"error": "Please choose a stronger password than 123456."}), 400
+        payload["password"] = new_fam_pw
     if "parent_pin" in data:
         payload["parent_pin"] = str(data["parent_pin"] or "1234")
 
     if not payload:
         return jsonify({"error": "No family fields provided"}), 400
 
-    r = requests.patch(
+    r = _sb_patch(
         f"{SUPABASE_URL}/rest/v1/families?id=eq.{family_id}",
         headers=get_headers(),
         json=payload,
     )
     if r.ok:
         if "password" in payload:
-            student_response = requests.patch(
+            student_response = _sb_patch(
                 f"{SUPABASE_URL}/rest/v1/students?family_id=eq.{family_id}",
                 headers=get_headers(),
                 json={"password": payload["password"]},
@@ -3569,7 +3738,7 @@ def update_family(family_id):
 @app.route("/api/students/<student_id>", methods=["PATCH", "DELETE"])
 def update_student(student_id):
     if request.method == "DELETE":
-        r = requests.delete(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), params={"id": f"eq.{student_id}"})
+        r = _sb_delete(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), params={"id": f"eq.{student_id}"})
         if r.ok:
             return jsonify({"success": True, "deleted": student_id})
         return jsonify({"error": r.text}), r.status_code
@@ -3615,7 +3784,7 @@ def update_student(student_id):
     if not payload:
         return jsonify({"error": "No student fields provided"}), 400
 
-    r = requests.patch(
+    r = _sb_patch(
         f"{SUPABASE_URL}/rest/v1/students?id=eq.{student_id}",
         headers=get_headers(),
         json=payload,
@@ -3809,7 +3978,7 @@ def manage_halls():
     if request.method == "GET":
         # Also merge any hall_name currently in use by active students so nothing gets hidden
         try:
-            r = requests.get(
+            r = _sb_get(
                 f"{SUPABASE_URL}/rest/v1/students?is_active=eq.true&select=hall_name",
                 headers=get_headers(),
             )
@@ -3853,7 +4022,7 @@ def manage_halls():
         if old_name.lower() != new_name.lower() and any(h.lower() == new_name.lower() for h in halls):
             return jsonify({"error": f"Hall '{new_name}' already exists."}), 409
 
-        r = requests.patch(
+        r = _sb_patch(
             f"{SUPABASE_URL}/rest/v1/students",
             headers=get_headers(),
             params={"hall_name": f"eq.{old_name}"},
@@ -3881,7 +4050,7 @@ def manage_halls():
         if reassign_to not in remaining:
             return jsonify({"error": f"Reassign target '{reassign_to}' is not a valid remaining hall."}), 400
 
-        r = requests.patch(
+        r = _sb_patch(
             f"{SUPABASE_URL}/rest/v1/students",
             headers=get_headers(),
             params={"hall_name": f"eq.{name}"},
@@ -3923,7 +4092,7 @@ def assign_students_to_hall():
         pass
 
     id_filter = ",".join(cleaned_ids)
-    r = requests.patch(
+    r = _sb_patch(
         f"{SUPABASE_URL}/rest/v1/students",
         headers=get_headers(),
         params={"id": f"in.({id_filter})"},
@@ -3953,53 +4122,87 @@ def _supabase_kv_enabled():
     return bool(SUPABASE_URL and SUPABASE_KEY and "example.supabase.co" not in SUPABASE_URL)
 
 
+_KV_MISSING_SENTINEL = ("__KV_MISSING__",)
+
+
 def supabase_kv_get(key):
-    """Read a persistent JSON blob from Supabase (survives Render redeploys)."""
+    """Read a persistent JSON blob from Supabase (cached in-memory + pooled HTTP keep-alive)."""
     if not _supabase_kv_enabled():
         return None
+    cached = _cache_get(f"kv:{key}")
+    if cached is not None:
+        return None if cached == _KV_MISSING_SENTINEL else cached
     try:
-        r = requests.get(
+        r = _sb_get(
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=get_headers(),
             params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id,message", "order": "created_at.asc", "limit": "1"},
-            timeout=10,
+            timeout=8,
         )
-        if r.ok and r.json():
-            return json.loads(r.json()[0].get("message") or "null")
+        if r.ok:
+            rows = r.json()
+            if rows:
+                row_id = rows[0].get("id")
+                if row_id:
+                    _cache_set(f"kv_id:{key}", row_id, ttl_seconds=3600)
+                val = json.loads(rows[0].get("message") or "null")
+                _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if val is None else val, ttl_seconds=60)
+                return val
+            _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL, ttl_seconds=60)
     except Exception:
         pass
     return None
 
 
 def supabase_kv_set(key, value):
-    """Persist a JSON blob in Supabase (survives Render redeploys)."""
+    """Persist a JSON blob in Supabase (pooled HTTP + instant in-memory cache update)."""
     if not _supabase_kv_enabled():
         return False
     try:
         headers = get_headers()
         raw = json.dumps(value, ensure_ascii=False)
-        r = requests.get(
+        cached_row_id = _cache_get(f"kv_id:{key}")
+        if cached_row_id:
+            pr = _sb_patch(
+                f"{SUPABASE_URL}/rest/v1/announcements",
+                headers=headers,
+                params={"id": f"eq.{cached_row_id}"},
+                json={"message": raw},
+                timeout=8,
+            )
+            if pr.ok and pr.json():
+                _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if value is None else value, ttl_seconds=60)
+                return True
+        r = _sb_get(
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=headers,
             params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id", "order": "created_at.asc", "limit": "1"},
-            timeout=10,
+            timeout=8,
         )
         if r.ok and r.json():
             row_id = r.json()[0]["id"]
-            pr = requests.patch(
+            _cache_set(f"kv_id:{key}", row_id, ttl_seconds=3600)
+            pr = _sb_patch(
                 f"{SUPABASE_URL}/rest/v1/announcements",
                 headers=headers,
                 params={"id": f"eq.{row_id}"},
                 json={"message": raw},
-                timeout=10,
+                timeout=8,
             )
+            if pr.ok:
+                _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if value is None else value, ttl_seconds=60)
             return pr.ok
-        pr = requests.post(
+        pr = _sb_post(
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=headers,
             json={"title": key, "message": raw, "target_class": SYS_STORE_CLASS},
-            timeout=10,
+            timeout=8,
         )
+        if pr.ok:
+            created = pr.json()
+            if isinstance(created, list) and created and created[0].get("id"):
+                _cache_set(f"kv_id:{key}", created[0]["id"], ttl_seconds=3600)
+            _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if value is None else value, ttl_seconds=60)
         return pr.ok
     except Exception:
         return False
@@ -4059,11 +4262,11 @@ def _push_table_available():
     if _push_table_state["available"] is False and (now - _push_table_state["checked_at"]) < 60:
         return False
     try:
-        r = requests.get(
+        r = _sb_get(
             f"{SUPABASE_URL}/rest/v1/push_subscriptions",
             headers=get_headers(),
             params={"select": "endpoint", "limit": "1"},
-            timeout=6,
+            timeout=5,
         )
         ok = r.ok
         _push_table_state["available"] = ok
@@ -4103,10 +4306,37 @@ def _load_legacy_push_subscriptions():
         return []
 
 
+def is_push_endpoint_registered(endpoint: str, family_id=None) -> bool:
+    """Fast O(1) indexed check for a single device push endpoint without downloading all subscriptions."""
+    if not endpoint:
+        return False
+    if _push_table_available():
+        try:
+            params = {"endpoint": f"eq.{endpoint}", "select": "endpoint", "limit": "1"}
+            if family_id:
+                params["family_id"] = f"eq.{family_id}"
+            r = _sb_get(
+                f"{SUPABASE_URL}/rest/v1/push_subscriptions",
+                headers=get_headers(),
+                params=params,
+                timeout=5,
+            )
+            if r.ok and r.json():
+                return True
+        except Exception:
+            pass
+    legacy = _load_legacy_push_subscriptions()
+    return any(
+        (s.get("subscription") or {}).get("endpoint") == endpoint
+        and (not family_id or s.get("family_id") == family_id)
+        for s in legacy
+    )
+
+
 def load_push_subscriptions():
     if _push_table_available():
         try:
-            r = requests.get(
+            r = _sb_get(
                 f"{SUPABASE_URL}/rest/v1/push_subscriptions",
                 headers=get_headers(),
                 params={"select": "family_id,endpoint,p256dh,auth,subscription,updated_at"},
@@ -4145,8 +4375,8 @@ def upsert_push_subscription(family_id, subscription):
     now_iso = datetime.now(timezone.utc).isoformat()
     if _push_table_available():
         try:
-            upsert_headers = {**get_headers(), "Prefer": "resolution=merge-duplicates,return=representation"}
-            r = requests.post(
+            upsert_headers = {**get_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}
+            r = _sb_post(
                 f"{SUPABASE_URL}/rest/v1/push_subscriptions",
                 headers=upsert_headers,
                 params={"on_conflict": "endpoint"},
@@ -4158,7 +4388,7 @@ def upsert_push_subscription(family_id, subscription):
                     "subscription": subscription,
                     "updated_at": now_iso,
                 },
-                timeout=10,
+                timeout=8,
             )
             if r.ok:
                 return True
@@ -4198,7 +4428,7 @@ def delete_push_endpoints(endpoints, family_id=None):
                 params = {"endpoint": f"eq.{ep}"}
                 if family_id:
                     params["family_id"] = f"eq.{family_id}"
-                r = requests.delete(
+                r = _sb_delete(
                     f"{SUPABASE_URL}/rest/v1/push_subscriptions",
                     headers=get_headers(),
                     params=params,
@@ -4345,11 +4575,7 @@ def push_status():
     if not family_id or not endpoint:
         return jsonify({"subscribed": False, "enabled": enabled, "public_key": VAPID_PUBLIC_KEY})
 
-    subs = load_push_subscriptions()
-    is_saved = any(
-        s.get("family_id") == family_id and (s.get("subscription") or {}).get("endpoint") == endpoint
-        for s in subs
-    )
+    is_saved = is_push_endpoint_registered(endpoint, family_id=family_id)
     return jsonify({
         "subscribed": is_saved,
         "enabled": enabled,
@@ -4369,8 +4595,7 @@ def push_subscribe():
 
     if not upsert_push_subscription(family_id, subscription):
         return jsonify({"error": "Could not save push subscription. Please try again."}), 502
-    subs = load_push_subscriptions()
-    return jsonify({"success": True, "count": len([s for s in subs if s.get("family_id") == family_id])}), 201
+    return jsonify({"success": True}), 201
 
 
 @app.route("/api/parent/push/unsubscribe", methods=["POST"])
@@ -4409,16 +4634,10 @@ def push_test_self():
     if _parent_auth_enforced():
         if is_staff:
             teacher_eps = {(s.get("subscription") or {}).get("endpoint") for s in load_teacher_push_subscriptions()}
-            parent_eps = {(s.get("subscription") or {}).get("endpoint") for s in load_push_subscriptions()}
-            if endpoint not in teacher_eps and endpoint not in parent_eps:
+            if endpoint not in teacher_eps and not is_push_endpoint_registered(endpoint):
                 return jsonify({"error": "Device subscription is not registered yet."}), 403
         else:
-            family_eps = {
-                (s.get("subscription") or {}).get("endpoint")
-                for s in load_push_subscriptions()
-                if s.get("family_id") == parent_fid
-            }
-            if endpoint not in family_eps:
+            if not is_push_endpoint_registered(endpoint, family_id=parent_fid):
                 return jsonify({"error": "Device subscription does not belong to this family account."}), 403
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return jsonify({"error": "Push notifications are not configured on the server."}), 500
@@ -4467,20 +4686,41 @@ def parent_notifications():
                 if item.get("kind") == "absent":
                     seen_absent_sigs.add((day_prefix, str(item.get("title") or "").lower(), str(item.get("body") or "").lower()))
 
-    # 2. Fetch active students in this family to pull targeted announcements + recent absences
-    r_st = _sb_get(
-        f"{SUPABASE_URL}/rest/v1/students",
-        headers=headers,
-        params={"family_id": f"eq.{family_id}", "is_active": "eq.true", "select": "id,name,class_level"},
-    )
+    # 2 & 3. Fetch active students in this family + cached/parallel announcements
+    def _fetch_family_kids():
+        return _sb_get(
+            f"{SUPABASE_URL}/rest/v1/students",
+            headers=headers,
+            params={"family_id": f"eq.{family_id}", "is_active": "eq.true", "select": "id,name,class_level"},
+        )
+
+    def _fetch_top_anns():
+        cached_ann = _cache_get("announcements_top30")
+        if cached_ann is not None:
+            return cached_ann, True
+        r_a = _sb_get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=30", headers=headers)
+        if not r_a.ok:
+            return [], False
+        rows_a = [a for a in r_a.json() if a.get("target_class") != SYS_STORE_CLASS]
+        _cache_set("announcements_top30", rows_a, ttl_seconds=30)
+        return rows_a, True
+
+    if app.config.get("TESTING"):
+        r_st = _fetch_family_kids()
+        ann_rows, ann_ok = _fetch_top_anns()
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_st = pool.submit(_fetch_family_kids)
+            f_an = pool.submit(_fetch_top_anns)
+            r_st = f_st.result()
+            ann_rows, ann_ok = f_an.result()
+
     kids = r_st.json() if r_st.ok else []
     kid_classes = {k.get("class_level") for k in kids if k.get("class_level")}
     kid_map = {k["id"]: k for k in kids if k.get("id")}
 
-    # 3. Announcements for ALL or any of the family's classes
-    r_ann = _sb_get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=25", headers=headers)
-    if r_ann.ok:
-        for a in r_ann.json():
+    if ann_ok:
+        for a in ann_rows[:25]:
             if a.get("target_class") == SYS_STORE_CLASS:
                 continue
             t_raw = (a.get("target_class") or "ALL").strip()
@@ -4553,18 +4793,18 @@ def send_fee_push_reminder():
 
     headers = get_headers()
     current_month = datetime.now().strftime("%B %Y")
-    r_fam = requests.get(
+    r_fam = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=headers,
         params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
     )
-    r_inv = requests.get(
+    r_inv = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices",
         headers=headers,
         params={"month_year": f"eq.{current_month}", "select": "family_id,student_id,status"},
     )
     if not r_inv.ok and "student_id" in r_inv.text and "does not exist" in r_inv.text:
-        r_inv = requests.get(
+        r_inv = _sb_get(
             f"{SUPABASE_URL}/rest/v1/fee_invoices",
             headers=headers,
             params={"month_year": f"eq.{current_month}", "select": "family_id,status"},
@@ -4679,20 +4919,20 @@ def run_due_date_auto_reminders(today=None):
         return {"checked": 0, "sent": 0, "skipped_already_sent": 0}
 
     headers = get_headers()
-    r_fam = requests.get(
+    r_fam = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=headers,
         params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
         timeout=15,
     )
-    r_inv = requests.get(
+    r_inv = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices",
         headers=headers,
         params={"month_year": f"eq.{current_month}", "select": "family_id,student_id,status"},
         timeout=15,
     )
     if not r_inv.ok and "student_id" in r_inv.text and "does not exist" in r_inv.text:
-        r_inv = requests.get(
+        r_inv = _sb_get(
             f"{SUPABASE_URL}/rest/v1/fee_invoices",
             headers=headers,
             params={"month_year": f"eq.{current_month}", "select": "family_id,status"},
@@ -5007,7 +5247,7 @@ def teacher_edit_names():
     headers = get_headers()
     updated = {}
     if student_id and student_name:
-        r_st = requests.patch(
+        r_st = _sb_patch(
             f"{SUPABASE_URL}/rest/v1/students",
             headers=headers,
             params={"id": f"eq.{student_id}"},
@@ -5019,7 +5259,7 @@ def teacher_edit_names():
         updated["student_name"] = student_name
 
     if family_id and guardian_name:
-        r_fam = requests.patch(
+        r_fam = _sb_patch(
             f"{SUPABASE_URL}/rest/v1/families",
             headers=headers,
             params={"id": f"eq.{family_id}"},
@@ -5046,7 +5286,7 @@ def teacher_notifications():
             "created_at": item.get("created_at") or "",
         })
     try:
-        r_ann = requests.get(
+        r_ann = _sb_get(
             f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=20",
             headers=get_headers(),
             timeout=10,

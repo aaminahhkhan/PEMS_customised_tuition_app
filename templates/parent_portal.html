@@ -13,6 +13,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="PEMS">
+  <link rel="preconnect" href="https://cdn.tailwindcss.com">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
@@ -253,8 +255,8 @@
               </span>
               <span class="font-black text-indigo-700 text-sm" id="fee-online-amount">Rs. 0</span>
             </div>
-            <p class="text-[10px] text-slate-400 text-right" id="fee-surcharge-notice">
-              *(Online fees mein +Rs. <span id="fee-surcharge-tag">200</span> charges shamil hain)*
+            <p class="text-[11px] text-slate-600 italic text-right" id="fee-surcharge-notice">
+              (Online fees mein +Rs. <span id="fee-surcharge-tag">200</span> charges shamil hain)
             </p>
           </div>
 
@@ -523,6 +525,12 @@
 
   <!-- JAVASCRIPT & ROMAN URDU TRANSLATIONS -->
   <script>
+    const EMBEDDED_VAPID_PUBLIC_KEY = {{ (vapid_public_key or '') | tojson }};
+    const EMBEDDED_PUSH_ENABLED = {{ (push_enabled or false) | tojson }};
+    let swReadyWarmPromise = null;
+    let lastSyncedParentPushSub = null;
+    let enablingParentPush = false;
+    let checkingPushBannerPromise = null;
     let currentFamilyData = null;
     let selectedStudentIndex = 0;
     let activeKidModeStudent = null;
@@ -934,12 +942,6 @@
       window.addEventListener("offline", updateOnlineBanner);
 
       if ("serviceWorker" in navigator) {
-        let parentSwRefreshing = false;
-        navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (parentSwRefreshing) return;
-          parentSwRefreshing = true;
-          window.location.reload();
-        });
         navigator.serviceWorker.addEventListener("message", (event) => {
           if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
             if (currentFamilyData || localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1") {
@@ -948,7 +950,8 @@
             }
           }
         });
-        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+        // Warm up Service Worker registration immediately so push enabling is near-instant
+        swReadyWarmPromise = navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
       }
       try {
         const isLoggedIn = localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1";
@@ -1013,13 +1016,18 @@
       }
     }
 
-    async function getReadyServiceWorker(timeoutMs = 6000) {
+    async function getReadyServiceWorker(timeoutMs = 3500) {
       if (!("serviceWorker" in navigator)) return null;
       let reg = await navigator.serviceWorker.getRegistration("/");
+      if (!reg && swReadyWarmPromise) {
+        reg = await swReadyWarmPromise;
+      }
       if (!reg) {
-        reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
+        swReadyWarmPromise = navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
+        reg = await swReadyWarmPromise;
       }
       if (!reg) return null;
+      if (reg.active) return reg;
       return await Promise.race([
         navigator.serviceWorker.ready,
         new Promise((resolve) => setTimeout(() => resolve(reg), timeoutMs))
@@ -1115,6 +1123,14 @@
     }
 
     async function checkPushNotificationBanner() {
+      if (checkingPushBannerPromise) return checkingPushBannerPromise;
+      checkingPushBannerPromise = _runCheckPushNotificationBanner().finally(() => {
+        checkingPushBannerPromise = null;
+      });
+      return checkingPushBannerPromise;
+    }
+
+    async function _runCheckPushNotificationBanner() {
       const env = updateInstallAndBrowserGuides();
       const banner = document.getElementById("push-optin-banner");
       const titleEl = document.getElementById("push-banner-title");
@@ -1159,8 +1175,12 @@
               credentials: "same-origin",
               body: JSON.stringify({ endpoint: existingSub.endpoint }),
             });
+            if (stRes.status === 401) {
+              return;
+            }
             const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
             if (stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
+              lastSyncedParentPushSub = existingSub;
               verifiedInDb = true;
             } else {
               // Missing in Supabase or stale VAPID key -> silently re-subscribe & save!
@@ -1179,12 +1199,22 @@
           nudge?.classList.add("hidden");
           modalEnableBar?.classList.add("hidden");
         } else {
-          // Could not confirm saved in DB -> keep banner visible so parent can tap to retry
+          // Unsubscribed parent (not yet saved in DB) -> show banner AND popup so parent can enable in 1 tap on open!
           if (titleEl) titleEl.textContent = "Enable Notifications";
-          if (bodyEl) bodyEl.textContent = "Notifications sync nahi ho sakin — dobara tap karke active karein.";
+          if (bodyEl) bodyEl.textContent = "Attendance, test results aur zaroori notices ke liye Enable karein.";
           btnEl?.classList.remove("hidden");
           banner.classList.remove("hidden");
           modalEnableBar?.classList.remove("hidden");
+          if (nudge && !pushNudgeShownThisLoad) {
+            pushNudgeShownThisLoad = true;
+            const mTitle = document.getElementById("push-nudge-title");
+            const mBody = document.getElementById("push-nudge-body");
+            const mAllowBtn = document.getElementById("push-nudge-allow-btn");
+            if (mTitle) mTitle.textContent = "Enable Notifications";
+            if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow Notifications</b> dabain.";
+            mAllowBtn?.classList.remove("hidden");
+            nudge.classList.remove("hidden");
+          }
         }
         return;
       }
@@ -1201,11 +1231,11 @@
           const mBody = document.getElementById("push-nudge-body");
           const mAllowBtn = document.getElementById("push-nudge-allow-btn");
           if (mTitle) mTitle.textContent = "Enable Notifications";
-          if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Enable Notifications</b> dabain.";
+          if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow Notifications</b> dabain.";
           mAllowBtn?.classList.remove("hidden");
           setTimeout(() => {
             if (Notification.permission === "default") nudge.classList.remove("hidden");
-          }, 500);
+          }, 150);
         }
         return;
       }
@@ -1230,13 +1260,13 @@
         mAllowBtn?.classList.add("hidden");
         setTimeout(() => {
           if (Notification.permission === "denied") nudge.classList.remove("hidden");
-        }, 500);
+        }, 150);
       }
     }
 
     async function syncParentPushSubscription(knownPublicKey = null) {
       if (!currentFamilyData?.family?.id) return false;
-      let publicKey = knownPublicKey;
+      let publicKey = knownPublicKey || (EMBEDDED_PUSH_ENABLED && EMBEDDED_VAPID_PUBLIC_KEY ? EMBEDDED_VAPID_PUBLIC_KEY : "");
       if (!publicKey) {
         const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
         const keyData = await keyRes.json().catch(() => ({}));
@@ -1268,6 +1298,9 @@
           subscription: sub.toJSON()
         })
       });
+      if (res.ok) {
+        lastSyncedParentPushSub = sub;
+      }
       return res.ok;
     }
 
@@ -1353,28 +1386,49 @@
       }).join("");
     }
 
+    function _setPushEnableButtonsLoading(isLoading) {
+      const nudgeBtn = document.getElementById("push-nudge-allow-btn");
+      const bannerBtn = document.getElementById("push-banner-btn");
+      if (nudgeBtn) {
+        nudgeBtn.disabled = isLoading;
+        nudgeBtn.innerHTML = isLoading
+          ? `<i class="fa-solid fa-circle-notch fa-spin"></i> <span>Enabling...</span>`
+          : `<i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>`;
+      }
+      if (bannerBtn) {
+        bannerBtn.disabled = isLoading;
+        bannerBtn.innerHTML = isLoading
+          ? `<i class="fa-solid fa-circle-notch fa-spin text-[11px]"></i> <span>Enabling...</span>`
+          : `<i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>`;
+      }
+    }
+
     async function enableParentPushNotifications() {
+      if (enablingParentPush) return;
       const env = detectPlatformEnv();
       if (!env.supportsPush) {
         checkPushNotificationBanner();
         return;
       }
+      enablingParentPush = true;
+      _setPushEnableButtonsLoading(true);
       try {
         // Must be triggered directly by a user tap (required on iOS Safari PWA and Chrome)
         const perm = await Notification.requestPermission();
         if (perm !== "granted") {
+          _setPushEnableButtonsLoading(false);
           await checkPushNotificationBanner();
           return;
         }
         const ok = await syncParentPushSubscription();
+        _setPushEnableButtonsLoading(false);
         if (ok) {
           document.getElementById("push-optin-banner")?.classList.add("hidden");
           document.getElementById("modal-push-nudge")?.classList.add("hidden");
           document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
-          // Immediately send a welcome test push so parent sees it pop up outside right away!
+          // Immediately send a welcome test push in the background so parent sees it pop up outside right away!
           try {
-            const reg = await getReadyServiceWorker();
-            const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+            const sub = lastSyncedParentPushSub;
             if (sub) {
               fetch("/api/parent/push/test-self", {
                 method: "POST",
@@ -1391,8 +1445,12 @@
           await checkPushNotificationBanner();
         }
       } catch (err) {
+        _setPushEnableButtonsLoading(false);
         alert("Notifications enable nahi ho sakin (HTTPS aur Chrome/Safari zaroori hai).");
         await checkPushNotificationBanner();
+      } finally {
+        enablingParentPush = false;
+        _setPushEnableButtonsLoading(false);
       }
     }
 
@@ -1405,12 +1463,10 @@
 
       const fam = currentFamilyData.family;
       const fee = currentFamilyData.fee_info;
-      // Avoid firing duplicate network checks when refreshing over an already-rendered cached view
+      // Check notification subscription immediately on opening the app (even from instant cache) so unsubscribed parents always get the popup right away!
+      checkPushNotificationBanner();
       if (!opts.fromCache) {
-        checkPushNotificationBanner();
         loadParentNotifications();
-      } else {
-        updateInstallAndBrowserGuides();
       }
       const settings = currentFamilyData.settings;
       const students = currentFamilyData.students;

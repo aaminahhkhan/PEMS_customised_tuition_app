@@ -13,6 +13,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="PEMS Teacher">
+  <link rel="preconnect" href="https://cdn.tailwindcss.com">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
@@ -456,7 +458,7 @@
         const sel = document.getElementById("teacher-hall-select");
         if (!sel) return;
         const prev = sel.value;
-        sel.innerHTML = halls.map(h => `<option value="${h.replace(/"/g, '&quot;')}">🏛️ ${h}</option>`).join("") +
+        sel.innerHTML = halls.map(h => `<option value="${escapeTeacherHtml(h)}">🏛️ ${escapeTeacherHtml(h)}</option>`).join("") +
           `<option value="ALL">🏛️ All Halls</option>`;
         if (!teacherInitialHallApplied) {
           teacherInitialHallApplied = true;
@@ -873,7 +875,7 @@
             if (res.ok) {
               syncedAny = true;
               teacherLastSaveCompletedAt = Date.now();
-            } else if (res.status >= 500 || res.status === 429) {
+            } else if (res.status >= 500 || res.status === 429 || res.status === 401) {
               remaining.push(...q.slice(i));
               break;
             }
@@ -1020,7 +1022,8 @@
           label = `${h.hall_name}: Partial (${h.saved}/${h.total}${byText})`;
         }
         const ring = isSelected ? "ring-2 ring-slate-500/40" : "";
-        return `<button type="button" onclick="selectTeacherHall('${h.hall_name.replace(/'/g, "\\'")}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${label}</span></button>`;
+        const safeAttrHall = escapeTeacherHtml(String(h.hall_name || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
+        return `<button type="button" onclick="selectTeacherHall('${safeAttrHall}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${escapeTeacherHtml(label)}</span></button>`;
       }).join("");
     }
 
@@ -1284,12 +1287,12 @@
           <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center gap-2 text-xs">
             <div class="min-w-0">
               <div class="flex items-center space-x-1.5 mb-0.5">
-                <span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-bold rounded">${q.class_level}</span>
-                <span class="text-slate-400 text-[10px]">${q.quiz_date}</span>
+                <span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-bold rounded">${escapeTeacherHtml(q.class_level)}</span>
+                <span class="text-slate-400 text-[10px]">${escapeTeacherHtml(q.quiz_date)}</span>
                 ${avg !== null ? `<span class="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] font-bold rounded">Avg ${avg}%</span>` : ""}
               </div>
-              <p class="font-bold text-slate-800 truncate">${q.title}</p>
-              <p class="text-[10px] text-slate-500">${q.subject} • Total: ${q.total_marks} • ${scores.length} graded</p>
+              <p class="font-bold text-slate-800 truncate">${escapeTeacherHtml(q.title)}</p>
+              <p class="text-[10px] text-slate-500">${escapeTeacherHtml(q.subject)} • Total: ${escapeTeacherHtml(q.total_marks)} • ${scores.length} graded</p>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <button onclick="openTeacherQuizById('${q.id}')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition">
@@ -1368,7 +1371,7 @@
 
         const listContainer = document.getElementById("marks-students-list");
         if (studentsInClass.length === 0) {
-          listContainer.innerHTML = `<p class="text-xs text-amber-600">No students enrolled in ${classLevel} yet.</p>`;
+          listContainer.innerHTML = `<p class="text-xs text-amber-600">No students enrolled in ${escapeTeacherHtml(classLevel)} yet.</p>`;
           return;
         }
 
@@ -1380,15 +1383,15 @@
           <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <div class="flex-1 truncate">
-                <p class="text-xs font-bold text-slate-800">${s.name}</p>
-                <p class="text-[10px] text-slate-400">${s.hall_name || 'Hall 1'}</p>
+                <p class="text-xs font-bold text-slate-800">${escapeTeacherHtml(s.name)}</p>
+                <p class="text-[10px] text-slate-400">${escapeTeacherHtml(s.hall_name || 'Hall 1')}</p>
               </div>
               <div class="flex items-center space-x-1.5">
-                <input type="number" id="marks-${s.id}" min="0" max="${totalMarks}" step="0.5" value="${marksVal}" placeholder="Marks" class="w-16 border border-slate-300 bg-white rounded-lg px-2 py-1 text-xs font-black text-center outline-none focus:ring-2 focus:ring-emerald-500">
-                <span class="text-xs text-slate-400 font-bold">/ ${totalMarks}</span>
+                <input type="number" id="marks-${escapeTeacherHtml(s.id)}" min="0" max="${escapeTeacherHtml(totalMarks)}" step="0.5" value="${escapeTeacherHtml(marksVal)}" placeholder="Marks" class="w-16 border border-slate-300 bg-white rounded-lg px-2 py-1 text-xs font-black text-center outline-none focus:ring-2 focus:ring-emerald-500">
+                <span class="text-xs text-slate-400 font-bold">/ ${escapeTeacherHtml(totalMarks)}</span>
               </div>
             </div>
-            <input type="text" id="remark-${s.id}" value="${String(remarkVal).replace(/"/g, '&quot;')}" placeholder="Teacher remark (optional)" class="w-full border border-slate-200 bg-white rounded-lg px-2.5 py-1 text-[11px] outline-none focus:ring-1 focus:ring-emerald-500">
+            <input type="text" id="remark-${escapeTeacherHtml(s.id)}" value="${escapeTeacherHtml(remarkVal)}" placeholder="Teacher remark (optional)" class="w-full border border-slate-200 bg-white rounded-lg px-2.5 py-1 text-[11px] outline-none focus:ring-1 focus:ring-emerald-500">
           </div>`;
         }).join("");
 
@@ -1435,12 +1438,6 @@
 
     // --- TEACHER PWA INSTALL ---
     if ("serviceWorker" in navigator) {
-      let teacherSwRefreshing = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (teacherSwRefreshing) return;
-        teacherSwRefreshing = true;
-        window.location.reload();
-      });
       navigator.serviceWorker.addEventListener("message", (event) => {
         if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
           if (typeof loadTeacherAttendance === "function") loadTeacherAttendance(true);
@@ -1551,14 +1548,23 @@
       return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
     }
 
+    const TEACHER_EMBEDDED_VAPID_PUBLIC_KEY = {{ (vapid_public_key or '') | tojson }};
+    const TEACHER_EMBEDDED_PUSH_ENABLED = {{ (push_enabled or false) | tojson }};
+
     async function getOrCreateTeacherPushSub(forceRefresh = false) {
-      const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
-      const keyData = await keyRes.json();
-      if (!keyData.enabled || !keyData.public_key) return null;
+      let publicKey = TEACHER_EMBEDDED_PUSH_ENABLED && TEACHER_EMBEDDED_VAPID_PUBLIC_KEY ? TEACHER_EMBEDDED_VAPID_PUBLIC_KEY : "";
+      if (!publicKey) {
+        const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
+        const keyData = await keyRes.json().catch(() => ({}));
+        if (!keyData.enabled || !keyData.public_key) return null;
+        publicKey = keyData.public_key;
+      }
       let reg = await navigator.serviceWorker.getRegistration("/");
       if (!reg) reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
       if (!reg) return null;
-      reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(reg), 6000))]);
+      if (!reg.active) {
+        reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(reg), 3500))]);
+      }
       let sub = await reg.pushManager.getSubscription();
       if (sub && forceRefresh) {
         await sub.unsubscribe().catch(() => {});
@@ -1567,7 +1573,7 @@
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: teacherUrlBase64ToUint8Array(keyData.public_key),
+          applicationServerKey: teacherUrlBase64ToUint8Array(publicKey),
         });
       }
       return sub;
@@ -1781,10 +1787,10 @@
             </span>
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">
-                <p class="text-xs font-extrabold text-slate-900">${String(n.title || "").replace(/</g, "&lt;")}</p>
-                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${dateLabel}</span>
+                <p class="text-xs font-extrabold text-slate-900">${escapeTeacherHtml(n.title || "")}</p>
+                <span class="text-[10px] text-slate-400 whitespace-nowrap shrink-0">${escapeTeacherHtml(dateLabel)}</span>
               </div>
-              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${String(n.body || "").replace(/</g, "&lt;")}</p>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${escapeTeacherHtml(n.body || "")}</p>
             </div>
           </div>`;
       }).join("");

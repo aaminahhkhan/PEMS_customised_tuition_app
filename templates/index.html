@@ -13,6 +13,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="PEMS Admin">
+  <link rel="preconnect" href="https://cdn.tailwindcss.com">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome Icons -->
@@ -4911,12 +4913,6 @@
     loadDynamicClasses();
 
     if ("serviceWorker" in navigator) {
-      let adminSwRefreshing = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (adminSwRefreshing) return;
-        adminSwRefreshing = true;
-        window.location.reload();
-      });
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
     }
     (function initAdminOfflineAndLogout() {

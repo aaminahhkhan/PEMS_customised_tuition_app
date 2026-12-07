@@ -13,12 +13,15 @@ const ALL_ACTIVE_CACHES = new Set([
 const REQUIRED_PRECACHE_URLS = [
   "/static/pems-theme.css",
   "/static/icon-192.png",
+  "/static/favicon.png",
+  "/static/manifest.json"
+];
+
+const BACKGROUND_WARM_URLS = [
   "/static/icon-512.png",
   "/static/icon-192-maskable.png",
   "/static/icon-512-maskable.png",
   "/static/apple-touch-icon.png",
-  "/static/favicon.png",
-  "/static/manifest.json",
   "/static/manifest-teacher.json",
   "/static/manifest-admin.json"
 ];
@@ -73,7 +76,11 @@ function buildOfflineFallbackResponse(pathname) {
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE_NAME)
-      .then((cache) => cache.addAll(REQUIRED_PRECACHE_URLS))
+      .then((cache) => {
+        // Warm larger optional icons asynchronously without delaying SW readiness for push subscribe!
+        cache.addAll(BACKGROUND_WARM_URLS).catch(() => {});
+        return cache.addAll(REQUIRED_PRECACHE_URLS);
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -235,6 +242,15 @@ self.addEventListener("pushsubscriptionchange", (event) => {
     self.registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: appKey,
+    }).then((newSub) => {
+      if (!newSub) return;
+      const subJson = newSub.toJSON ? newSub.toJSON() : newSub;
+      return fetch("/api/parent/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ subscription: subJson }),
+      }).catch(() => {});
     }).catch(() => {})
   );
 });
