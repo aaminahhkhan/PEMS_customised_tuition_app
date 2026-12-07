@@ -2008,6 +2008,29 @@ class AcademyApiTests(unittest.TestCase):
             app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = False
             app._login_attempts.clear()
 
+    def test_parent_notification_popup_regression_guards(self):
+        """Keep permission prompts quiet without altering parent authentication/session logic."""
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent / "templates" / "parent_portal.html").read_text(encoding="utf-8")
+
+        self.assertIn("!pushNudgeShownThisLoad && _canAutoShowPushNudge()", html)
+        self.assertIn('localStorage.setItem("pems_push_nudge_dismissed_at"', html)
+        # Already-granted Chrome permission must never trigger the permission modal on sync error.
+        granted_flow = html.split('if (Notification.permission === "granted") {', 1)[1].split(
+            'if (Notification.permission === "default") {', 1
+        )[0]
+        self.assertIn('Notifications Need Syncing', granted_flow)
+        self.assertIn('nudge?.classList.add("hidden")', granted_flow)
+        self.assertNotIn('nudge.classList.remove("hidden")', granted_flow)
+
+        denied_flow = html.split('const deniedSteps = env.isIOS', 1)[1].split(
+            'async function syncParentPushSubscription(', 1
+        )[0]
+        self.assertIn('nudge?.classList.add("hidden")', denied_flow)
+        self.assertNotIn('nudge.classList.remove("hidden")', denied_flow)
+        self.assertIn('Notifications could not be refreshed.', html)
+        self.assertIn('const loaded = await loadParentNotifications();', html)
+
     def test_fast_push_subscribe_and_embedded_vapid_and_popup_for_unsubscribed_parents(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")

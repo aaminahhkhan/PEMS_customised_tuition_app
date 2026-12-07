@@ -1164,6 +1164,14 @@
         return;
       }
 
+      // Avoid prompting on cached/offline launches; repair the subscription on the next online refresh.
+      if (!navigator.onLine) {
+        banner.classList.add("hidden");
+        nudge?.classList.add("hidden");
+        modalEnableBar?.classList.add("hidden");
+        return;
+      }
+
       // Browser supports push! Check REAL state: Notification.permission AND active subscription saved in Supabase
       if (Notification.permission === "granted") {
         let verifiedInDb = false;
@@ -1181,7 +1189,7 @@
               return;
             }
             const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
-            if (stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
+            if (stData.enabled && stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
               lastSyncedParentPushSub = existingSub;
               verifiedInDb = true;
             } else {
@@ -1201,33 +1209,27 @@
           nudge?.classList.add("hidden");
           modalEnableBar?.classList.add("hidden");
         } else {
-          // Unsubscribed parent (not yet saved in DB) -> show banner AND popup so parent can enable in 1 tap on open!
-          if (titleEl) titleEl.textContent = "Enable Notifications";
-          if (bodyEl) bodyEl.textContent = "Attendance, test results aur zaroori notices ke liye Enable karein.";
+          // Permission is already granted: a server/network failure is NOT a permission problem.
+          // Keep a non-blocking retry banner; never auto-open the permission popup here.
+          if (titleEl) titleEl.textContent = "Notifications Need Syncing";
+          if (bodyEl) bodyEl.textContent = "Chrome permission is allowed, but this device could not be verified. Tap Retry when online.";
+          if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-rotate-right text-[11px]"></i> <span>Retry</span>';
           btnEl?.classList.remove("hidden");
           banner.classList.remove("hidden");
-          modalEnableBar?.classList.remove("hidden");
-          if (nudge && !pushNudgeShownThisLoad) {
-            pushNudgeShownThisLoad = true;
-            const mTitle = document.getElementById("push-nudge-title");
-            const mBody = document.getElementById("push-nudge-body");
-            const mAllowBtn = document.getElementById("push-nudge-allow-btn");
-            if (mTitle) mTitle.textContent = "Enable Notifications";
-            if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow Notifications</b> dabain.";
-            mAllowBtn?.classList.remove("hidden");
-            nudge.classList.remove("hidden");
-          }
+          modalEnableBar?.classList.add("hidden");
+          nudge?.classList.add("hidden");
         }
         return;
       }
 
       if (Notification.permission === "default") {
+        if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>';
         if (titleEl) titleEl.textContent = "Enable Notifications";
         if (bodyEl) bodyEl.textContent = "Attendance, test results aur zaroori notices ke liye Enable karein.";
         btnEl?.classList.remove("hidden");
         banner.classList.remove("hidden");
         modalEnableBar?.classList.remove("hidden");
-        if (nudge && !pushNudgeShownThisLoad) {
+        if (nudge && !pushNudgeShownThisLoad && _canAutoShowPushNudge()) {
           pushNudgeShownThisLoad = true;
           const mTitle = document.getElementById("push-nudge-title");
           const mBody = document.getElementById("push-nudge-body");
@@ -1242,7 +1244,7 @@
         return;
       }
 
-      // Notification.permission === "denied" — keep showing popup on every app open until notifications are allowed
+      // Permission denied: show non-blocking settings instructions, not a modal on every visit.
       const deniedSteps = env.isIOS
         ? "Notifications blocked hain. <b>iPhone Settings → Notifications → PEMS → Allow Notifications</b> ON karein, phir app dubara kholein."
         : "Notifications blocked hain. Chrome mein upar <b>lock/tune icon → Permissions → Notifications → Allow</b> karein (ya Phone Settings → Apps → PEMS / Chrome → Notifications → Allow).";
@@ -1252,18 +1254,7 @@
       btnEl?.classList.add("hidden");
       banner.classList.remove("hidden");
       modalEnableBar?.classList.add("hidden");
-      if (nudge && !pushNudgeShownThisLoad) {
-        pushNudgeShownThisLoad = true;
-        const mTitle = document.getElementById("push-nudge-title");
-        const mBody = document.getElementById("push-nudge-body");
-        const mAllowBtn = document.getElementById("push-nudge-allow-btn");
-        if (mTitle) mTitle.textContent = "Notifications Blocked";
-        if (mBody) mBody.innerHTML = deniedSteps;
-        mAllowBtn?.classList.add("hidden");
-        setTimeout(() => {
-          if (Notification.permission === "denied") nudge.classList.remove("hidden");
-        }, 150);
-      }
+      nudge?.classList.add("hidden");
     }
 
     async function syncParentPushSubscription(knownPublicKey = null) {
@@ -1291,7 +1282,7 @@
           applicationServerKey: urlBase64ToUint8Array(publicKey)
         });
       }
-      const res = await fetch("/api/parent/push/subscribe", {
+      const res = await _fetchWithTimeout("/api/parent/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -1299,7 +1290,7 @@
           family_id: currentFamilyData.family.id,
           subscription: sub.toJSON()
         })
-      });
+      }, 10000);
       if (res.ok) {
         lastSyncedParentPushSub = sub;
       }
@@ -1312,12 +1303,16 @@
       const fid = currentFamilyData?.family?.id;
       if (!fid) return;
       try {
-        const res = await fetch(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`, { credentials: "same-origin" });
-        if (!res.ok) return;
+        const res = await _fetchWithTimeout(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`, { credentials: "same-origin" }, 12000);
+        if (!res.ok) return false;
         const data = await res.json();
-        parentNotificationsList = Array.isArray(data.notifications) ? data.notifications : [];
+        if (!Array.isArray(data.notifications)) return false;
+        parentNotificationsList = data.notifications;
         updateParentNotifBadge();
-      } catch (_) {}
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
 
     function _parseNotifTs(ts) {
@@ -1345,7 +1340,11 @@
       const listEl = document.getElementById("parent-notifications-list");
       modal.classList.remove("hidden");
       listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>`;
-      await loadParentNotifications();
+      const loaded = await loadParentNotifications();
+      if (!loaded) {
+        listEl.innerHTML = `<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">Notifications could not be refreshed. Check your connection. <button type="button" onclick="openParentNotifications()" class="font-bold underline">Retry</button></div>`;
+        return;
+      }
 
       const fid = currentFamilyData?.family?.id;
       if (fid && parentNotificationsList.length) {
