@@ -582,8 +582,8 @@
             </div>
             ${canEdit ? `
             <div class="flex flex-wrap gap-1.5">
-              <button type="button" onclick="teacherEnableAllSunday('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Enable All Classes</button>
-              <button type="button" onclick="toggleTeacherSundayPicker('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Select Classes</button>
+              <button type="button" data-action="teacher-enable-all-sunday" data-date="${escapeTeacherHtml(selectedDate)}" class="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Enable All Classes</button>
+              <button type="button" data-action="teacher-toggle-sunday-picker" data-date="${escapeTeacherHtml(selectedDate)}" class="px-2.5 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Select Classes</button>
             </div>` : ""}
           </div>
           ${canEdit && teacherSundayPickerOpen ? renderTeacherSundayPickerHtml(selectedDate, [], "") : ""}
@@ -600,9 +600,9 @@
           </div>
           ${canEdit ? `
           <div class="flex flex-wrap gap-1.5 shrink-0">
-            <button type="button" onclick="teacherNotifySundayParents('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px]"><i class="fa-solid fa-bell mr-1"></i>Notify Parents</button>
-            <button type="button" onclick="toggleTeacherSundayPicker('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Edit Classes</button>
-            <button type="button" onclick="teacherTurnOffSunday('${escapeTeacherHtml(selectedDate)}')" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-[11px]">Turn Off</button>
+            <button type="button" data-action="teacher-notify-sunday" data-date="${escapeTeacherHtml(selectedDate)}" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px]"><i class="fa-solid fa-bell mr-1"></i>Notify Parents</button>
+            <button type="button" data-action="teacher-toggle-sunday-picker" data-date="${escapeTeacherHtml(selectedDate)}" class="px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold rounded-lg text-[11px]">Edit Classes</button>
+            <button type="button" data-action="teacher-turn-off-sunday" data-date="${escapeTeacherHtml(selectedDate)}" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-[11px]">Turn Off</button>
           </div>` : ""}
         </div>
         ${canEdit && teacherSundayPickerOpen ? renderTeacherSundayPickerHtml(selectedDate, rec.classes || [], rec.note || "") : ""}
@@ -620,11 +620,11 @@
       return `
         <div class="pt-2 border-t border-amber-200 space-y-2">
           <div class="flex flex-wrap gap-1">
-            <button type="button" onclick="applyTeacherSundayPreset('ALL')" class="px-2 py-0.5 rounded bg-amber-200/70 text-amber-950 font-bold text-[10px]">All</button>
-            <button type="button" onclick="applyTeacherSundayPreset('PRIMARY')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Primary</button>
-            <button type="button" onclick="applyTeacherSundayPreset('MIDDLE')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Middle</button>
-            <button type="button" onclick="applyTeacherSundayPreset('HIGH')" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">High</button>
-            <button type="button" onclick="applyTeacherSundayPreset('NONE')" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-bold text-[10px]">Clear</button>
+            <button type="button" data-action="teacher-sunday-preset" data-preset="ALL" class="px-2 py-0.5 rounded bg-amber-200/70 text-amber-950 font-bold text-[10px]">All</button>
+            <button type="button" data-action="teacher-sunday-preset" data-preset="PRIMARY" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Primary</button>
+            <button type="button" data-action="teacher-sunday-preset" data-preset="MIDDLE" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">Middle</button>
+            <button type="button" data-action="teacher-sunday-preset" data-preset="HIGH" class="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold text-[10px]">High</button>
+            <button type="button" data-action="teacher-sunday-preset" data-preset="NONE" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-bold text-[10px]">Clear</button>
           </div>
           <div class="flex flex-wrap gap-1.5">${chips}</div>
           <div class="flex flex-wrap items-center gap-2">
@@ -632,7 +632,7 @@
             <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-950 cursor-pointer">
               <input type="checkbox" id="t-sun-notify" class="accent-indigo-600"> Notify Parents
             </label>
-            <button type="button" onclick="saveTeacherSundaySelection('${escapeTeacherHtml(selectedDate)}')" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Save Sunday</button>
+            <button type="button" data-action="teacher-save-sunday" data-date="${escapeTeacherHtml(selectedDate)}" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]">Save Sunday</button>
           </div>
         </div>
       `;
@@ -1106,8 +1106,7 @@
           label = `${h.hall_name}: Partial (${h.saved}/${h.total}${byText})`;
         }
         const ring = isSelected ? "ring-2 ring-slate-500/40" : "";
-        const safeAttrHall = escapeTeacherHtml(String(h.hall_name || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
-        return `<button type="button" onclick="selectTeacherHall('${safeAttrHall}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${escapeTeacherHtml(label)}</span></button>`;
+        return `<button type="button" data-action="teacher-select-hall" data-hall="${escapeTeacherHtml(h.hall_name || "")}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold transition ${cls} ${ring}"><i class="fa-solid ${icon} text-[10px]"></i><span>${escapeTeacherHtml(label)}</span></button>`;
       }).join("");
     }
 
@@ -1242,7 +1241,7 @@
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 min-w-0">
                 <p class="text-xs font-bold text-slate-900 truncate">${escapeTeacherHtml(s.name)}</p>
-                <button type="button" onclick="openTeacherEditNamesModal('${s.student_id}')" title="Edit student / family name" class="text-slate-400 hover:text-indigo-600 p-0.5 shrink-0 transition">
+                <button type="button" data-action="teacher-edit-names" data-student-id="${escapeTeacherHtml(s.student_id)}" title="Edit student / family name" class="text-slate-400 hover:text-indigo-600 p-0.5 shrink-0 transition">
                   <i class="fa-solid fa-pen text-[10px]"></i>
                 </button>
               </div>
@@ -1253,13 +1252,13 @@
               ${s.marked_by ? `<p class="text-[9px] text-slate-400 italic mt-0.5 flex items-center gap-1.5"><span>Marked by: ${escapeTeacherHtml(s.marked_by)}</span>${s.is_draft ? `<span class="not-italic px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Draft</span>` : ''}</p>` : ''}
             </div>
             <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 shrink-0">
-              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'PRESENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
+              <button type="button" data-action="teacher-toggle-att" data-student-id="${escapeTeacherHtml(s.student_id)}" data-status="PRESENT" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isPresent ? 'bg-emerald-600 text-white shadow' : 'text-slate-500'}">
                 Present
               </button>
-              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'LEAVE')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isLeave ? 'bg-amber-500 text-white shadow' : 'text-slate-500'}">
+              <button type="button" data-action="teacher-toggle-att" data-student-id="${escapeTeacherHtml(s.student_id)}" data-status="LEAVE" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isLeave ? 'bg-amber-500 text-white shadow' : 'text-slate-500'}">
                 Leave
               </button>
-              <button onclick="toggleTeacherStudentAtt('${s.student_id}', 'ABSENT')" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isAbsent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">
+              <button type="button" data-action="teacher-toggle-att" data-student-id="${escapeTeacherHtml(s.student_id)}" data-status="ABSENT" class="px-2 py-1 rounded-md text-[11px] font-bold transition ${isAbsent ? 'bg-rose-600 text-white shadow' : 'text-slate-500'}">
                 Absent
               </button>
             </div>
@@ -1387,10 +1386,10 @@
               <p class="text-[10px] text-slate-500">${escapeTeacherHtml(q.subject)} • Total: ${escapeTeacherHtml(q.total_marks)} • ${scores.length} graded</p>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="openTeacherQuizById('${q.id}')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition">
+              <button type="button" data-action="teacher-open-quiz" data-quiz-id="${escapeTeacherHtml(q.id)}" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition">
                 Marks
               </button>
-              <button onclick="deleteTeacherQuiz('${q.id}')" title="Delete Quiz" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition">
+              <button type="button" data-action="teacher-delete-quiz" data-quiz-id="${escapeTeacherHtml(q.id)}" title="Delete Quiz" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition">
                 <i class="fa-solid fa-trash text-[11px]"></i>
               </button>
             </div>
@@ -1887,6 +1886,49 @@
           </div>`;
       }).join("");
     }
+
+    document.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-action]");
+      if (!btn) return;
+      const action = btn.dataset.action;
+      switch (action) {
+        case "teacher-enable-all-sunday":
+          teacherEnableAllSunday(btn.dataset.date || "");
+          break;
+        case "teacher-toggle-sunday-picker":
+          toggleTeacherSundayPicker(btn.dataset.date || "");
+          break;
+        case "teacher-notify-sunday":
+          teacherNotifySundayParents(btn.dataset.date || "");
+          break;
+        case "teacher-turn-off-sunday":
+          teacherTurnOffSunday(btn.dataset.date || "");
+          break;
+        case "teacher-sunday-preset":
+          applyTeacherSundayPreset(btn.dataset.preset || "NONE");
+          break;
+        case "teacher-save-sunday":
+          saveTeacherSundaySelection(btn.dataset.date || "");
+          break;
+        case "teacher-select-hall":
+          selectTeacherHall(btn.dataset.hall || "");
+          break;
+        case "teacher-edit-names":
+          openTeacherEditNamesModal(btn.dataset.studentId || "");
+          break;
+        case "teacher-toggle-att":
+          toggleTeacherStudentAtt(btn.dataset.studentId || "", btn.dataset.status || "");
+          break;
+        case "teacher-open-quiz":
+          openTeacherQuizById(btn.dataset.quizId || "");
+          break;
+        case "teacher-delete-quiz":
+          deleteTeacherQuiz(btn.dataset.quizId || "");
+          break;
+        default:
+          break;
+      }
+    });
   </script>
 </body>
 </html>

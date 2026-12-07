@@ -400,6 +400,8 @@ def optimize_response_headers_and_compression(response):
     connect_origins = " ".join(filter(None, (
         "'self'",
         supabase_origin,
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com",
         "https://graph.facebook.com",
         "https://api.twilio.com",
         "https://fcm.googleapis.com",
@@ -542,10 +544,91 @@ def generate_unique_family_password(headers=None) -> str:
     return generate_password()
 
 
+_missing_staff_auth_warned = False
+
+
+def _is_production_env():
+    return bool(os.environ.get("RENDER") or os.environ.get("HTTPS_ONLY"))
+
+
 def _auth_enabled():
+    global _missing_staff_auth_warned
     if app.config.get("TESTING") and not app.config.get("ENFORCE_AUTH_IN_TESTS"):
         return False
-    return bool(ADMIN_PASSWORD or TEACHER_PASSWORD or TEACHER_ACCOUNTS)
+    if ADMIN_PASSWORD or TEACHER_PASSWORD or TEACHER_ACCOUNTS:
+        return True
+    if _is_production_env() or app.config.get("ENFORCE_AUTH_IN_TESTS"):
+        if not _missing_staff_auth_warned:
+            _missing_staff_auth_warned = True
+            logging.error(
+                "No ADMIN_PASSWORD, TEACHER_PASSWORD, or TEACHER_ACCOUNTS configured in production; "
+                "failing closed and denying all staff routes."
+            )
+        return True
+    return False
+
+
+# Server-side session revocation on logout + role-specific idle timeouts (Parents stay at 180 days)
+STAFF_IDLE_TIMEOUT_SECONDS = {
+    "admin": 7 * 86400,
+    "teacher": 30 * 86400,
+}
+_REVOKED_SESSION_TTL_SECONDS = 180 * 86400
+_revoked_sessions = {}
+_revoked_sessions_lock = threading.Lock()
+_revoked_sessions_loaded = False
+
+
+def _prune_revoked_sessions(store, now_ts):
+    for sid, exp_ts in list(store.items()):
+        if not isinstance(exp_ts, (int, float)) or exp_ts <= now_ts:
+            store.pop(sid, None)
+
+
+def _ensure_revoked_sessions_loaded():
+    global _revoked_sessions_loaded
+    if _revoked_sessions_loaded or app.config.get("TESTING"):
+        return
+    remote = supabase_kv_get("revoked_sessions")
+    if isinstance(remote, dict):
+        now_ts = time.time()
+        for sid, exp_ts in remote.items():
+            if isinstance(sid, str) and isinstance(exp_ts, (int, float)) and exp_ts > now_ts:
+                _revoked_sessions[sid] = float(exp_ts)
+    _revoked_sessions_loaded = True
+
+
+def _revoke_session_id(sid):
+    if not sid:
+        return
+    now_ts = time.time()
+    exp_ts = now_ts + _REVOKED_SESSION_TTL_SECONDS
+    with _revoked_sessions_lock:
+        _ensure_revoked_sessions_loaded()
+        _prune_revoked_sessions(_revoked_sessions, now_ts)
+        _revoked_sessions[str(sid)] = exp_ts
+        if len(_revoked_sessions) > 2000:
+            oldest = sorted(_revoked_sessions.items(), key=lambda kv: kv[1])[:500]
+            for k, _ in oldest:
+                _revoked_sessions.pop(k, None)
+        snapshot = dict(_revoked_sessions)
+    if _supabase_kv_enabled():
+        supabase_kv_set("revoked_sessions", snapshot)
+
+
+def _is_session_revoked(sid) -> bool:
+    if not sid:
+        return False
+    now_ts = time.time()
+    with _revoked_sessions_lock:
+        _ensure_revoked_sessions_loaded()
+        exp_ts = _revoked_sessions.get(str(sid))
+        if exp_ts is None:
+            return False
+        if exp_ts <= now_ts:
+            _revoked_sessions.pop(str(sid), None)
+            return False
+        return True
 
 
 WEAK_BANNED_PASSWORDS = {"123456"}
@@ -684,6 +767,26 @@ def enforce_staff_auth():
         return None
 
     role = session.get("role")
+    if role in ("admin", "teacher"):
+        if _is_session_revoked(session.get("sid")):
+            session.clear()
+            if path.startswith("/api/"):
+                return jsonify({"error": "Session has been signed out. Please sign in again."}), 401
+            desired_role = "teacher" if path == "/teacher" else "admin"
+            return redirect(url_for("staff_login", next=path, role=desired_role))
+        now_ts = int(time.time())
+        last_seen = session.get("last_seen_ts")
+        idle_limit = STAFF_IDLE_TIMEOUT_SECONDS.get(role)
+        if isinstance(last_seen, (int, float)) and idle_limit and (now_ts - last_seen) > idle_limit:
+            _revoke_session_id(session.get("sid"))
+            session.clear()
+            if path.startswith("/api/"):
+                return jsonify({"error": "Your staff session expired due to inactivity. Please sign in again."}), 401
+            desired_role = "teacher" if path == "/teacher" else "admin"
+            return redirect(url_for("staff_login", next=path, role=desired_role))
+        if not isinstance(last_seen, (int, float)) or (now_ts - last_seen) >= 300:
+            session["last_seen_ts"] = now_ts
+
     if role == "admin":
         return None
 
@@ -1325,6 +1428,70 @@ def parse_money(value, allow_zero=True, max_rupees=10_000_000):
     return int(rounded)
 
 
+def require_json_object():
+    """Return (dict, None) or (None, (response, 400)) ensuring request body is a JSON object."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "Request body must be a JSON object."}), 400)
+    return data, None
+
+
+def parse_text(value, field_name, *, required=False, max_len=200, min_len=0):
+    if value is None:
+        if required:
+            raise ValueError(f"{field_name} is required.")
+        return ""
+    if isinstance(value, (bool, dict, list)):
+        raise ValueError(f"{field_name} must be text.")
+    text = str(value).strip()
+    if required and not text:
+        raise ValueError(f"{field_name} is required.")
+    if min_len and len(text) < min_len:
+        raise ValueError(f"{field_name} must be at least {min_len} characters.")
+    if len(text) > max_len:
+        raise ValueError(f"{field_name} cannot exceed {max_len} characters.")
+    return text
+
+
+def parse_bounded_int(value, field_name, *, min_val, max_val, default=None):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if default is not None:
+            return default
+        raise ValueError(f"{field_name} is required.")
+    if isinstance(value, bool) or isinstance(value, (dict, list)):
+        raise ValueError(f"{field_name} must be a whole number between {min_val} and {max_val}.")
+    try:
+        dec = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"{field_name} must be a whole number between {min_val} and {max_val}.") from None
+    if not dec.is_finite() or dec != dec.to_integral_value():
+        raise ValueError(f"{field_name} must be a whole number between {min_val} and {max_val}.")
+    num = int(dec)
+    if num < min_val or num > max_val:
+        raise ValueError(f"{field_name} must be between {min_val} and {max_val}.")
+    return num
+
+
+def parse_bounded_float(value, field_name, *, min_val=0.0, max_val=10_000.0, allow_zero=True, default=None):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if default is not None:
+            return float(default)
+        raise ValueError(f"{field_name} is required.")
+    if isinstance(value, bool) or isinstance(value, (dict, list)):
+        raise ValueError(f"{field_name} must be a valid number.")
+    try:
+        num = float(str(value).strip())
+    except (TypeError, ValueError):
+        raise ValueError(f"{field_name} must be a valid number.") from None
+    if not math.isfinite(num):
+        raise ValueError(f"{field_name} must be a finite number.")
+    if num < min_val or (not allow_zero and num <= 0):
+        raise ValueError(f"{field_name} must be greater than 0." if not allow_zero else f"{field_name} cannot be less than {min_val}.")
+    if num > max_val:
+        raise ValueError(f"{field_name} cannot exceed {max_val:g}.")
+    return round(num, 2)
+
+
 _fee_invoice_save_lock = threading.RLock()
 
 
@@ -1580,6 +1747,8 @@ def staff_login():
                 session.permanent = True
                 session["role"] = "admin"
                 session["teacher_name"] = "Admin"
+                session["sid"] = secrets.token_hex(16)
+                session["last_seen_ts"] = int(time.time())
                 target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/"
                 return redirect(target)
         else:
@@ -1611,6 +1780,8 @@ def staff_login():
                         session["teacher_id"] = matched_teacher["id"]
                         session["teacher_name"] = matched_teacher.get("name") or "Teacher"
                         session["teacher_halls"] = matched_teacher.get("halls") or ["ALL"]
+                        session["sid"] = secrets.token_hex(16)
+                        session["last_seen_ts"] = int(time.time())
                         target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                         return redirect(target)
                     _record_login_failure("staff")
@@ -1638,6 +1809,8 @@ def staff_login():
                 session.permanent = True
                 session["role"] = "teacher"
                 session["teacher_name"] = selected_teacher or "Teacher"
+                session["sid"] = secrets.token_hex(16)
+                session["last_seen_ts"] = int(time.time())
                 target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                 return redirect(target)
 
@@ -1652,6 +1825,8 @@ def staff_login():
                         session["teacher_id"] = t["id"]
                         session["teacher_name"] = t.get("name") or "Teacher"
                         session["teacher_halls"] = t.get("halls") or ["ALL"]
+                        session["sid"] = secrets.token_hex(16)
+                        session["last_seen_ts"] = int(time.time())
                         target = next_url if (next_url.startswith("/") and not next_url.startswith("//")) else "/teacher"
                         return redirect(target)
 
@@ -1681,6 +1856,7 @@ def staff_login():
 
 @app.route("/logout", methods=["GET", "POST"])
 def staff_logout():
+    _revoke_session_id(session.get("sid"))
     session.clear()
     return redirect(url_for("staff_login"))
 
@@ -1758,70 +1934,89 @@ def get_stats():
 def handle_families():
     headers = get_headers()
     if request.method == "POST":
-        data = request.json or {}
-        if not (data.get("guardian_name") or "").strip():
-            return jsonify({"error": "Family name is required."}), 400
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
         try:
-            due_day = int(data.get("custom_due_day", 10))
+            guardian_name = parse_text(data.get("guardian_name"), "Family name", required=True, max_len=120)
+            guardian_phone = parse_text(data.get("guardian_phone"), "Guardian phone", required=True, max_len=60)
+            address = parse_text(data.get("address", ""), "Address", required=False, max_len=300)
+            parent_pin = parse_text(data.get("parent_pin", "1234"), "Parent PIN", required=False, max_len=12) or "1234"
+            due_day = parse_bounded_int(data.get("custom_due_day", 10), "Due day", min_val=1, max_val=31, default=10)
             family_fee = parse_money(data.get("custom_monthly_fee", 0))
-        except (TypeError, ValueError) as err:
-            return jsonify({"error": str(err) or "Enter a valid due day."}), 400
-        if due_day < 1 or due_day > 31:
-            return jsonify({"error": "Due day must be between 1 and 31."}), 400
-        if family_fee < 0:
-            return jsonify({"error": "Monthly family fee cannot be negative."}), 400
+            custom_pw = parse_text(data.get("password", ""), "Parent password", required=False, max_len=64)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
 
         valid_classes = set(load_classes())
         # Support both multi-sibling students:[...] array and legacy single student_name
         students_to_create = []
         if isinstance(data.get("students"), list) and data.get("students"):
+            if len(data["students"]) > 20:
+                return jsonify({"error": "Cannot add more than 20 students at once."}), 400
             for st in data["students"]:
                 if not isinstance(st, dict):
-                    continue
-                sname = (st.get("name") or "").strip()
-                if not sname:
-                    continue
-                sclass = (st.get("class_level") or "Class 9").strip()
-                if sclass not in valid_classes:
-                    return jsonify({"error": f"Select a valid student class ({sclass})."}), 400
+                    return jsonify({"error": "Each student entry must be an object."}), 400
                 try:
+                    sname = parse_text(st.get("name"), "Student name", required=False, max_len=120)
+                    if not sname:
+                        continue
+                    sclass = parse_text(st.get("class_level") or "Class 9", "Student class", required=True, max_len=60)
+                    school_name = parse_text(st.get("school_name", ""), "School name", required=False, max_len=150)
+                    hall_name = parse_text(st.get("hall_name") or data.get("hall_name") or "Hall 1", "Hall name", required=True, max_len=50)
                     student_fee = parse_money(st.get("custom_monthly_fee", st.get("student_fee", 0)) or 0)
                 except ValueError as err:
                     return jsonify({"error": str(err)}), 400
+                if sclass not in valid_classes:
+                    return jsonify({"error": f"Select a valid student class ({sclass})."}), 400
+                smode = st.get("subjects_mode") or "ALL"
+                if smode not in ("ALL", "SPECIFIC"):
+                    return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
+                sel_subs = st.get("selected_subjects") or []
+                if not isinstance(sel_subs, list) or len(sel_subs) > 30:
+                    return jsonify({"error": "Selected subjects must be a list of up to 30 items."}), 400
                 students_to_create.append({
                     "name": sname,
                     "class_level": sclass,
-                    "school_name": (st.get("school_name") or "").strip(),
-                    "subjects_mode": st.get("subjects_mode") or "ALL",
-                    "selected_subjects": st.get("selected_subjects") or [],
-                    "hall_name": (st.get("hall_name") or data.get("hall_name") or "Hall 1").strip(),
+                    "school_name": school_name,
+                    "subjects_mode": smode,
+                    "selected_subjects": [str(x).strip()[:60] for x in sel_subs if str(x).strip()],
+                    "hall_name": hall_name,
                     "custom_monthly_fee": student_fee,
                 })
-        elif (data.get("student_name") or "").strip():
-            sclass = (data.get("class_level") or "Class 9").strip()
-            if sclass not in valid_classes:
-                return jsonify({"error": "Select a valid student class."}), 400
+        elif data.get("student_name") is not None and str(data.get("student_name") or "").strip():
             try:
+                sname = parse_text(data.get("student_name"), "Student name", required=True, max_len=120)
+                sclass = parse_text(data.get("class_level") or "Class 9", "Student class", required=True, max_len=60)
+                school_name = parse_text(data.get("school_name", ""), "School name", required=False, max_len=150)
+                hall_name = parse_text(data.get("hall_name") or "Hall 1", "Hall name", required=True, max_len=50)
                 student_fee = parse_money(data.get("student_fee", 0) or 0)
             except ValueError as err:
                 return jsonify({"error": str(err)}), 400
+            if sclass not in valid_classes:
+                return jsonify({"error": "Select a valid student class."}), 400
+            smode = data.get("subjects_mode") or "ALL"
+            if smode not in ("ALL", "SPECIFIC"):
+                return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
+            sel_subs = data.get("selected_subjects") or []
+            if not isinstance(sel_subs, list) or len(sel_subs) > 30:
+                return jsonify({"error": "Selected subjects must be a list of up to 30 items."}), 400
             students_to_create.append({
-                "name": (data.get("student_name") or "").strip(),
+                "name": sname,
                 "class_level": sclass,
-                "school_name": (data.get("school_name") or "").strip(),
-                "subjects_mode": data.get("subjects_mode") or "ALL",
-                "selected_subjects": data.get("selected_subjects") or [],
-                "hall_name": (data.get("hall_name") or "Hall 1").strip(),
+                "school_name": school_name,
+                "subjects_mode": smode,
+                "selected_subjects": [str(x).strip()[:60] for x in sel_subs if str(x).strip()],
+                "hall_name": hall_name,
                 "custom_monthly_fee": student_fee,
             })
 
-        custom_pw = (data.get("password") or "").strip()
         if custom_pw and len(custom_pw) < 4:
             return jsonify({"error": "Parent password must be at least 4 characters."}), 400
         if custom_pw in WEAK_BANNED_PASSWORDS:
             return jsonify({"error": "Please choose a stronger password than 123456, or leave blank to auto-generate one."}), 400
 
-        phone_error = check_unique_guardian_phone(data.get("guardian_phone"))
+        phone_error = check_unique_guardian_phone(guardian_phone)
         if phone_error:
             return phone_error
 
@@ -1829,12 +2024,12 @@ def handle_families():
 
         # 1. Create family
         fam_payload = {
-            "guardian_name": data.get("guardian_name"),
-            "guardian_phone": data.get("guardian_phone"),
-            "address": data.get("address", ""),
+            "guardian_name": guardian_name,
+            "guardian_phone": guardian_phone,
+            "address": address,
             "custom_monthly_fee": family_fee,
             "custom_due_day": due_day,
-            "parent_pin": data.get("parent_pin", "1234"),
+            "parent_pin": parent_pin,
             "password": password,
         }
         secure_fields = _password_storage_payload(password, "families")
@@ -1921,64 +2116,113 @@ def handle_families():
 # ----------------- ADMIN ENDPOINT -----------------
 @app.route("/api/admin/create-family-student", methods=["POST"])
 def admin_create_family_student():
-    # Verify admin token
-    if not ADMIN_TOKEN or request.headers.get("X-Admin-Token") != ADMIN_TOKEN:
+    # Verify admin token using constant-time comparison
+    supplied_token = request.headers.get("X-Admin-Token") or ""
+    if not ADMIN_TOKEN or not hmac.compare_digest(supplied_token, ADMIN_TOKEN):
         return jsonify({"error": "Unauthorized"}), 401
 
-    data = request.json or {}
-    # Expected keys: guardian_name, fee, custom_due_day (optional), students (list of dicts)
-    guardian_name = data.get("guardian_name")
-    fee = data.get("fee", 0)
-    custom_due_day = data.get("custom_due_day")
-    students = data.get("students", [])
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+
+    try:
+        guardian_name = parse_text(data.get("guardian_name"), "guardian_name", required=True, max_len=120)
+        fee = parse_money(data.get("fee", 0))
+        due_day = parse_bounded_int(data.get("custom_due_day", 10), "custom_due_day", min_val=1, max_val=31, default=10)
+        supplied_phone = parse_text(data.get("guardian_phone", ""), "guardian_phone", required=False, max_len=60)
+        parent_pin = parse_text(data.get("parent_pin", "1234"), "parent_pin", required=False, max_len=12) or "1234"
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+    raw_students = data.get("students", [])
+    if not isinstance(raw_students, list) or len(raw_students) > 20:
+        return jsonify({"error": "students must be a list of up to 20 entries."}), 400
+
+    valid_classes = set(load_classes())
+    cleaned_students = []
+    for stu in raw_students:
+        if not isinstance(stu, dict):
+            return jsonify({"error": "Each student entry must be an object."}), 400
+        try:
+            first_name = parse_text(stu.get("first_name") or stu.get("name"), "student name", required=True, max_len=120)
+            class_level = parse_text(stu.get("class_level") or "Class 9", "class_level", required=True, max_len=60)
+            hall_name = parse_text(stu.get("hall_name") or "Hall 1", "hall_name", required=True, max_len=50)
+            stu_phone = parse_text(stu.get("phone", "0000000000"), "student phone", required=False, max_len=40) or "0000000000"
+            stu_fee = parse_money(stu.get("fee", 0) or 0)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        if class_level not in valid_classes:
+            return jsonify({"error": f"Invalid class_level: {class_level}."}), 400
+        cleaned_students.append({
+            "name": first_name,
+            "class_level": class_level,
+            "hall_name": hall_name,
+            "phone": stu_phone,
+            "custom_monthly_fee": stu_fee,
+        })
 
     # Generate password for family and its students
     password = generate_password()
 
     # Build family payload – use unique placeholder phone if none supplied
     # (guardian_phone has a UNIQUE constraint in Supabase)
-    supplied_phone = data.get("guardian_phone", "")
     if not supplied_phone or supplied_phone == "0000000000":
         import hashlib
-        # Deterministic 10-digit fake phone per family name so reruns are idempotent
         h = int(hashlib.md5(guardian_name.encode()).hexdigest(), 16) % 10_000_000_000
         placeholder_phone = str(h).zfill(10)
     else:
         placeholder_phone = supplied_phone
 
+    headers = get_headers()
     fam_payload = {
         "guardian_name": guardian_name,
         "guardian_phone": placeholder_phone,
         "custom_monthly_fee": fee,
-        "custom_due_day": custom_due_day if custom_due_day is not None else 10,
+        "custom_due_day": due_day,
         "password": password,
-        "parent_pin": data.get("parent_pin", "1234")
+        "parent_pin": parent_pin,
     }
-    fam_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/families", headers=get_headers(), json=fam_payload)
+    secure_fam_fields = _password_storage_payload(password, "families")
+    if secure_fam_fields:
+        fam_payload.update(secure_fam_fields)
+    fam_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
+    if not fam_resp.ok and secure_fam_fields and _password_schema_missing(fam_resp):
+        _password_schema_state["families"].update({"available": False, "checked_at": time.time()})
+        fam_payload.update({"password": password})
+        fam_payload.pop("password_hash", None)
+        fam_payload.pop("password_encrypted", None)
+        fam_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/families", headers=headers, json=fam_payload)
     if not fam_resp.ok:
-        return jsonify({"error": fam_resp.text}), fam_resp.status_code
+        return _supabase_error_response(fam_resp, "Could not create family.")
     family_id = fam_resp.json()[0]["id"]
 
     created_student_ids = []
-    for stu in students:
+    for stu in cleaned_students:
         student_payload = {
             "family_id": family_id,
-            "name": stu.get("first_name", ""),
-            "class_level": stu.get("class_level", "Class 9"),
-            "hall_name": stu.get("hall_name", "Hall 1"),
-            "phone": stu.get("phone", "0000000000"),
+            "name": stu["name"],
+            "class_level": stu["class_level"],
+            "hall_name": stu["hall_name"],
+            "phone": stu["phone"],
             "password": password,
-            "custom_monthly_fee": stu.get("fee", 0),
-            "is_active": True
+            "custom_monthly_fee": stu["custom_monthly_fee"],
+            "is_active": True,
         }
-        std_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/students", headers=get_headers(), json=student_payload)
+        secure_stu_fields = _password_storage_payload(password, "students")
+        if secure_stu_fields:
+            student_payload.update(secure_stu_fields)
+        std_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=student_payload)
+        if not std_resp.ok and secure_stu_fields and _password_schema_missing(std_resp):
+            _password_schema_state["students"].update({"available": False, "checked_at": time.time()})
+            student_payload.update({"password": password})
+            student_payload.pop("password_hash", None)
+            student_payload.pop("password_encrypted", None)
+            std_resp = _sb_post(f"{SUPABASE_URL}/rest/v1/students", headers=headers, json=student_payload)
         if not std_resp.ok:
-            # Could log or handle error; continue for now
             continue
         created_student_ids.append(std_resp.json()[0]["id"])
 
-        # Send WhatsApp if real phone provided
-        phone = stu.get("phone")
+        phone = stu["phone"]
         if phone and phone != "0000000000":
             send_whatsapp(phone, password, family_id=family_id)
 
@@ -1987,18 +2231,28 @@ def admin_create_family_student():
 def handle_students():
     headers = get_headers()
     if request.method == "POST":
-        data = request.json or {}
-        class_level = data.get("class_level", "Class 9")
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
         try:
+            family_id = parse_text(data.get("family_id"), "Family id", required=True, max_len=80)
+            student_name = parse_text(data.get("name"), "Student name", required=True, max_len=120)
+            class_level = parse_text(data.get("class_level", "Class 9"), "Student class", required=True, max_len=60)
+            school_name = parse_text(data.get("school_name", ""), "School name", required=False, max_len=150)
+            hall_name = parse_text(data.get("hall_name", "Hall 1"), "Hall name", required=True, max_len=50)
             fee = parse_money(data.get("custom_monthly_fee", 0) or 0)
         except ValueError as err:
             return jsonify({"error": str(err)}), 400
         if class_level not in set(load_classes()):
             return jsonify({"error": "Select a valid student class."}), 400
-        if fee < 0:
-            return jsonify({"error": "Student fee cannot be negative."}), 400
+        subjects_mode = data.get("subjects_mode", "ALL")
+        if subjects_mode not in ("ALL", "SPECIFIC"):
+            return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
+        selected_subjects = data.get("selected_subjects", [])
+        if not isinstance(selected_subjects, list) or len(selected_subjects) > 30:
+            return jsonify({"error": "Selected subjects must be a list of up to 30 items."}), 400
         family_response = _sb_get(
-            f"{SUPABASE_URL}/rest/v1/families?id=eq.{data.get('family_id')}&select=id,password,password_hash,password_encrypted",
+            f"{SUPABASE_URL}/rest/v1/families?id=eq.{family_id}&select=id,password,password_hash,password_encrypted",
             headers=headers,
         )
         if not family_response.ok or not family_response.json():
@@ -2016,7 +2270,7 @@ def handle_students():
             update_response = _sb_patch(
                 f"{SUPABASE_URL}/rest/v1/families",
                 headers=headers,
-                params={"id": f"eq.{data.get('family_id')}"},
+                params={"id": f"eq.{family_id}"},
                 json=update_payload,
             )
             if not update_response.ok and _password_schema_missing(update_response):
@@ -2025,17 +2279,17 @@ def handle_students():
                 _sb_patch(
                     f"{SUPABASE_URL}/rest/v1/families",
                     headers=headers,
-                    params={"id": f"eq.{data.get('family_id')}"},
+                    params={"id": f"eq.{family_id}"},
                     json=update_payload,
                 )
         std_payload = {
-            "family_id": data.get("family_id"),
-            "name": data.get("name"),
+            "family_id": family_id,
+            "name": student_name,
             "class_level": class_level,
-            "school_name": data.get("school_name", ""),
-            "subjects_mode": data.get("subjects_mode", "ALL"),
-            "selected_subjects": data.get("selected_subjects", []),
-            "hall_name": data.get("hall_name", "Hall 1"),
+            "school_name": school_name,
+            "subjects_mode": subjects_mode,
+            "selected_subjects": [str(x).strip()[:60] for x in selected_subjects if str(x).strip()],
+            "hall_name": hall_name,
             "custom_monthly_fee": fee,
             "password": family_password,
             "is_active": True,
@@ -3009,7 +3263,9 @@ def get_fees():
 
 @app.route("/api/fees/mark-paid", methods=["POST"])
 def set_fee_paid():
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     family_id = data.get("family_id")
     student_id = data.get("student_id")
     is_paid = data.get("is_paid")
@@ -3112,7 +3368,9 @@ def set_fee_paid():
 
 @app.route("/api/fees/receive-cash", methods=["POST"])
 def receive_cash():
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     family_id = (data.get("family_id") or "").strip()
     if not family_id:
         return jsonify({"error": "Family id is required."}), 400
@@ -3166,7 +3424,9 @@ def receive_cash():
 
 @app.route("/api/fees/approve-online", methods=["POST"])
 def approve_online():
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     family_id = (data.get("family_id") or "").strip()
     if not family_id:
         return jsonify({"error": "Family id is required."}), 400
@@ -3233,7 +3493,9 @@ def approve_online():
 def handle_announcements():
     headers = get_headers()
     if request.method == "POST":
-        data = request.json or {}
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
         raw_classes = data.get("target_classes")
         if isinstance(raw_classes, list) and raw_classes:
             cleaned = [str(c).strip() for c in raw_classes if str(c).strip()]
@@ -3246,16 +3508,20 @@ def handle_announcements():
                 target_list = sorted(set(cleaned), key=lambda c: valid_classes_list.index(c))
         else:
             valid_classes_list = load_classes()
-            single = (data.get("target_class") or "ALL").strip()
+            try:
+                single = parse_text(data.get("target_class") or "ALL", "Target class", required=True, max_len=60)
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
             if single != "ALL" and single not in valid_classes_list:
                 return jsonify({"error": "Select a valid announcement class."}), 400
             target_list = [single]
 
         target_str = "ALL" if target_list == ["ALL"] else ", ".join(target_list)
-        title = (data.get("title") or "").strip()
-        message = (data.get("message") or "").strip()
-        if not title or not message:
-            return jsonify({"error": "Headline and message are required."}), 400
+        try:
+            title = parse_text(data.get("title"), "Headline", required=True, max_len=160)
+            message = parse_text(data.get("message"), "Message", required=True, max_len=2000)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
 
         payload = {
             "title": title,
@@ -3431,23 +3697,35 @@ def modify_ann_template(tpl_id):
 def handle_quizzes():
     headers = get_headers()
     if request.method == "POST":
-        data = request.json
-        class_level = data.get("class_level")
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
+        try:
+            class_level = parse_text(data.get("class_level"), "Quiz class", required=True, max_len=60)
+            title = parse_text(data.get("title"), "Quiz title", required=True, max_len=160)
+            subject = parse_text(data.get("subject"), "Subject", required=True, max_len=80)
+            total_marks = parse_bounded_float(
+                data.get("total_marks", 20), "Total marks", min_val=0.5, max_val=10_000.0, allow_zero=False, default=20
+            )
+            quiz_date = parse_text(data.get("quiz_date") or pkt_today().isoformat(), "Quiz date", required=True, max_len=20)
+            date.fromisoformat(quiz_date)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
         if class_level not in set(load_classes()):
             return jsonify({"error": "Select a valid quiz class."}), 400
         if session.get("role") == "teacher" and not teacher_can_manage_quiz_class(class_level):
             return jsonify({"error": "You can only manage quizzes for classes in your assigned halls and classes."}), 403
         payload = {
-            "title": data.get("title"),
+            "title": title,
             "class_level": class_level,
-            "subject": data.get("subject"),
-            "total_marks": float(data.get("total_marks", 20)),
-            "quiz_date": data.get("quiz_date", pkt_today().isoformat())
+            "subject": subject,
+            "total_marks": total_marks,
+            "quiz_date": quiz_date,
         }
         r = _sb_post(f"{SUPABASE_URL}/rest/v1/quizzes", headers=headers, json=payload)
         if r.ok:
             return jsonify(r.json()[0]), 201
-        return jsonify({"error": r.text}), r.status_code
+        return _supabase_error_response(r, "Could not create quiz.")
 
     quizzes, error = fetch_all("quizzes", {"select": "*,quiz_scores(*)", "order": "quiz_date.desc"})
     if not error:
@@ -3478,40 +3756,32 @@ def modify_quiz(quiz_id):
             return jsonify({"success": True, "deleted": quiz_id})
         return jsonify({"error": r.text}), r.status_code
 
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     payload = {}
-    if "title" in data:
-        title = (data.get("title") or "").strip()
-        if not title:
-            return jsonify({"error": "Quiz title cannot be empty."}), 400
-        payload["title"] = title
-    if "subject" in data:
-        subject = (data.get("subject") or "").strip()
-        if not subject:
-            return jsonify({"error": "Subject cannot be empty."}), 400
-        payload["subject"] = subject
-    if "class_level" in data:
-        class_level = data.get("class_level")
-        if class_level not in set(load_classes()):
-            return jsonify({"error": "Select a valid quiz class."}), 400
-        if session.get("role") == "teacher" and not teacher_can_manage_quiz_class(class_level):
-            return jsonify({"error": "You can only manage quizzes for classes in your assigned halls and classes."}), 403
-        payload["class_level"] = class_level
-    if "total_marks" in data:
-        try:
-            total_marks = float(data.get("total_marks"))
-        except (TypeError, ValueError):
-            return jsonify({"error": "Total marks must be a number."}), 400
-        if total_marks <= 0:
-            return jsonify({"error": "Total marks must be greater than 0."}), 400
-        payload["total_marks"] = total_marks
-    if "quiz_date" in data:
-        qdate = (data.get("quiz_date") or "").strip()
-        try:
+    try:
+        if "title" in data:
+            payload["title"] = parse_text(data.get("title"), "Quiz title", required=True, max_len=160)
+        if "subject" in data:
+            payload["subject"] = parse_text(data.get("subject"), "Subject", required=True, max_len=80)
+        if "class_level" in data:
+            class_level = parse_text(data.get("class_level"), "Quiz class", required=True, max_len=60)
+            if class_level not in set(load_classes()):
+                return jsonify({"error": "Select a valid quiz class."}), 400
+            if session.get("role") == "teacher" and not teacher_can_manage_quiz_class(class_level):
+                return jsonify({"error": "You can only manage quizzes for classes in your assigned halls and classes."}), 403
+            payload["class_level"] = class_level
+        if "total_marks" in data:
+            payload["total_marks"] = parse_bounded_float(
+                data.get("total_marks"), "Total marks", min_val=0.5, max_val=10_000.0, allow_zero=False
+            )
+        if "quiz_date" in data:
+            qdate = parse_text(data.get("quiz_date"), "Quiz date", required=True, max_len=20)
             date.fromisoformat(qdate)
-        except ValueError:
-            return jsonify({"error": "Invalid quiz date."}), 400
-        payload["quiz_date"] = qdate
+            payload["quiz_date"] = qdate
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
 
     if not payload:
         return jsonify({"error": "No valid fields to update."}), 400
@@ -3526,25 +3796,38 @@ def modify_quiz(quiz_id):
 @app.route("/api/quizzes/<quiz_id>/scores", methods=["POST"])
 def save_quiz_scores(quiz_id):
     headers = get_headers()
-    data = request.json or {}
-    scores = data.get("scores", []) # list of {student_id, marks_obtained, teacher_remark}
-    if not scores:
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    scores = data.get("scores")
+    if not isinstance(scores, list) or not scores:
         return jsonify({"error": "Provide at least one student score."}), 400
+    if len(scores) > 200:
+        return jsonify({"error": "Too many student scores in one request."}), 400
 
+    quiz_max_marks = None
     if session.get("role") == "teacher":
         quiz_response = _sb_get(
             f"{SUPABASE_URL}/rest/v1/quizzes",
             headers=headers,
-            params={"id": f"eq.{quiz_id}", "select": "id,class_level"},
+            params={"id": f"eq.{quiz_id}", "select": "id,class_level,total_marks"},
         )
         if not quiz_response.ok:
             return jsonify({"error": "Could not verify quiz access."}), 502
         if not quiz_response.json():
             return jsonify({"error": "Quiz not found."}), 404
-        quiz_class = quiz_response.json()[0].get("class_level")
+        quiz_row = quiz_response.json()[0]
+        quiz_class = quiz_row.get("class_level")
+        if quiz_row.get("total_marks") is not None:
+            try:
+                quiz_max_marks = float(quiz_row["total_marks"])
+            except (TypeError, ValueError):
+                quiz_max_marks = None
         if not teacher_can_manage_quiz_class(quiz_class):
             return jsonify({"error": "You can only enter marks for classes in your assigned halls and classes."}), 403
         student_ids = [str(score.get("student_id") or "").strip() for score in scores if isinstance(score, dict)]
+        if not student_ids or any(not sid for sid in student_ids):
+            return jsonify({"error": "Each score must include a valid student_id."}), 400
         student_response = _sb_get(
             f"{SUPABASE_URL}/rest/v1/students",
             headers=headers,
@@ -3562,12 +3845,26 @@ def save_quiz_scores(quiz_id):
             or any(row.get("class_level") != quiz_class for row in student_rows)
         ):
             return jsonify({"error": "You can only enter marks for students in this quiz class and your assigned halls."}), 403
-    payload = [{
-        "quiz_id": quiz_id,
-        "student_id": s["student_id"],
-        "marks_obtained": float(s["marks_obtained"]),
-        "teacher_remark": (s.get("teacher_remark") or "").strip()
-    } for s in scores]
+
+    payload = []
+    max_cap = quiz_max_marks if (quiz_max_marks and quiz_max_marks > 0) else 10_000.0
+    for s in scores:
+        if not isinstance(s, dict):
+            return jsonify({"error": "Each score entry must be an object."}), 400
+        try:
+            sid = parse_text(s.get("student_id"), "student_id", required=True, max_len=80)
+            marks = parse_bounded_float(
+                s.get("marks_obtained"), "Marks obtained", min_val=0.0, max_val=max_cap, allow_zero=True
+            )
+            remark = parse_text(s.get("teacher_remark", ""), "Teacher remark", required=False, max_len=300)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        payload.append({
+            "quiz_id": quiz_id,
+            "student_id": sid,
+            "marks_obtained": marks,
+            "teacher_remark": remark,
+        })
 
     upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
     r = _sb_post(
@@ -3963,9 +4260,16 @@ def _sanitize_student_for_parent(student):
 def _require_parent_family_id(requested_family_id=None, allow_staff=False):
     """Return (family_id, error_response) enforcing that parents can only access their own family."""
     if allow_staff and session.get("role") in ("admin", "teacher"):
+        if _is_session_revoked(session.get("sid")):
+            session.clear()
+            return None, (jsonify({"error": "Session has been signed out. Please sign in again."}), 401)
         fid = (requested_family_id or session.get("parent_family_id") or "").strip()
         return fid, None
     session_fid = (session.get("parent_family_id") or "").strip()
+    if session_fid and _is_session_revoked(session.get("parent_sid")):
+        session.pop("parent_family_id", None)
+        session.pop("parent_sid", None)
+        return None, (jsonify({"error": "Parent login required. Please sign in again."}), 401)
     if _parent_auth_enforced():
         if not session_fid:
             return None, (jsonify({"error": "Parent login required. Please sign in again."}), 401)
@@ -4196,6 +4500,7 @@ def parent_login():
     # Establish secure HttpOnly parent session cookie (persists 180 days)
     session.permanent = True
     session["parent_family_id"] = family["id"]
+    session["parent_sid"] = secrets.token_hex(16)
 
     # Record parent login activity in background so login responds immediately
     if app.config.get("TESTING"):
@@ -4239,14 +4544,18 @@ def parent_session():
 
 @app.route("/api/parent/logout", methods=["POST"])
 def parent_logout():
+    _revoke_session_id(session.get("parent_sid"))
     session.pop("parent_family_id", None)
+    session.pop("parent_sid", None)
     return jsonify({"success": True})
 
 
 @app.route("/api/parent/submit-payment", methods=["POST"])
 def parent_submit_payment():
     headers = get_headers()
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     family_id, err_resp = _require_parent_family_id(data.get("family_id"))
     if err_resp:
         return err_resp
@@ -4445,39 +4754,34 @@ def update_family(family_id):
             return jsonify({"success": True, "deleted": family_id})
         return jsonify({"error": r.text}), r.status_code
 
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     payload = {}
-    if "guardian_name" in data:
-        payload["guardian_name"] = data["guardian_name"]
-    if "guardian_phone" in data:
-        phone_error = check_unique_guardian_phone(data["guardian_phone"], family_id)
-        if phone_error:
-            return phone_error
-        payload["guardian_phone"] = data["guardian_phone"]
-    if "address" in data:
-        payload["address"] = data["address"]
-    if "custom_monthly_fee" in data:
-        try:
+    try:
+        if "guardian_name" in data:
+            payload["guardian_name"] = parse_text(data["guardian_name"], "Family name", required=True, max_len=120)
+        if "guardian_phone" in data:
+            gphone = parse_text(data["guardian_phone"], "Guardian phone", required=True, max_len=60)
+            phone_error = check_unique_guardian_phone(gphone, family_id)
+            if phone_error:
+                return phone_error
+            payload["guardian_phone"] = gphone
+        if "address" in data:
+            payload["address"] = parse_text(data["address"], "Address", required=False, max_len=300)
+        if "custom_monthly_fee" in data:
             payload["custom_monthly_fee"] = parse_money(data["custom_monthly_fee"] or 0)
-        except ValueError as err:
-            return jsonify({"error": str(err)}), 400
-    if "custom_due_day" in data:
-        try:
-            due_day = int(data["custom_due_day"] or 10)
-        except (TypeError, ValueError):
-            return jsonify({"error": "Due day must be a whole number between 1 and 31."}), 400
-        if due_day < 1 or due_day > 31:
-            return jsonify({"error": "Due day must be between 1 and 31."}), 400
-        payload["custom_due_day"] = due_day
-    if "password" in data:
-        new_fam_pw = str(data["password"] or "").strip()
-        if len(new_fam_pw) < 4:
-            return jsonify({"error": "Parent password must be at least 4 characters."}), 400
-        if new_fam_pw in WEAK_BANNED_PASSWORDS:
-            return jsonify({"error": "Please choose a stronger password than 123456."}), 400
-        payload["password"] = new_fam_pw
-    if "parent_pin" in data:
-        payload["parent_pin"] = str(data["parent_pin"] or "1234")
+        if "custom_due_day" in data:
+            payload["custom_due_day"] = parse_bounded_int(data["custom_due_day"], "Due day", min_val=1, max_val=31, default=10)
+        if "password" in data:
+            new_fam_pw = parse_text(data["password"], "Parent password", required=True, min_len=4, max_len=64)
+            if new_fam_pw in WEAK_BANNED_PASSWORDS:
+                return jsonify({"error": "Please choose a stronger password than 123456."}), 400
+            payload["password"] = new_fam_pw
+        if "parent_pin" in data:
+            payload["parent_pin"] = parse_text(data["parent_pin"], "Parent PIN", required=False, max_len=12) or "1234"
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
 
     if not payload:
         return jsonify({"error": "No family fields provided"}), 400
@@ -4535,7 +4839,9 @@ def update_student(student_id):
             return jsonify({"success": True, "deleted": student_id})
         return jsonify({"error": r.text}), r.status_code
 
-    data = request.json or {}
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
     payload = {}
     allowed_fields = {
         "name": "name",
@@ -4547,34 +4853,36 @@ def update_student(student_id):
         "is_active": "is_active",
         "custom_monthly_fee": "custom_monthly_fee",
     }
-    for input_key, db_key in allowed_fields.items():
-        if input_key in data:
-            if input_key == "custom_monthly_fee":
-                try:
-                    fee = parse_money(data[input_key] or 0)
-                except ValueError as err:
-                    return jsonify({"error": str(err)}), 400
-                if fee < 0:
-                    return jsonify({"error": "Student fee cannot be negative."}), 400
-                payload[db_key] = fee
-            elif input_key == "class_level":
-                if data[input_key] not in set(load_classes()):
-                    return jsonify({"error": "Select a valid class."}), 400
-                payload[db_key] = data[input_key]
-            elif input_key == "subjects_mode":
-                if data[input_key] not in ("ALL", "SPECIFIC"):
-                    return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
-                payload[db_key] = data[input_key]
-            elif input_key == "selected_subjects":
-                if not isinstance(data[input_key], list):
-                    return jsonify({"error": "Selected subjects must be a list."}), 400
-                payload[db_key] = data[input_key]
-            elif input_key == "is_active":
-                if not isinstance(data[input_key], bool):
-                    return jsonify({"error": "Active status must be true or false."}), 400
-                payload[db_key] = data[input_key]
-            else:
-                payload[db_key] = data[input_key]
+    try:
+        for input_key, db_key in allowed_fields.items():
+            if input_key in data:
+                if input_key == "custom_monthly_fee":
+                    payload[db_key] = parse_money(data[input_key] or 0)
+                elif input_key == "class_level":
+                    cls_val = parse_text(data[input_key], "Class", required=True, max_len=60)
+                    if cls_val not in set(load_classes()):
+                        return jsonify({"error": "Select a valid class."}), 400
+                    payload[db_key] = cls_val
+                elif input_key == "subjects_mode":
+                    if data[input_key] not in ("ALL", "SPECIFIC"):
+                        return jsonify({"error": "Subjects mode must be ALL or SPECIFIC."}), 400
+                    payload[db_key] = data[input_key]
+                elif input_key == "selected_subjects":
+                    if not isinstance(data[input_key], list) or len(data[input_key]) > 30:
+                        return jsonify({"error": "Selected subjects must be a list of up to 30 items."}), 400
+                    payload[db_key] = [str(x).strip()[:60] for x in data[input_key] if str(x).strip()]
+                elif input_key == "is_active":
+                    if not isinstance(data[input_key], bool):
+                        return jsonify({"error": "Active status must be true or false."}), 400
+                    payload[db_key] = data[input_key]
+                elif input_key == "name":
+                    payload[db_key] = parse_text(data[input_key], "Student name", required=True, max_len=120)
+                elif input_key == "school_name":
+                    payload[db_key] = parse_text(data[input_key], "School name", required=False, max_len=150)
+                elif input_key == "hall_name":
+                    payload[db_key] = parse_text(data[input_key], "Hall name", required=True, max_len=50)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
 
     if not payload:
         return jsonify({"error": "No student fields provided"}), 400

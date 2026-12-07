@@ -74,3 +74,20 @@ Whenever you turn on your laptop:
 
 ## 4. Everything is Saved Safely in the Cloud!
 * Your database is hosted on **Supabase Cloud**, meaning your data is backed up online 24/7 at **zero cost ($0)**!
+
+---
+
+## 5. Server Secret Key for Parent Passwords (`PASSWORD_ENC_KEY`)
+
+To protect parent passwords in the database while still letting Admin view and share them on WhatsApp, Render uses an environment variable called **`PASSWORD_ENC_KEY`**.
+
+1. **Generate the key once** on your laptop (run this in PowerShell / Terminal with the project's Python):
+   ```bash
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+2. **Copy the printed key** into Render Dashboard → **Environment** → **`PASSWORD_ENC_KEY`**.
+3. **Back up the key offline immediately** (for example, in a password manager or a safe offline note).
+4. **Important warning:** Do **not** lose or change `PASSWORD_ENC_KEY` after parents start logging in. If the key is lost, encrypted passwords become **unreadable** and Admin will not be able to reveal them or add siblings to migrated families.
+5. **Do not change `SECRET_KEY`** on Render either — changing `SECRET_KEY` logs out every parent immediately.
+
+For the full step-by-step update checklist (backups, SQL migrations, deploy, and login test), see **`docs/DEPLOYMENT_RUNBOOK.md`**.

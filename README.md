@@ -39,7 +39,7 @@ Built with **Flask**, **Supabase (PostgreSQL)**, and **vanilla JS + Tailwind CSS
 ---
 
 ## 1. Tech Stack & Hosting
-- **Backend:** Python 3.11.6, Flask (`>=3.0.0`), Gunicorn (`--workers 2 --threads 4 --timeout 60`), `requests` (persistent connection pool), `pywebpush` (`>=2.0.0` VAPID Web Push)
+- **Backend:** Python 3.11.6, Flask (`>=3.0.0`), Gunicorn (`--workers 1 --threads 8 --timeout 60`), `requests` (persistent connection pool), `pywebpush` (`>=2.0.0` VAPID Web Push), `cryptography` (`>=42.0.0` Fernet encryption)
 - **Database:** Supabase (PostgreSQL accessed server-side via PostgREST + `service_role`/secret API key; Row Level Security enabled on all tables with zero public anon access)
 - **Frontend:** Server-rendered Jinja2 HTML templates, Tailwind CSS (Play CDN), FontAwesome 6.4, custom theme stylesheet (`static/pems-theme.css`), vanilla JavaScript, Web App Manifests, Service Worker (`static/sw.js`)
 - **Hosting & Uptime:** Render Free Tier (`render.yaml` / `Procfile`) + UptimeRobot HTTP(S) monitor pinging `/health` every 5 minutes (100% uptime, prevents free-tier cold starts and ensures scheduled reminders run on time)
@@ -205,7 +205,7 @@ All secondary app state is persisted in Supabase so **zero operational data is l
 - **In-Memory TTL Cache:** `academy_settings` (120s), top announcements (30s), and `student_invoice_schema_ready` (3600s), invalidated immediately on admin writes.
 - **Compression & Headers:** Automatic Gzip compression (level 5) on HTML/JSON/CSS/JS responses ≥ 1 KB (~75–80% smaller payloads), `Cache-Control: public, max-age=86400` on `/static/*`, `private, no-store` on `/api/*`, `no-cache, no-store, must-revalidate` on `/sw.js`.
 - **Service Worker (`pems-static-v3` / `pems-offline-v3`):** Stale-While-Revalidate for `/static/*` and CDN assets; Network-First for HTML navigations; no cross-family private API caching.
-- **Scheduled Reminders & Gunicorn Deduplication:** Single-worker `fcntl.flock` lock ensures only 1 of the 2 Gunicorn workers runs the background reminder thread, and `/health` (pinged every 5 minutes by UptimeRobot) safely triggers throttled async reminder checks so reminders never miss even after restarts.
+- **Scheduled Reminders & Gunicorn Deduplication:** Single-worker (`--workers 1 --threads 8`) plus `fcntl.flock` lock ensures only one process runs the background reminder thread, and `/health` (pinged every 5 minutes by UptimeRobot) safely triggers throttled async reminder checks so reminders never miss even after restarts.
 
 ---
 
@@ -227,13 +227,24 @@ Being transparent so any auditor can evaluate accurately:
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_KEY=your-supabase-service-role-or-secret-key
 SECRET_KEY=fixed-long-random-secret-key
+PASSWORD_ENC_KEY=fernet-key-generated-below
 ADMIN_PASSWORD=your-admin-password
 TEACHER_ACCOUNTS=Name1:Pass1,Name2:Pass2
 VAPID_PUBLIC_KEY=your-vapid-public-key
 VAPID_PRIVATE_KEY=your-vapid-private-key
 VAPID_EMAIL=mailto:your-real-email@example.com
 ```
-*(Important: `SECRET_KEY` must be a fixed value in Render so sessions survive restarts across workers; `VAPID_EMAIL` must use a real email domain, not `.local`, for iOS Apple Push delivery.)*
+*(Important: `SECRET_KEY` must stay fixed in Render — changing it logs out every parent and staff user. `VAPID_EMAIL` must use a real email domain, not `.local`, for iOS Apple Push delivery.)*
+
+#### Generating & Backing Up `PASSWORD_ENC_KEY`
+`PASSWORD_ENC_KEY` encrypts family/student passwords at rest (Fernet symmetric encryption) so Admin can still reveal and share them while plaintext is gradually retired. Generate a fresh key once with:
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+- **Back up this key offline immediately** (e.g., in a password manager or encrypted offline backup).
+- **Never lose or rotate `PASSWORD_ENC_KEY` without migrating first:** losing it makes all encrypted passwords unreadable by Admin (and prevents adding siblings to already-migrated families until restored).
+- Never commit `PASSWORD_ENC_KEY` to Git or print it in server logs.
+- See [docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md) for the full production rollout checklist.
 
 ### Local Setup & Testing
 ```bash

@@ -2051,6 +2051,239 @@ class AcademyApiTests(unittest.TestCase):
                 )
                 self.assertTrue(st_after.get_json()["subscribed"])
 
+    def test_h21_auth_fails_closed_in_production_when_passwords_missing(self):
+        orig_testing = app.app.config.get("TESTING")
+        try:
+            app.app.config["TESTING"] = False
+            with patch.dict(app.os.environ, {"RENDER": "true"}, clear=False), \
+                 patch.object(app, "ADMIN_PASSWORD", ""), \
+                 patch.object(app, "TEACHER_PASSWORD", ""), \
+                 patch.object(app, "TEACHER_ACCOUNTS", ""), \
+                 patch.object(app, "load_teachers", return_value=[]):
+                self.assertTrue(app._auth_enabled())
+                api_res = self.client.get("/api/families")
+                self.assertEqual(api_res.status_code, 401)
+                page_res = self.client.get("/")
+                self.assertEqual(page_res.status_code, 302)
+                self.assertIn("/login", page_res.headers.get("Location", ""))
+        finally:
+            app.app.config["TESTING"] = orig_testing
+
+    def test_h20_session_revocation_on_logout_and_staff_idle_timeout_preserves_legacy_cookies(self):
+        app._revoked_sessions.clear()
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with patch.object(app, "ADMIN_PASSWORD", "ADMIN-SECRET-H20"), \
+                 patch.object(app, "TEACHER_PASSWORD", "TEACHER-SECRET-H20"):
+                # 1. Admin login stamps sid + last_seen_ts; logout revokes sid so replaying old cookie fails
+                login_res = self.client.post("/login", data={"role": "admin", "password": "ADMIN-SECRET-H20"})
+                self.assertEqual(login_res.status_code, 302)
+                with self.client.session_transaction() as sess:
+                    admin_sid = sess.get("sid")
+                    self.assertTrue(admin_sid)
+                    self.assertTrue(sess.get("last_seen_ts"))
+                logout_res = self.client.get("/logout")
+                self.assertEqual(logout_res.status_code, 302)
+                self.assertTrue(app._is_session_revoked(admin_sid))
+
+                # Replay pre-logout admin session with revoked sid
+                with self.client.session_transaction() as sess:
+                    sess["role"] = "admin"
+                    sess["sid"] = admin_sid
+                    sess["last_seen_ts"] = int(app.time.time())
+                replayed = self.client.get("/api/families")
+                self.assertEqual(replayed.status_code, 401)
+
+                # 2. Idle timeout expires stale admin (>7d) and teacher (>30d) sessions
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess["role"] = "admin"
+                    sess["sid"] = "fresh-admin-sid"
+                    sess["last_seen_ts"] = int(app.time.time()) - (8 * 86400)
+                expired_admin = self.client.get("/api/families")
+                self.assertEqual(expired_admin.status_code, 401)
+
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess["role"] = "teacher"
+                    sess["sid"] = "fresh-teacher-sid"
+                    sess["last_seen_ts"] = int(app.time.time()) - (31 * 86400)
+                expired_teacher = self.client.get("/api/halls")
+                self.assertEqual(expired_teacher.status_code, 401)
+
+                # 3. Parent login + logout revokes parent_sid
+                fam_row = {"id": "fam-h20", "guardian_name": "Ali", "guardian_phone": "03001234567", "password": "PEMS-H20"}
+                with patch.object(app.requests, "get", return_value=response([fam_row])), \
+                     patch.object(app, "record_parent_login", return_value=None):
+                    p_login = self.client.post("/api/parent/login", json={"phone": "03001234567", "password": "PEMS-H20"})
+                    self.assertEqual(p_login.status_code, 200)
+                with self.client.session_transaction() as sess:
+                    parent_sid = sess.get("parent_sid")
+                    self.assertTrue(parent_sid)
+                p_logout = self.client.post("/api/parent/logout")
+                self.assertEqual(p_logout.status_code, 200)
+                self.assertTrue(app._is_session_revoked(parent_sid))
+
+                # Replay pre-logout parent session with revoked parent_sid
+                with self.client.session_transaction() as sess:
+                    sess["parent_family_id"] = "fam-h20"
+                    sess["parent_sid"] = parent_sid
+                replayed_parent = self.client.get("/api/parent/notifications")
+                self.assertEqual(replayed_parent.status_code, 401)
+
+                # 4. Legacy pre-deploy cookies WITHOUT sid / parent_sid / last_seen_ts keep working (ZERO live logouts!)
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess["role"] = "admin"
+                with patch.object(app.requests, "get", return_value=response([])):
+                    legacy_admin = self.client.get("/api/families")
+                    self.assertEqual(legacy_admin.status_code, 200)
+
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess["parent_family_id"] = "fam-h20"
+                legacy_parent = self.client.get("/api/parent/notifications")
+                self.assertEqual(legacy_parent.status_code, 200)
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
+            app._revoked_sessions.clear()
+
+    def test_c9_input_validation_helpers_and_write_routes(self):
+        # Non-dict JSON body rejected cleanly with 400
+        res_null = self.client.post("/api/families", data="null", content_type="application/json")
+        self.assertEqual(res_null.status_code, 400)
+
+        # Negative / oversized fee and invalid due day rejected on family creation
+        res_neg_fee = self.client.post(
+            "/api/families",
+            json={"guardian_name": "Test Family", "custom_monthly_fee": -500},
+        )
+        self.assertEqual(res_neg_fee.status_code, 400)
+
+        res_huge_fee = self.client.post(
+            "/api/families",
+            json={"guardian_name": "Test Family", "custom_monthly_fee": 99999999},
+        )
+        self.assertEqual(res_huge_fee.status_code, 400)
+
+        res_bad_due = self.client.post(
+            "/api/families",
+            json={"guardian_name": "Test Family", "custom_due_day": 99},
+        )
+        self.assertEqual(res_bad_due.status_code, 400)
+
+        # Oversized guardian_name rejected
+        res_long_name = self.client.post(
+            "/api/families",
+            json={"guardian_name": "A" * 200},
+        )
+        self.assertEqual(res_long_name.status_code, 400)
+
+        # Invalid subjects_mode rejected on student creation
+        res_bad_stu = self.client.post(
+            "/api/students",
+            json={"family_id": "fam-1", "name": "Sara", "class_level": "Class 5", "subjects_mode": "INVALID"},
+        )
+        self.assertEqual(res_bad_stu.status_code, 400)
+
+        # Negative/non-numeric amount on receive-cash rejected
+        res_bad_amt = self.client.post(
+            "/api/fees/receive-cash",
+            json={"family_id": "fam-1", "amount_paid": -100},
+        )
+        self.assertEqual(res_bad_amt.status_code, 400)
+
+        # Oversized announcement message rejected
+        res_bad_ann = self.client.post(
+            "/api/announcements",
+            json={"title": "Notice", "message": "X" * 5000},
+        )
+        self.assertEqual(res_bad_ann.status_code, 400)
+
+        # Quiz with total_marks <= 0 or > 10000 rejected
+        res_bad_quiz = self.client.post(
+            "/api/quizzes",
+            json={"title": "Math Quiz", "class_level": "Class 5", "subject": "Math", "total_marks": 0},
+        )
+        self.assertEqual(res_bad_quiz.status_code, 400)
+
+        # Quiz score out of bounds (< 0) rejected
+        res_neg_score = self.client.post(
+            "/api/quizzes/quiz-1/scores",
+            json={"scores": [{"student_id": "stu-1", "marks_obtained": -5}]},
+        )
+        self.assertEqual(res_neg_score.status_code, 400)
+
+    def test_h22_admin_onboarding_token_validation_and_error_masking(self):
+        with patch.object(app, "ADMIN_TOKEN", "SUPER-SECRET-ADMIN-TOKEN"):
+            # Missing token -> 401
+            r_no_tok = self.client.post("/api/admin/create-family-student", json={})
+            self.assertEqual(r_no_tok.status_code, 401)
+
+            # Wrong token -> 401
+            r_bad_tok = self.client.post(
+                "/api/admin/create-family-student",
+                headers={"X-Admin-Token": "WRONG"},
+                json={},
+            )
+            self.assertEqual(r_bad_tok.status_code, 401)
+
+            # Invalid payload -> 400
+            r_bad_body = self.client.post(
+                "/api/admin/create-family-student",
+                headers={"X-Admin-Token": "SUPER-SECRET-ADMIN-TOKEN"},
+                json={"guardian_name": "", "students": [{"first_name": "Bilal", "class_level": "Class 5"}]},
+            )
+            self.assertEqual(r_bad_body.status_code, 400)
+
+            # Upstream Supabase failure must NOT leak raw upstream text
+            err_resp = Mock(ok=False, status_code=500, json=lambda: {"error": "SECRET_DB_STACKTRACE_XYZ"}, text="SECRET_DB_STACKTRACE_XYZ")
+            with patch.object(app.requests, "post", return_value=err_resp):
+                r_err = self.client.post(
+                    "/api/admin/create-family-student",
+                    headers={"X-Admin-Token": "SUPER-SECRET-ADMIN-TOKEN"},
+                    json={"guardian_name": "Imran", "students": [{"first_name": "Bilal", "class_level": "Class 5"}]},
+                )
+            self.assertEqual(r_err.status_code, 502)
+            self.assertNotIn("SECRET_DB_STACKTRACE_XYZ", r_err.get_data(as_text=True))
+
+            # Valid payload succeeds with 201
+            fam_created = response([{"id": "fam-onb-1", "guardian_name": "Imran"}], status_code=201)
+            stu_created = response([{"id": "stu-onb-1", "name": "Bilal"}], status_code=201)
+            with patch.object(app.requests, "post", side_effect=[fam_created, stu_created]), \
+                 patch.object(app, "send_whatsapp", return_value=None):
+                r_ok = self.client.post(
+                    "/api/admin/create-family-student",
+                    headers={"X-Admin-Token": "SUPER-SECRET-ADMIN-TOKEN"},
+                    json={
+                        "guardian_name": "Imran",
+                        "guardian_phone": "03001234567",
+                        "fee": 3500,
+                        "students": [{"first_name": "Bilal", "class_level": "Class 5"}],
+                    },
+                )
+            self.assertEqual(r_ok.status_code, 201)
+            self.assertEqual(r_ok.get_json()["family_id"], "fam-onb-1")
+            self.assertEqual(r_ok.get_json()["student_ids"], ["stu-onb-1"])
+
+    def test_h23_h27_no_interpolated_inline_handlers_and_csp_connect_origins(self):
+        import re
+        inline_pattern = re.compile(r'on(click|change|input|submit)="[^"]*\$\{')
+        for tpl_name in ("index.html", "teacher_portal.html"):
+            tpl_text = (Path(__file__).resolve().parent / "templates" / tpl_name).read_text(encoding="utf-8")
+            matches = inline_pattern.findall(tpl_text)
+            self.assertEqual(matches, [], f"Found interpolated inline event handlers in {tpl_name}")
+
+        index_text = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("${escapeHtml(item.class_level)}", index_text)
+        self.assertIn('${escapeHtml(item.guardian_name || "N/A")}', index_text)
+        self.assertIn('${escapeHtml(item.guardian_phone || "")}', index_text)
+
+        res = self.client.get("/login")
+        csp = res.headers.get("Content-Security-Policy-Report-Only", "")
+        self.assertIn("https://cdn.tailwindcss.com", csp)
+        self.assertIn("https://cdnjs.cloudflare.com", csp)
+
 
 if __name__ == "__main__":
     unittest.main()
