@@ -485,19 +485,75 @@ def _normalize_teacher_subjects(raw):
     return out[:20]
 
 
+DEFAULT_SEED_TEACHERS = (
+    {"name": "Khadija", "phone": "03270283606", "halls": ["ALL"], "subjects": []},
+    {"name": "Abdullah", "phone": "03267648478", "halls": ["ALL"], "subjects": []},
+)
+
+
+def _build_default_seeded_teachers():
+    """Auto-seed existing logged-in teachers (Khadija, Abdullah, and any TEACHER_ACCOUNTS) once without logging anyone out."""
+    seeded = []
+    seen_names = set()
+
+    def _pw_for(name):
+        for k, v in TEACHER_ACCOUNTS.items():
+            if name.lower() in k.lower() or k.lower() in name.lower():
+                return v
+        return TEACHER_PASSWORD or generate_password()
+
+    for base in DEFAULT_SEED_TEACHERS:
+        seen_names.add(base["name"].lower())
+        seeded.append({
+            "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"pems-teacher-{base['phone']}")),
+            "name": base["name"],
+            "phone": base["phone"],
+            "password_hash": generate_password_hash(_pw_for(base["name"])),
+            "halls": list(base["halls"]),
+            "subjects": list(base["subjects"]),
+            "is_active": True,
+            "created_at": pkt_now().isoformat(),
+        })
+    # Also include any additional TEACHER_ACCOUNTS env entries not already listed
+    for acct_name, acct_pw in TEACHER_ACCOUNTS.items():
+        if any(acct_name.lower() in n or n in acct_name.lower() for n in seen_names):
+            continue
+        seen_names.add(acct_name.lower())
+        seeded.append({
+            "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"pems-teacher-{acct_name.lower()}")),
+            "name": acct_name,
+            "phone": "",
+            "password_hash": generate_password_hash(acct_pw),
+            "halls": ["ALL"],
+            "subjects": [],
+            "is_active": True,
+            "created_at": pkt_now().isoformat(),
+        })
+    return seeded
+
+
 def load_teachers():
     remote = supabase_kv_get("teachers_list")
     if isinstance(remote, list):
-        return [t for t in remote if isinstance(t, dict)]
+        clean_remote = [t for t in remote if isinstance(t, dict)]
+        if clean_remote or app.config.get("TESTING"):
+            return clean_remote
     if os.path.exists(TEACHERS_FILE):
         try:
             with open(TEACHERS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, list):
-                return [t for t in data if isinstance(t, dict)]
+                clean_local = [t for t in data if isinstance(t, dict)]
+                if clean_local or app.config.get("TESTING"):
+                    return clean_local
         except (OSError, ValueError):
             pass
-    return []
+    if app.config.get("TESTING"):
+        return []
+    seeded = _build_default_seeded_teachers()
+    if seeded:
+        save_teachers(seeded)
+    return seeded
 
 
 def save_teachers(teachers):
