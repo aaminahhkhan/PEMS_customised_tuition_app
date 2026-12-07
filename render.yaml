@@ -23,4 +23,4 @@ services:
       - key: VAPID_PRIVATE_KEY
         sync: false
       - key: VAPID_EMAIL
-        value: mailto:admin@pemsacademy.local
+        value: mailto:support@pemsacademy.org

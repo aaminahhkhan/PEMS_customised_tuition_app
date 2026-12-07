@@ -20,6 +20,12 @@
   --pems-text: #2e3244;
 }
 
+html,
+body {
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   background-color: var(--pems-cream) !important;
   color: var(--pems-text);
@@ -32,6 +38,17 @@ body:has(.mobile-frame) {
 
 .mobile-frame {
   background-color: var(--pems-cream) !important;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (max-width: 640px) {
+  [role="dialog"] > div {
+    max-height: calc(100dvh - env(safe-area-inset-top) - 1rem);
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
 }
 
 /* Warm ivory surfaces & soft sand borders */

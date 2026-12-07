@@ -13,6 +13,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 import random, logging, json
 
@@ -46,6 +47,8 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = bool(
     os.environ.get("RENDER") or os.environ.get("HTTPS_ONLY")
 )
+if os.environ.get("RENDER") or os.environ.get("HTTPS_ONLY"):
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
@@ -53,7 +56,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 TEACHER_PASSWORD = os.environ.get("TEACHER_PASSWORD", "").strip()
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
 VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
-_raw_vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@pemsacademy.local").strip()
+_raw_vapid_email = os.environ.get("VAPID_EMAIL", "mailto:support@pemsacademy.org").strip()
 if _raw_vapid_email and "@" in _raw_vapid_email and not _raw_vapid_email.startswith(("mailto:", "https://", "http://")):
     _raw_vapid_email = f"mailto:{_raw_vapid_email}"
 VAPID_EMAIL = _raw_vapid_email
@@ -171,6 +174,9 @@ def optimize_response_headers_and_compression(response):
                 _cache_invalidate("active_students_att")
     elif path != "/sw.js":
         response.headers.setdefault("Cache-Control", "private, no-cache, must-revalidate")
+
+    if request.is_secure:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
     if (
         not app.config.get("TESTING")

@@ -9,6 +9,7 @@
   <link rel="icon" type="image/png" href="/static/favicon.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <meta name="theme-color" content="#4f5470">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="PEMS Teacher">
@@ -797,25 +798,128 @@
       }).join("");
     }
 
-    // LIVE ATTENDANCE LOGIC
+    // LIVE ATTENDANCE LOGIC (with persistent offline queue so taps are never lost on flaky internet)
     const pendingTeacherStatuses = new Map();
+    const TEACHER_OFFLINE_ATT_QUEUE_KEY = "pems_teacher_offline_att_queue";
     let teacherPendingDate = "";
     let teacherSaveSeq = 0;
     let teacherLoadSeq = 0;
     let teacherLastSaveCompletedAt = 0;
     let teacherAttendanceWriteQueue = Promise.resolve();
+    let teacherFlushingOfflineQueue = false;
+
+    function _readTeacherOfflineQueue() {
+      try {
+        const raw = localStorage.getItem(TEACHER_OFFLINE_ATT_QUEUE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function _writeTeacherOfflineQueue(items) {
+      try {
+        if (!items || !items.length) {
+          localStorage.removeItem(TEACHER_OFFLINE_ATT_QUEUE_KEY);
+        } else {
+          localStorage.setItem(TEACHER_OFFLINE_ATT_QUEUE_KEY, JSON.stringify(items.slice(-50)));
+        }
+      } catch (_) {}
+      updateTeacherOfflineBannerUI();
+    }
+
+    function _enqueueTeacherOfflineWrite(selectedDate, payload) {
+      const q = _readTeacherOfflineQueue();
+      q.push({ selectedDate, payload, ts: Date.now() });
+      _writeTeacherOfflineQueue(q);
+    }
+
+    function updateTeacherOfflineBannerUI() {
+      const banner = document.getElementById("teacher-offline-banner");
+      if (!banner) return;
+      const queuedCount = _readTeacherOfflineQueue().length;
+      if (!navigator.onLine) {
+        banner.innerHTML = queuedCount > 0
+          ? `<i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — ${queuedCount} attendance update(s) saved on phone, will auto-sync when online`
+          : `<i class="fa-solid fa-wifi mr-1 opacity-70"></i> Offline — attendance taps will save on phone and sync when online`;
+        banner.classList.remove("hidden");
+      } else if (queuedCount > 0) {
+        banner.innerHTML = `<i class="fa-solid fa-rotate fa-spin mr-1"></i> Syncing ${queuedCount} saved attendance update(s)...`;
+        banner.classList.remove("hidden");
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+
+    async function flushTeacherOfflineAttendanceQueue() {
+      if (teacherFlushingOfflineQueue || !navigator.onLine) return false;
+      const q = _readTeacherOfflineQueue();
+      if (!q.length) return false;
+      teacherFlushingOfflineQueue = true;
+      updateTeacherOfflineBannerUI();
+      const remaining = [];
+      let syncedAny = false;
+      try {
+        for (let i = 0; i < q.length; i++) {
+          const item = q[i];
+          try {
+            const res = await fetch(`/api/attendance?date=${encodeURIComponent(item.selectedDate)}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify(item.payload)
+            });
+            if (res.ok) {
+              syncedAny = true;
+              teacherLastSaveCompletedAt = Date.now();
+            } else if (res.status >= 500 || res.status === 429) {
+              remaining.push(...q.slice(i));
+              break;
+            }
+          } catch (_) {
+            remaining.push(...q.slice(i));
+            break;
+          }
+        }
+      } finally {
+        teacherFlushingOfflineQueue = false;
+        _writeTeacherOfflineQueue(remaining);
+      }
+      return syncedAny;
+    }
 
     function queueTeacherAttendanceWrite(selectedDate, payload) {
       teacherAttendanceWriteQueue = teacherAttendanceWriteQueue.catch(() => {}).then(async () => {
-        const res = await fetch(`/api/attendance?date=${selectedDate}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Could not save attendance.");
-        teacherLastSaveCompletedAt = Date.now();
-        return res;
+        if (!navigator.onLine) {
+          _enqueueTeacherOfflineWrite(selectedDate, payload);
+          return { ok: true, queued: true };
+        }
+        try {
+          const res = await fetch(`/api/attendance?date=${encodeURIComponent(selectedDate)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (res.status >= 500) {
+              _enqueueTeacherOfflineWrite(selectedDate, payload);
+              return { ok: true, queued: true };
+            }
+            throw new Error(data.error || "Could not save attendance.");
+          }
+          teacherLastSaveCompletedAt = Date.now();
+          return res;
+        } catch (err) {
+          // Network failure or offline drop -> preserve in persistent queue instead of losing taps
+          if (!navigator.onLine || err instanceof TypeError) {
+            _enqueueTeacherOfflineWrite(selectedDate, payload);
+            return { ok: true, queued: true };
+          }
+          throw err;
+        }
       });
       return teacherAttendanceWriteQueue;
     }
@@ -848,9 +952,23 @@
         if (loadSeq !== teacherLoadSeq) return;
         if (isSilent && reqStartedAt < teacherLastSaveCompletedAt) return;
 
-        // Preserve any statuses currently being saved so a background poll never flips a tapped button back
+        // Preserve any statuses currently being saved or queued offline so a poll never flips a tapped button back
+        const queuedForDate = new Map();
+        _readTeacherOfflineQueue().forEach(entry => {
+          if (entry && entry.selectedDate === selectedDate && entry.payload && Array.isArray(entry.payload.records)) {
+            entry.payload.records.forEach(rec => {
+              if (rec && rec.student_id) {
+                queuedForDate.set(rec.student_id, {
+                  status: rec.status,
+                  marked_by: entry.payload.marked_by,
+                  is_draft: Boolean(entry.payload.draft)
+                });
+              }
+            });
+          }
+        });
         freshData.forEach(item => {
-          const pending = pendingTeacherStatuses.get(item.student_id);
+          const pending = pendingTeacherStatuses.get(item.student_id) || queuedForDate.get(item.student_id);
           if (pending) {
             item.status = pending.status;
             if (pending.marked_by) item.marked_by = pending.marked_by;
@@ -1131,9 +1249,13 @@
       };
 
       try {
-        await queueTeacherAttendanceWrite(selectedDate, payload);
+        const res = await queueTeacherAttendanceWrite(selectedDate, payload);
         for (const [sid, entry] of pendingTeacherStatuses.entries()) {
           if (entry.seq <= batchSeq) pendingTeacherStatuses.delete(sid);
+        }
+        if (res && res.queued) {
+          alert(`Offline — attendance for ${selectedDate} is saved on this phone and will auto-sync as soon as internet returns.`);
+          return;
         }
         await loadTeacherAttendance(true);
         alert(`Attendance saved for ${selectedDate}! Marked by: ${teacherName}`);
@@ -1313,15 +1435,31 @@
 
     // --- TEACHER PWA INSTALL ---
     if ("serviceWorker" in navigator) {
+      let teacherSwRefreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (teacherSwRefreshing) return;
+        teacherSwRefreshing = true;
+        window.location.reload();
+      });
+      navigator.serviceWorker.addEventListener("message", (event) => {
+        if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
+          if (typeof loadTeacherAttendance === "function") loadTeacherAttendance(true);
+          if (typeof loadTeacherNotifications === "function") loadTeacherNotifications();
+        }
+      });
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
     }
     (function initTeacherOfflineAndLogout() {
-      const updateBanner = () => {
-        document.getElementById("teacher-offline-banner")?.classList.toggle("hidden", navigator.onLine);
-      };
+      const updateBanner = () => updateTeacherOfflineBannerUI();
       updateBanner();
-      window.addEventListener("online", () => {
+      if (navigator.onLine) {
+        flushTeacherOfflineAttendanceQueue().then((synced) => {
+          if (synced && typeof loadTeacherAttendance === "function") loadTeacherAttendance(true);
+        }).catch(() => {});
+      }
+      window.addEventListener("online", async () => {
         updateBanner();
+        await flushTeacherOfflineAttendanceQueue().catch(() => {});
         if (typeof loadTeacherAttendance === "function") loadTeacherAttendance(true);
       });
       window.addEventListener("offline", updateBanner);

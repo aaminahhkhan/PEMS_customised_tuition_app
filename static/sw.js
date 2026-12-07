@@ -1,8 +1,8 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
-const STATIC_CACHE_NAME = "pems-static-v4";
-const PARENT_CACHE_NAME = "pems-parent-v4";
-const TEACHER_CACHE_NAME = "pems-teacher-v4";
-const ADMIN_CACHE_NAME = "pems-admin-v4";
+const STATIC_CACHE_NAME = "pems-static-v5";
+const PARENT_CACHE_NAME = "pems-parent-v5";
+const TEACHER_CACHE_NAME = "pems-teacher-v5";
+const ADMIN_CACHE_NAME = "pems-admin-v5";
 const ALL_ACTIVE_CACHES = new Set([
   STATIC_CACHE_NAME,
   PARENT_CACHE_NAME,
@@ -14,6 +14,8 @@ const REQUIRED_PRECACHE_URLS = [
   "/static/pems-theme.css",
   "/static/icon-192.png",
   "/static/icon-512.png",
+  "/static/icon-192-maskable.png",
+  "/static/icon-512-maskable.png",
   "/static/apple-touch-icon.png",
   "/static/favicon.png",
   "/static/manifest.json",
@@ -59,18 +61,20 @@ function buildOfflineFallbackResponse(pathname) {
 </body>
 </html>`;
   return new Response(html, {
-    status: 503,
-    statusText: "Offline",
-    headers: { "Content-Type": "text/html; charset=utf-8" }
+    status: 200,
+    statusText: "OK",
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Offline-Fallback": "1"
+    }
   });
 }
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    Promise.all([
-      caches.open(STATIC_CACHE_NAME).then((cache) => cache.addAll(REQUIRED_PRECACHE_URLS)),
-      caches.open(PARENT_CACHE_NAME).then((cache) => cache.add("/parent")).catch(() => {}),
-    ]).then(() => self.skipWaiting())
+    caches.open(STATIC_CACHE_NAME)
+      .then((cache) => cache.addAll(REQUIRED_PRECACHE_URLS))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -122,17 +126,22 @@ self.addEventListener("fetch", (event) => {
 
   // 1. Static assets & CDN libraries: Stale-While-Revalidate (instant from cache, refreshed in background)
   if (isStaticAsset(url)) {
+    const isSameOrigin = url.origin === self.location.origin;
     event.respondWith(
       caches.open(STATIC_CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);
-        const networkPromise = fetch(request)
+        const networkPromise = fetch(request, isSameOrigin ? { cache: "no-cache" } : undefined)
           .then((response) => {
-            if (response && (response.ok || response.type === "opaque")) {
+            const cacheable = isSameOrigin
+              ? Boolean(response && response.ok)
+              : Boolean(response && (response.ok || response.type === "opaque"));
+            if (cacheable) {
               cache.put(request, response.clone()).catch(() => {});
             }
             return response;
           })
           .catch(() => null);
+        event.waitUntil(networkPromise);
         return cached || (await networkPromise) || new Response("Offline", { status: 503 });
       })
     );
@@ -203,6 +212,9 @@ self.addEventListener("notificationclick", (event) => {
         try {
           const clientUrl = new URL(client.url);
           if (clientUrl.origin === targetUrl.origin && clientUrl.pathname === targetUrl.pathname && "focus" in client) {
+            try {
+              client.postMessage({ type: "PUSH_NOTIFICATION_CLICK", url: targetUrl.href });
+            } catch (_) {}
             return client.focus();
           }
         } catch (_) {}
@@ -211,5 +223,18 @@ self.addEventListener("notificationclick", (event) => {
         return self.clients.openWindow(targetUrl.href);
       }
     })
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const appKey = event.oldSubscription && event.oldSubscription.options
+    ? event.oldSubscription.options.applicationServerKey
+    : null;
+  if (!appKey) return;
+  event.waitUntil(
+    self.registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: appKey,
+    }).catch(() => {})
   );
 });

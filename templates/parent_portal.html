@@ -934,6 +934,20 @@
       window.addEventListener("offline", updateOnlineBanner);
 
       if ("serviceWorker" in navigator) {
+        let parentSwRefreshing = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (parentSwRefreshing) return;
+          parentSwRefreshing = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.addEventListener("message", (event) => {
+          if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
+            if (currentFamilyData || localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1") {
+              refreshParentSession(true);
+              loadParentNotifications();
+            }
+          }
+        });
         navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
       }
       try {
@@ -1181,7 +1195,7 @@
         btnEl?.classList.remove("hidden");
         banner.classList.remove("hidden");
         modalEnableBar?.classList.remove("hidden");
-        if (nudge && !pushNudgeShownThisLoad && _canAutoShowPushNudge()) {
+        if (nudge && !pushNudgeShownThisLoad) {
           pushNudgeShownThisLoad = true;
           const mTitle = document.getElementById("push-nudge-title");
           const mBody = document.getElementById("push-nudge-body");
@@ -1196,7 +1210,7 @@
         return;
       }
 
-      // Notification.permission === "denied" — keep inline instructions banner visible without blocking modal nag on every open
+      // Notification.permission === "denied" — keep showing popup on every app open until notifications are allowed
       const deniedSteps = env.isIOS
         ? "Notifications blocked hain. <b>iPhone Settings → Notifications → PEMS → Allow Notifications</b> ON karein, phir app dubara kholein."
         : "Notifications blocked hain. Chrome mein upar <b>lock/tune icon → Permissions → Notifications → Allow</b> karein (ya Phone Settings → Apps → PEMS / Chrome → Notifications → Allow).";
@@ -1206,6 +1220,18 @@
       btnEl?.classList.add("hidden");
       banner.classList.remove("hidden");
       modalEnableBar?.classList.add("hidden");
+      if (nudge && !pushNudgeShownThisLoad) {
+        pushNudgeShownThisLoad = true;
+        const mTitle = document.getElementById("push-nudge-title");
+        const mBody = document.getElementById("push-nudge-body");
+        const mAllowBtn = document.getElementById("push-nudge-allow-btn");
+        if (mTitle) mTitle.textContent = "Notifications Blocked";
+        if (mBody) mBody.innerHTML = deniedSteps;
+        mAllowBtn?.classList.add("hidden");
+        setTimeout(() => {
+          if (Notification.permission === "denied") nudge.classList.remove("hidden");
+        }, 500);
+      }
     }
 
     async function syncParentPushSubscription(knownPublicKey = null) {
@@ -1747,13 +1773,8 @@
       document.getElementById("kid-student-class").innerText = student.class_level;
       document.getElementById("kid-student-subjects").innerText = student.subjects_mode === 'ALL' ? (currentLang === 'ur' ? 'Tamam Mazameen (All Subjects)' : 'All Subjects') : (student.selected_subjects || []).join(', ');
 
-      // Load scores and notices
-      try {
-        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, { credentials: "same-origin" });
-        if (!res.ok) return;
-        const data = await res.json();
-
-        // Scores
+      // Render cached scores/notices immediately so Kid Mode works offline too
+      const renderKidPayload = (data) => {
         const scoresList = document.getElementById("kid-scores-list");
         if (!data.scores || data.scores.length === 0) {
           scoresList.innerHTML = `<p class="text-xs text-slate-400">${currentLang === 'ur' ? 'Koi test result nahi hai.' : 'No quizzes graded yet.'}</p>`;
@@ -1769,7 +1790,6 @@
           `).join("");
         }
 
-        // Notices
         const noticesList = document.getElementById("kid-notices-list");
         if (!data.announcements || data.announcements.length === 0) {
           noticesList.innerHTML = `<p class="text-xs text-slate-400">No notices for your class.</p>`;
@@ -1781,6 +1801,21 @@
             </div>
           `).join("");
         }
+      };
+
+      const kidCacheKey = `pems_child_cache_${student.id}`;
+      try {
+        const cachedRaw = localStorage.getItem(kidCacheKey);
+        if (cachedRaw) renderKidPayload(JSON.parse(cachedRaw));
+      } catch (_) {}
+
+      // Load fresh scores and notices
+      try {
+        const res = await fetch(`/api/student/${encodeURIComponent(student.id)}/details`, { credentials: "same-origin" });
+        if (!res.ok) return;
+        const data = await res.json();
+        try { localStorage.setItem(kidCacheKey, JSON.stringify(data)); } catch (_) {}
+        renderKidPayload(data);
       } catch (err) { console.error("Error loading kid mode details", err); }
     }
 

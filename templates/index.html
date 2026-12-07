@@ -7,8 +7,9 @@
   <!-- Admin PWA Support -->
   <link rel="manifest" href="/static/manifest-admin.json">
   <link rel="icon" type="image/png" href="/static/favicon.png">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
   <meta name="theme-color" content="#4f5470">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="PEMS Admin">
@@ -4910,6 +4911,12 @@
     loadDynamicClasses();
 
     if ("serviceWorker" in navigator) {
+      let adminSwRefreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (adminSwRefreshing) return;
+        adminSwRefreshing = true;
+        window.location.reload();
+      });
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
     }
     (function initAdminOfflineAndLogout() {
