@@ -1407,7 +1407,7 @@
       document.getElementById("disp-jazzcash-title").innerText = settings.jazzcash_title || "PEMS ACADEMY";
       document.getElementById("disp-easypaisa-num").innerText = settings.easypaisa_number || "03451234567";
       document.getElementById("disp-easypaisa-title").innerText = settings.easypaisa_title || "PEMS ACADEMY";
-      populateParentPaymentMethods(settings);
+      try { populateParentPaymentMethods(settings); } catch (e) { console.warn("Payment methods render skipped", e); }
 
       renderSiblingTabs(Boolean(opts.isRefresh));
       renderParentNotices();
@@ -1424,7 +1424,7 @@
       }
       const prevId = sel.selectedOptions?.[0]?.dataset?.id || "";
       sel.innerHTML = onlineMethods.map(m =>
-        `<option value="${escapeParentHtml(m.code || 'JAZZCASH')}" data-id="${escapeParentHtml(m.id || '')}" data-title="${escapeParentHtml(m.account_title || '')}" data-number="${escapeParentHtml(m.account_number || '')}" data-fee="${Number(m.extra_fee) || 0}">${escapeParentHtml(m.label || m.code)}</option>`
+        `<option value="${escapeHtml(m.code || 'JAZZCASH')}" data-id="${escapeHtml(m.id || '')}" data-title="${escapeHtml(m.account_title || '')}" data-number="${escapeHtml(m.account_number || '')}" data-fee="${Number(m.extra_fee) || 0}">${escapeHtml(m.label || m.code)}</option>`
       ).join("");
       if (prevId) {
         const match = Array.from(sel.options).find(o => o.dataset.id === prevId);
