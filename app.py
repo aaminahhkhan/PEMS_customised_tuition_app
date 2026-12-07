@@ -203,6 +203,8 @@ def _migrate_password_record(table, record, password=None):
     record_id = record.get("id")
     if not record_id:
         return False
+    if record.get("password_hash") and record.get("password_encrypted") and not record.get("password"):
+        return True
     fernet = _password_fernet()
     if not fernet or not _password_storage_schema_can_be_tried(table):
         return False
@@ -218,8 +220,6 @@ def _migrate_password_record(table, record, password=None):
         "password_hash": record.get("password_hash") or generate_password_hash(clear_password.upper()),
         "password_encrypted": encrypted,
     }
-    if record.get("password_hash") and record.get("password_encrypted") and not record.get("password"):
-        return True
 
     response = _sb_patch(
         f"{SUPABASE_URL}/rest/v1/{table}",
@@ -240,6 +240,50 @@ def _migrate_password_record(table, record, password=None):
     else:
         logging.warning("Could not migrate a password record in %s (HTTP %s).", table, getattr(response, "status_code", "unknown"))
     return False
+
+
+_password_migration_lock = threading.Lock()
+_password_migration_running = False
+
+
+def _needs_password_migration(record):
+    if not isinstance(record, dict) or not record.get("id"):
+        return False
+    has_material = bool(record.get("password") or record.get("password_encrypted"))
+    missing_target = bool(record.get("password") or not (record.get("password_hash") and record.get("password_encrypted")))
+    return has_material and missing_target
+
+
+def _start_background_password_migration(items):
+    global _password_migration_running
+    if not items or app.config.get("TESTING") or not _password_fernet():
+        return False
+    with _password_migration_lock:
+        if _password_migration_running:
+            return False
+        _password_migration_running = True
+
+    def _run():
+        global _password_migration_running
+        try:
+            for table, row in items:
+                if _password_schema_state.get(table, {}).get("available") is False:
+                    continue
+                try:
+                    _migrate_password_record(table, row)
+                except Exception:
+                    logging.warning("Background password migration error for %s.", table)
+        finally:
+            with _password_migration_lock:
+                _password_migration_running = False
+
+    try:
+        threading.Thread(target=_run, daemon=True, name="password-migration").start()
+    except Exception:
+        with _password_migration_lock:
+            _password_migration_running = False
+        return False
+    return True
 
 
 def _admin_password_view(record):
@@ -2098,10 +2142,23 @@ def handle_families():
             if fid:
                 push_counts[fid] = push_counts.get(fid, 0) + 1
         activity = load_parent_activity()
+        pending_migrations = []
         for fam in families:
-            _migrate_password_record("families", fam)
+            if _needs_password_migration(fam):
+                pending_migrations.append(("families", {
+                    "id": fam.get("id"),
+                    "password": fam.get("password"),
+                    "password_hash": fam.get("password_hash"),
+                    "password_encrypted": fam.get("password_encrypted"),
+                }))
             for student in fam.get("students", []):
-                _migrate_password_record("students", student)
+                if _needs_password_migration(student):
+                    pending_migrations.append(("students", {
+                        "id": student.get("id"),
+                        "password": student.get("password"),
+                        "password_hash": student.get("password_hash"),
+                        "password_encrypted": student.get("password_encrypted"),
+                    }))
             _admin_password_view(fam)
             fid = fam.get("id")
             p_count = push_counts.get(fid, 0)
@@ -2111,6 +2168,8 @@ def handle_families():
             fam["last_login_at"] = act.get("last_login_at")
             fam["login_count"] = int(act.get("login_count") or 0)
             fam["has_logged_in"] = bool(act.get("last_login_at")) or p_count > 0
+        if pending_migrations:
+            _start_background_password_migration(pending_migrations)
         return jsonify(families)
     return jsonify({"error": "Could not load families."}), 502
 # ----------------- ADMIN ENDPOINT -----------------

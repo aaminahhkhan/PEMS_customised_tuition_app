@@ -2284,6 +2284,37 @@ class AcademyApiTests(unittest.TestCase):
         self.assertIn("https://cdn.tailwindcss.com", csp)
         self.assertIn("https://cdnjs.cloudflare.com", csp)
 
+    def test_get_families_does_not_block_on_sync_password_migration(self):
+        key = app.Fernet.generate_key().decode("ascii")
+        legacy_student = {"id": "stu-bg-1", "name": "Sara", "password": "K7M4-P9X2", "is_active": True}
+        legacy_family = {
+            "id": "fam-bg-1",
+            "guardian_name": "Tariq",
+            "guardian_phone": "03009998877",
+            "password": "K7M4-P9X2",
+            "custom_monthly_fee": 3000,
+            "students": [legacy_student],
+        }
+        queued = []
+
+        def fake_start(items):
+            queued.extend(items)
+            return True
+
+        with patch.object(app, "PASSWORD_ENC_KEY", key), \
+             patch.object(app, "load_push_subscriptions", return_value=[]), \
+             patch.object(app, "load_parent_activity", return_value={}), \
+             patch.object(app.requests, "get", return_value=response([legacy_family])), \
+             patch.object(app, "_migrate_password_record", side_effect=AssertionError("GET /api/families must not migrate synchronously")), \
+             patch.object(app, "_start_background_password_migration", side_effect=fake_start):
+            res = self.client.get("/api/families")
+
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["password"], "K7M4-P9X2")
+        self.assertEqual([(tbl, row["id"]) for tbl, row in queued], [("families", "fam-bg-1"), ("students", "stu-bg-1")])
+
 
 if __name__ == "__main__":
     unittest.main()
