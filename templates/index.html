@@ -3047,7 +3047,7 @@
       }
     }
 
-    // Family Details Slide-Over Drawer (Full Inline CRUD — no separate popups!)
+    // Family Details Slide-Over Drawer (Compact SaaS Inline CRUD)
     function openFamilyDetailsDrawer(familyId) {
       const fam = currentFamiliesList.find(f => f.id === familyId);
       if (!fam) return;
@@ -3056,87 +3056,80 @@
       const familyFee = currentFeesList.find(fee => fee.family_id === familyId);
       const hallsList = currentHallsList.length ? currentHallsList : ["Hall 1", "Hall 2"];
       document.getElementById("drawer-family-name").innerText = fam.guardian_name || "Family Details";
-      document.getElementById("drawer-family-count").innerText = `${kids.length} ${kids.length === 1 ? "student" : "students"} enrolled · Rs. ${Number(fam.custom_monthly_fee) || 0}`;
+      document.getElementById("drawer-family-count").innerText = `${fam.guardian_phone || "No phone"} · ${kids.length} ${kids.length === 1 ? "student" : "students"} · Rs. ${Number(fam.custom_monthly_fee) || 0}`;
       document.getElementById("family-detail-content").innerHTML = `
-        <div class="space-y-5">
-          <!-- Status & Quick WhatsApp Share -->
-          <div class="space-y-2.5">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${fam.has_logged_in ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}">${fam.has_logged_in ? "✓ Portal Active" : "Not Logged In Yet"}</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${fam.push_subscribed ? "bg-indigo-100 text-indigo-800" : "bg-slate-100 text-slate-600"}">${fam.push_subscribed ? `🔔 Push ON (${fam.push_devices})` : "🔕 Push OFF"}</span>
-            </div>
+        <div class="space-y-4">
+          <!-- Compact Quick Actions Bar -->
+          <div class="flex flex-wrap items-center gap-1.5">
             ${parsePhoneNumbers(fam.guardian_phone).length ? `
-              <div class="flex flex-wrap gap-2">
-                ${parsePhoneNumbers(fam.guardian_phone).map((ph, idx, arr) => `
-                  <a href="${buildFamilyLoginWhatsAppUrl(fam, ph)}" target="_blank" rel="noopener" class="flex-1 min-w-[140px] py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl inline-flex items-center justify-center gap-1.5 shadow-sm transition">
-                    <i class="fa-brands fa-whatsapp text-sm"></i>
-                    <span>${arr.length > 1 ? `WhatsApp #${idx + 1} (${escapeHtml(ph)})` : "Send Login on WhatsApp"}</span>
-                  </a>
-                `).join("")}
-                <button type="button" onclick="copyFamilyLoginMessage('${fam.id}')" class="py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition">
-                  <i class="fa-regular fa-copy"></i>
-                  <span>Copy</span>
-                </button>
-              </div>
+              ${parsePhoneNumbers(fam.guardian_phone).map((ph, idx, arr) => `
+                <a href="${buildFamilyLoginWhatsAppUrl(fam, ph)}" target="_blank" rel="noopener" class="flex-1 min-w-[130px] py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 shadow-sm transition">
+                  <i class="fa-brands fa-whatsapp"></i>
+                  <span>${arr.length > 1 ? `WhatsApp #${idx + 1}` : "Send Login"}</span>
+                </a>
+              `).join("")}
+              <button type="button" onclick="copyFamilyLoginMessage('${fam.id}')" class="py-1.5 px-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg inline-flex items-center gap-1 transition" title="Copy login message">
+                <i class="fa-regular fa-copy"></i><span>Copy</span>
+              </button>
             ` : ""}
+            <span class="px-2 py-1 rounded-lg text-[10px] font-bold ${fam.has_logged_in ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}">${fam.has_logged_in ? "✓ Active" : "Not Logged In"}</span>
+            <span class="px-2 py-1 rounded-lg text-[10px] font-bold ${fam.push_subscribed ? "bg-indigo-50 text-indigo-700 border border-indigo-200" : "bg-slate-100 text-slate-400"}">${fam.push_subscribed ? "🔔 Push" : "🔕"}</span>
           </div>
 
-          <!-- Inline Edit Family Profile & Billing -->
-          <form onsubmit="saveDrawerFamily(event, '${fam.id}')" class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Edit Family Profile &amp; Billing</h4>
-              <span id="drawer-fam-save-status" class="hidden text-[11px] font-bold text-emerald-700">✓ Saved!</span>
+          <!-- Compact Inline Family Profile & Billing -->
+          <form onsubmit="saveDrawerFamily(event, '${fam.id}')" class="bg-slate-50/90 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Family Profile &amp; Billing</h4>
+              <span id="drawer-fam-save-status" class="hidden text-[11px] font-bold text-emerald-700">✓ Saved</span>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Guardian Name</label>
+                <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Guardian Name</label>
                 <input type="text" id="dfam-name" required value="${escapeHtml(fam.guardian_name || "")}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500">
               </div>
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Phone / WhatsApp</label>
+                <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Phone / WhatsApp</label>
                 <input type="text" id="dfam-phone" required value="${escapeHtml(fam.guardian_phone || "")}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500">
               </div>
-              <div class="sm:col-span-2">
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Address</label>
-                <input type="text" id="dfam-address" value="${escapeHtml(fam.address || "")}" placeholder="Optional address" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500">
-              </div>
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Monthly Fee (Rs.)</label>
+                <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Monthly Fee (Rs.)</label>
                 <input type="number" id="dfam-fee" min="0" step="1" required value="${Number(fam.custom_monthly_fee) || 0}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-indigo-700 outline-none focus:ring-2 focus:ring-blue-500">
               </div>
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Due Day (1–31)</label>
+                <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Due Day (1–31)</label>
                 <input type="number" id="dfam-due" min="1" max="31" required value="${Number(fam.custom_due_day) || 5}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500">
               </div>
-              <div class="sm:col-span-2">
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Parent Portal Password</label>
-                <div class="flex gap-1.5">
-                  <input type="text" id="dfam-password" value="${escapeHtml(fam.password || "")}" class="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-blue-500">
-                  <button type="button" onclick="generateDrawerFamilyPassword()" class="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold rounded-lg shrink-0"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Generate</button>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Parent Portal Password</label>
+              <div class="flex gap-1.5">
+                <input type="text" id="dfam-password" value="${escapeHtml(fam.password || "")}" class="flex-1 min-w-0 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-blue-500">
+                <button type="button" onclick="generateDrawerFamilyPassword()" class="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold rounded-lg shrink-0" title="Generate unique password"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+                <button type="submit" id="dfam-save-btn" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm shrink-0 transition">Save</button>
+              </div>
+            </div>
+            <details class="pt-1">
+              <summary class="text-[10px] font-bold text-slate-400 hover:text-slate-600 cursor-pointer select-none">More (Address &amp; Parent PIN)</summary>
+              <div class="grid grid-cols-3 gap-2 mt-2">
+                <div class="col-span-2">
+                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Address</label>
+                  <input type="text" id="dfam-address" value="${escapeHtml(fam.address || "")}" placeholder="Optional" class="w-full border border-slate-300 rounded-lg px-2 py-1 text-xs outline-none">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Parent PIN</label>
+                  <input type="text" id="dfam-pin" value="${escapeHtml(fam.parent_pin || "1234")}" class="w-full border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono outline-none">
                 </div>
               </div>
-              <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Parent PIN</label>
-                <input type="text" id="dfam-pin" value="${escapeHtml(fam.parent_pin || "1234")}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none focus:ring-2 focus:ring-blue-500">
-              </div>
-              <div class="flex items-end">
-                <button type="submit" id="dfam-save-btn" class="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm transition">
-                  <i class="fa-solid fa-floppy-disk mr-1"></i>Save Family
-                </button>
-              </div>
-            </div>
+            </details>
           </form>
 
-          ${!studentInvoiceSchemaReady ? `<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">Individual payment ticks require the Supabase student-invoice migration. Family payment marking remains available.</p>` : ""}
-          ${familyFee && familyFee.billing_mode !== "STUDENT" ? `<p class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">This family uses one shared fee invoice because individual student fees do not currently add up to the family fee. Mark payment in the Fee Ledger.</p>` : ""}
-
-          <!-- Inline Siblings & Students CRUD -->
-          <div>
-            <div class="flex justify-between items-center mb-2.5">
-              <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Siblings &amp; Students (${kids.length})</h4>
-              <button type="button" onclick="openAddSiblingModal('${fam.id}')" class="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition"><i class="fa-solid fa-plus mr-1"></i>Add Sibling</button>
+          <!-- Compact Inline Siblings & Students -->
+          <div class="space-y-2">
+            <div class="flex justify-between items-center">
+              <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Students (${kids.length})</h4>
+              <button type="button" onclick="openAddSiblingModal('${fam.id}')" class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold rounded-lg transition"><i class="fa-solid fa-plus mr-1"></i>Add Sibling</button>
             </div>
-            <div class="space-y-2.5">
+            <div class="space-y-2">
               ${kids.length ? kids.map(k => {
                 const payment = (familyFee?.student_payments || []).find(item => item.student_id === k.id);
                 const clsOpts = Array.from(new Set([...currentClassesList, k.class_level].filter(Boolean)))
@@ -3144,54 +3137,44 @@
                 const hallOpts = Array.from(new Set([...hallsList, k.hall_name || "Hall 1"].filter(Boolean)))
                   .map(h => `<option value="${escapeHtml(h)}" ${h === (k.hall_name || "Hall 1") ? "selected" : ""}>${escapeHtml(h)}</option>`).join("");
                 return `
-                <div class="border ${k.is_active === false ? "border-rose-200 bg-rose-50/30" : "border-slate-200 bg-white"} rounded-xl p-3 space-y-2">
+                <div class="border ${k.is_active === false ? "border-rose-200 bg-rose-50/30" : "border-slate-200 bg-white"} rounded-xl p-2.5 space-y-2">
                   <div class="flex items-center gap-1.5">
-                    <input type="text" id="dst-name-${k.id}" value="${escapeHtml(k.name)}" class="flex-1 min-w-0 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500">
-                    <button type="button" id="dst-save-btn-${k.id}" onclick="saveDrawerStudent('${k.id}', '${fam.id}')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shrink-0 transition">Save</button>
-                    <button type="button" onclick="deleteStudent('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${fam.id}')" title="Permanently Delete Student" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-lg shrink-0"><i class="fa-solid fa-trash"></i></button>
+                    <input type="text" id="dst-name-${k.id}" value="${escapeHtml(k.name)}" class="flex-1 min-w-0 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500">
+                    <button type="button" id="dst-save-btn-${k.id}" onclick="saveDrawerStudent('${k.id}', '${fam.id}')" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shrink-0 transition">Save</button>
+                    <button type="button" onclick="deleteStudent('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${fam.id}')" title="Delete Student" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] rounded-lg shrink-0"><i class="fa-solid fa-trash"></i></button>
                   </div>
                   <div class="grid grid-cols-2 gap-1.5">
                     <select id="dst-cls-${k.id}" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none">${clsOpts}</select>
                     <select id="dst-hall-${k.id}" class="border border-indigo-200 bg-indigo-50 text-indigo-900 rounded-lg px-2 py-1 text-[11px] font-bold outline-none">${hallOpts}</select>
-                    <input type="text" id="dst-school-${k.id}" value="${escapeHtml(k.school_name || "")}" placeholder="School name" class="border border-slate-200 rounded-lg px-2 py-1 text-[11px] outline-none">
-                    <div class="flex items-center gap-1 border border-slate-200 rounded-lg px-2 py-1 bg-white">
-                      <span class="text-[10px] font-bold text-slate-400">Rs.</span>
-                      <input type="number" id="dst-fee-${k.id}" min="0" step="1" value="${Number(k.custom_monthly_fee) || 0}" class="w-full text-[11px] font-bold outline-none" title="Individual Monthly Fee">
-                    </div>
                   </div>
                   ${studentInvoiceSchemaReady && familyFee?.billing_mode === "STUDENT" && k.is_active !== false ? `
-                    <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 border border-slate-100">
-                      <span class="text-[11px] font-semibold text-slate-700">This month: Rs. ${Number(k.custom_monthly_fee) || 0} · ${escapeHtml((payment?.status || "PENDING").replace(/_/g, " "))}</span>
-                      <div class="flex items-center gap-2">
-                        <select id="fee-student-method-${k.id}" aria-label="Payment method for ${escapeHtml(k.name)}" class="border border-slate-200 rounded px-1.5 py-1 text-[10px]">
+                    <div class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1.5 border border-slate-100">
+                      <span class="text-[11px] font-semibold text-slate-700">Rs. ${Number(k.custom_monthly_fee) || 0} · ${escapeHtml((payment?.status || "PENDING").replace(/_/g, " "))}</span>
+                      <div class="flex items-center gap-1.5">
+                        <select id="fee-student-method-${k.id}" class="border border-slate-200 rounded px-1 py-0.5 text-[10px]">
                           <option value="CASH" ${payment?.payment_method === "CASH" ? "selected" : ""}>Cash</option><option value="JAZZCASH" ${payment?.payment_method === "JAZZCASH" ? "selected" : ""}>JazzCash</option><option value="EASYPAISA" ${payment?.payment_method === "EASYPAISA" ? "selected" : ""}>EasyPaisa</option>
                         </select>
-                        <label class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
-                          <input type="checkbox" ${payment?.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${fam.id}', '${k.id}', this, 'fee-student-method-${k.id}')" class="w-4 h-4 accent-emerald-600">
-                          Paid
+                        <label class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 cursor-pointer">
+                          <input type="checkbox" ${payment?.status === "PAID" ? "checked" : ""} onchange="toggleFeePaid('${fam.id}', '${k.id}', this, 'fee-student-method-${k.id}')" class="w-3.5 h-3.5 accent-emerald-600"> Paid
                         </label>
                       </div>
                     </div>` : ""}
-                  <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100 text-[11px]">
-                    <span class="${k.is_active === false ? "text-rose-600" : "text-emerald-700"} font-bold">${k.is_active === false ? "Archived" : "Active"}${k.subjects_mode === "SPECIFIC" ? ` · ${(k.selected_subjects || []).map(escapeHtml).join(", ")}` : ""}</span>
-                    <div class="flex flex-wrap gap-1">
-                      <button type="button" onclick="openAdminStudentCalendar('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${escapeHtml(k.class_level || "")}', '${escapeHtml(k.hall_name || "Hall 1")}')" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg"><i class="fa-regular fa-calendar-check mr-1"></i>Attendance</button>
-                      <button type="button" onclick="openEditStudentModal('${k.id}')" class="px-2 py-1 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 font-bold rounded-lg">Subjects</button>
-                      <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="px-2 py-1 ${k.is_active === false ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"} font-bold rounded-lg">${k.is_active === false ? "Reactivate" : "Archive"}</button>
+                  <div class="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+                    <div class="flex items-center gap-2.5">
+                      <button type="button" onclick="openAdminStudentCalendar('${k.id}', '${escapeHtml(k.name).replace(/'/g, "\\'")}', '${escapeHtml(k.class_level || "")}', '${escapeHtml(k.hall_name || "Hall 1")}')" class="font-semibold text-emerald-700 hover:underline"><i class="fa-regular fa-calendar-check mr-0.5"></i>Attendance</button>
+                      <button type="button" onclick="openEditStudentModal('${k.id}')" class="font-semibold text-slate-500 hover:text-blue-700 hover:underline">More</button>
                     </div>
+                    <button type="button" onclick="setStudentActive('${k.id}', ${k.is_active === false})" class="font-semibold ${k.is_active === false ? "text-emerald-700" : "text-amber-700"} hover:underline">${k.is_active === false ? "Reactivate" : "Archive"}</button>
                   </div>
                 </div>`;
-              }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg text-center">No students linked yet. Click <b>+ Add Sibling</b> above.</p>'}
+              }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg text-center">No students linked yet.</p>'}
             </div>
           </div>
 
-          <!-- Danger Zone -->
-          <div class="pt-3 border-t border-rose-100 flex items-center justify-between gap-2">
-            <div>
-              <p class="text-[11px] font-extrabold text-rose-700">Danger Zone</p>
-              <p class="text-[10px] text-slate-400">Deletes this family &amp; all linked students permanently.</p>
-            </div>
-            <button type="button" onclick="deleteFamily('${fam.id}', '${escapeHtml(fam.guardian_name).replace(/'/g, "\\'")}')" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 text-xs font-bold rounded-xl transition shrink-0">
+          <!-- Subtle Danger Zone -->
+          <div class="pt-3 border-t border-slate-200 flex items-center justify-between">
+            <span class="text-[11px] text-slate-400">Delete family &amp; all linked students</span>
+            <button type="button" onclick="deleteFamily('${fam.id}', '${escapeHtml(fam.guardian_name).replace(/'/g, "\\'")}')" class="px-2.5 py-1 text-rose-600 hover:bg-rose-50 border border-rose-200 text-[11px] font-bold rounded-lg transition">
               <i class="fa-solid fa-trash mr-1"></i>Delete Family
             </button>
           </div>
@@ -3250,9 +3233,7 @@
       const payload = {
         name: document.getElementById(`dst-name-${studentId}`)?.value?.trim(),
         class_level: document.getElementById(`dst-cls-${studentId}`)?.value,
-        hall_name: document.getElementById(`dst-hall-${studentId}`)?.value,
-        school_name: document.getElementById(`dst-school-${studentId}`)?.value?.trim() || "",
-        custom_monthly_fee: Number(document.getElementById(`dst-fee-${studentId}`)?.value || 0)
+        hall_name: document.getElementById(`dst-hall-${studentId}`)?.value
       };
       if (!payload.name) {
         if (btn) { btn.disabled = false; btn.innerText = "Save"; }
