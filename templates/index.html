@@ -1931,34 +1931,34 @@
         ).join("");
         return `
           <div onclick="openFamilyDetailsDrawer('${fam.id}')" class="w-full bg-white hover:bg-slate-50/70 border border-slate-200 hover:border-indigo-300 rounded-xl px-3.5 sm:px-4 py-3 space-y-2.5 shadow-sm cursor-pointer transition">
-            <div class="flex flex-col md:flex-row md:items-center gap-2.5 md:gap-3">
-              <div class="flex items-center gap-3 min-w-0 md:flex-1">
-                <div class="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">${escapeHtml((fam.guardian_name || "F").charAt(0).toUpperCase())}</div>
+            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+              <div class="flex items-start gap-3 min-w-[220px] flex-1">
+                <div class="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold mt-0.5">${escapeHtml((fam.guardian_name || "F").charAt(0).toUpperCase())}</div>
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <h3 class="text-sm font-bold text-slate-900 break-words leading-snug">${escapeHtml(fam.guardian_name)}</h3>
-                    <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]" title="Parent Portal Password">🔑 ${escapeHtml(fam.password || "—")}</span>
+                    <h3 class="text-sm font-bold text-slate-900 leading-snug">${escapeHtml(fam.guardian_name)}</h3>
+                    <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] whitespace-nowrap" title="Parent Portal Password">🔑 ${escapeHtml(fam.password || "—")}</span>
                   </div>
-                  <p class="text-xs text-slate-500 break-all">${escapeHtml(fam.guardian_phone || "No phone")}</p>
-                  <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                  <p class="text-xs text-slate-500 mt-0.5 whitespace-nowrap">${escapeHtml(fam.guardian_phone || "No phone")}</p>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
                     ${fam.has_logged_in
-                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="${fam.last_login_at ? 'Last login: ' + new Date(fam.last_login_at).toLocaleString() : 'Logged in'}">✓ Logged in</span>`
-                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500">Not logged in</span>`}
+                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" title="${fam.last_login_at ? 'Last login: ' + new Date(fam.last_login_at).toLocaleString() : 'Logged in'}">✓ Logged in</span>`
+                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 whitespace-nowrap">Not logged in</span>`}
                     ${fam.push_subscribed
-                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">🔔 Subscribed (${fam.push_devices})</span>`
-                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-400">🔕 No push</span>`}
+                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">🔔 Subscribed (${fam.push_devices})</span>`
+                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-400 whitespace-nowrap">🔕 No push</span>`}
                   </div>
                 </div>
               </div>
-              <div class="flex flex-wrap items-center justify-between md:justify-end gap-2 pt-1.5 md:pt-0 border-t border-slate-100 md:border-t-0" onclick="event.stopPropagation()">
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0" onclick="event.stopPropagation()">
+                <div class="flex items-center gap-2.5 text-xs whitespace-nowrap">
                   <span class="text-slate-600"><b>${kids.length}</b> ${kids.length === 1 ? "student" : "students"}</span>
                   <span class="font-bold text-indigo-700">Rs. ${Number(fam.custom_monthly_fee) || 0}</span>
                   <span class="font-semibold text-amber-700">Due ${formatOrdinalDay(fam.custom_due_day || 5)}</span>
                 </div>
-                <div class="flex gap-1.5 sm:gap-2">
-                  ${fam.guardian_phone ? `<a href="${buildFamilyLoginWhatsAppUrl(fam)}" target="_blank" rel="noopener" title="Send Parent Portal Login on WhatsApp" class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span class="hidden sm:inline">Send Login</span></a>` : ""}
-                  <button type="button" onclick="openFamilyDetailsDrawer('${fam.id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-xs font-bold rounded-lg inline-flex items-center gap-1">Manage <i class="fa-solid fa-chevron-right text-[9px]"></i></button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${fam.guardian_phone ? `<a href="${buildFamilyLoginWhatsAppUrl(fam)}" target="_blank" rel="noopener" title="Send Parent Portal Login on WhatsApp" class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1 whitespace-nowrap"><i class="fa-brands fa-whatsapp"></i><span class="hidden sm:inline">Send Login</span></a>` : ""}
+                  <button type="button" onclick="openFamilyDetailsDrawer('${fam.id}')" class="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-xs font-bold rounded-lg inline-flex items-center gap-1 whitespace-nowrap">Manage <i class="fa-solid fa-chevron-right text-[9px]"></i></button>
                 </div>
               </div>
             </div>
