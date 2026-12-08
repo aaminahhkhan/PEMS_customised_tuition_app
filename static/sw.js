@@ -1,5 +1,5 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
-const STATIC_ASSET_VERSION = "20261207-1";
+const STATIC_ASSET_VERSION = "20261208-parent-1";
 const STATIC_CACHE_NAME = "pems-static-v7";
 const PARENT_CACHE_NAME = "pems-parent-v7";
 const TEACHER_CACHE_NAME = "pems-teacher-v7";
@@ -15,7 +15,8 @@ const REQUIRED_PRECACHE_URLS = [
   `/static/pems-theme.css?v=${STATIC_ASSET_VERSION}`,
   `/static/icon-192.png?v=${STATIC_ASSET_VERSION}`,
   `/static/favicon.png?v=${STATIC_ASSET_VERSION}`,
-  `/static/manifest.json?v=${STATIC_ASSET_VERSION}`
+  `/static/manifest.json?v=${STATIC_ASSET_VERSION}`,
+  `/static/parent.min.css?v=${STATIC_ASSET_VERSION}`
 ];
 
 const BACKGROUND_WARM_URLS = [
@@ -58,8 +59,8 @@ function buildOfflineFallbackResponse(pathname) {
 <body>
   <div class="card">
     <img src="/static/icon-192.png?v=${STATIC_ASSET_VERSION}" alt="PEMS Academy">
-    <h1>You're Offline</h1>
-    <p>PEMS Academy ${roleLabel} needs an internet connection to load right now. Reconnect to Wi-Fi or mobile data and tap Retry.</p>
+    <h1>Couldn’t connect to PEMS</h1>
+    <p>PEMS Academy ${roleLabel} could not connect right now. Check your connection or try again in a moment.</p>
     <button onclick="window.location.reload()">Retry</button>
   </div>
 </body>
@@ -160,26 +161,46 @@ self.addEventListener("fetch", (event) => {
   if (url.origin === self.location.origin && request.mode === "navigate") {
     const roleCache = roleCacheForPath(url.pathname);
     const navKey = url.pathname === "/portal" ? "/parent" : url.pathname;
-    event.respondWith(
-      fetch(request, { cache: "no-store" })
-        .then((response) => {
-          // Only cache direct, non-redirected 200 responses into their own role cache
-          if (roleCache && response && response.ok && !response.redirected
-            && response.headers.get("X-Pems-Offline-Shell") === "public") {
-            const clone = response.clone();
-            caches.open(roleCache).then((cache) => cache.put(navKey, clone)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(async () => {
-          if (roleCache) {
+    const useParentFallback = roleCache === PARENT_CACHE_NAME;
+    const fallback = async () => {
+      if (roleCache) {
+        const cache = await caches.open(roleCache);
+        const cached = await cache.match(navKey) || await cache.match(request);
+        if (cached) return cached;
+      }
+      return buildOfflineFallbackResponse(navKey);
+    };
+    const network = fetch(request, { cache: "no-store" })
+      .then(async (response) => {
+        if (roleCache && response.ok && !response.redirected
+          && response.headers.get("X-Pems-Offline-Shell") === "public") {
+          const clone = response.clone();
+          try {
             const cache = await caches.open(roleCache);
-            const cached = await cache.match(navKey) || await cache.match(request);
-            if (cached) return cached;
-          }
-          return buildOfflineFallbackResponse(navKey);
-        })
-    );
+            await cache.put(navKey, clone);
+          } catch (_) { /* A full cache must not stop navigation. */ }
+        }
+        if (useParentFallback && response.status >= 500) return fallback();
+        return response;
+      })
+      .catch(fallback);
+    if (useParentFallback) {
+      // Return the saved shell promptly on slow mobile connections, while the
+      // original request can still refresh the public shell in the background.
+      let fallbackTimer;
+      const quickFallback = new Promise((resolve) => {
+        fallbackTimer = setTimeout(async () => {
+          try {
+            const cached = await (await caches.open(PARENT_CACHE_NAME)).match(navKey);
+            if (cached) resolve(cached);
+          } catch (_) { /* Keep waiting for the network when nothing is cached. */ }
+        }, 2500);
+      });
+      event.waitUntil(network.then(() => undefined, () => undefined));
+      event.respondWith(Promise.race([network, quickFallback]).finally(() => clearTimeout(fallbackTimer)));
+    } else {
+      event.respondWith(network);
+    }
   }
 });
 
@@ -214,13 +235,24 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = new URL((event.notification.data && event.notification.data.url) || "/parent", self.location.origin);
+  let targetUrl = new URL("/parent", self.location.origin);
+  try {
+    const requested = new URL(event.notification.data?.url || "/parent", self.location.origin);
+    if (requested.origin === self.location.origin) targetUrl = requested;
+  } catch (_) {}
+  if (targetUrl.pathname === "/parent" || targetUrl.pathname === "/portal") {
+    // An already-open browser can receive the message; a cold launch uses the query flag.
+    targetUrl.searchParams.set("alerts", "1");
+  }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         try {
           const clientUrl = new URL(client.url);
-          if (clientUrl.origin === targetUrl.origin && clientUrl.pathname === targetUrl.pathname && "focus" in client) {
+          const sameParentPortal = ["/parent", "/portal"].includes(clientUrl.pathname)
+            && ["/parent", "/portal"].includes(targetUrl.pathname);
+          if (clientUrl.origin === targetUrl.origin && (clientUrl.pathname === targetUrl.pathname || sameParentPortal)
+            && "focus" in client) {
             try {
               client.postMessage({ type: "PUSH_NOTIFICATION_CLICK", url: targetUrl.href });
             } catch (_) {}

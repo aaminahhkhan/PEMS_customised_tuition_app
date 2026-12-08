@@ -45,7 +45,7 @@ if os.path.exists(_env_path):
                 os.environ.setdefault(_key.strip(), _value.strip())
 
 app = Flask(__name__)
-STATIC_ASSET_VERSION = "20261207-1"
+STATIC_ASSET_VERSION = "20261208-parent-1"
 _env_secret_key = os.environ.get("SECRET_KEY", "").strip()
 if not _env_secret_key and os.environ.get("RENDER"):
     logging.warning(
@@ -386,11 +386,11 @@ def _cache_invalidate(*keys):
             _ttl_cache.pop(k, None)
 
 
-def get_cached_academy_settings(headers):
+def get_cached_academy_settings(headers, timeout=15):
     cached = _cache_get("academy_settings")
     if cached is not None:
         return cached, True
-    r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
+    r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, timeout=timeout)
     if not r_set.ok:
         return None, False
     settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
@@ -1156,8 +1156,8 @@ def _default_payment_methods(settings_row=None):
     return methods
 
 
-def load_payment_methods(settings_row=None):
-    remote = supabase_kv_get("payment_methods")
+def load_payment_methods(settings_row=None, *, lookup_timeout=8):
+    remote = supabase_kv_get("payment_methods", timeout=lookup_timeout)
     if isinstance(remote, list) and remote:
         return _normalize_payment_methods(remote)
     if os.path.exists(PAYMENT_METHODS_FILE):
@@ -4352,24 +4352,33 @@ def _build_parent_portal_payload(family, headers):
     due_day = family.get("custom_due_day", 10)
 
     def _fetch_settings():
-        s, ok = get_cached_academy_settings(headers)
-        return s if (ok and isinstance(s, dict)) else {}
+        try:
+            settings, ok = get_cached_academy_settings(headers, timeout=4)
+            return settings if ok and isinstance(settings, dict) else {}
+        except requests.RequestException:
+            return {}
 
     def _fetch_invoices():
-        return _sb_get(
-            f"{SUPABASE_URL}/rest/v1/fee_invoices?family_id=eq.{f_id}&month_year=eq.{current_month_name}&select=*",
-            headers=headers,
-        )
+        try:
+            return _sb_get(
+                f"{SUPABASE_URL}/rest/v1/fee_invoices?family_id=eq.{f_id}&month_year=eq.{current_month_name}&select=*",
+                headers=headers, timeout=4,
+            )
+        except requests.RequestException:
+            return None
 
     def _fetch_announcements():
         cached_ann = _cache_get("announcements_top30")
         if cached_ann is not None:
             return cached_ann
-        r_ann = _sb_get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=30", headers=headers)
+        try:
+            r_ann = _sb_get(f"{SUPABASE_URL}/rest/v1/announcements?target_class=neq.{SYS_STORE_CLASS}&order=created_at.desc&limit=30", headers=headers, timeout=4)
+        except requests.RequestException:
+            return None
         anns = [a for a in (r_ann.json() if r_ann.ok else []) if a.get("target_class") != SYS_STORE_CLASS]
         if r_ann.ok:
             _cache_set("announcements_top30", anns, ttl_seconds=30)
-        return anns
+        return anns if r_ann.ok else None
 
     if app.config.get("TESTING"):
         settings = _fetch_settings()
@@ -4390,15 +4399,17 @@ def _build_parent_portal_payload(family, headers):
         if (student.get("class_level") or "").strip()
     }
     announcements = [
-        a for a in raw_announcements
+        a for a in (raw_announcements or [])
         if (a.get("target_class") or "ALL").strip() == "ALL"
         or any(c.strip() in family_classes for c in str(a.get("target_class") or "").split(","))
     ][:10]
 
     surcharge = settings.get("online_extra_fee", 200)
-    if not r_inv.ok:
-        return None, (jsonify({"error": "Could not load monthly billing. Apply the student-payment invoice migration first."}), 502)
-    inv_rows = r_inv.json()
+    billing_available = r_inv is not None and r_inv.ok
+    inv_rows = r_inv.json() if billing_available else []
+    billing_available = billing_available and isinstance(inv_rows, list)
+    if not billing_available:
+        inv_rows = []
     family_invoice = next((invoice for invoice in inv_rows if not invoice.get("student_id")), None)
     student_invoices = {
         invoice["student_id"]: invoice
@@ -4411,7 +4422,7 @@ def _build_parent_portal_payload(family, headers):
     }
     for student in family["students"]:
         payment = student_payment_map.get(student["id"], {})
-        student["fee_payment_status"] = payment.get("status", "PENDING")
+        student["fee_payment_status"] = payment.get("status", "PENDING") if billing_available else "UNAVAILABLE"
         student["fee_payment_method"] = payment.get("payment_method")
 
     base_fee = summary["base_fee"]
@@ -4421,7 +4432,16 @@ def _build_parent_portal_payload(family, headers):
 
     clean_family = _sanitize_family_for_parent(family)
     enriched_settings = dict(settings or {})
-    enriched_settings["payment_methods"] = load_payment_methods(enriched_settings)
+    # Never render sample destinations or a payment action when billing could not be verified.
+    # Keep the cash option; online methods need an actual configured destination.
+    methods = load_payment_methods(enriched_settings, lookup_timeout=3) if billing_available else []
+    enriched_settings["payment_methods"] = [
+        m for m in methods if m.get("code") == "CASH" or (
+            str(m.get("account_number") or "").strip()
+            and not (m.get("id") == "jazzcash" and m.get("account_number") == "03001234567"
+                     and not settings.get("jazzcash_number"))
+        )
+    ]
     return {
         "family": clean_family,
         "students": clean_family.get("students", []),
@@ -4431,7 +4451,7 @@ def _build_parent_portal_payload(family, headers):
             "online_fee": online_fee,
             "online_surcharge": surcharge,
             "due_day": due_day,
-            "status": summary["status"],
+            "status": summary["status"] if billing_available else "UNAVAILABLE",
             "billing_mode": summary["billing_mode"],
             "amount_paid": summary["amount_paid"],
             "balance_due": summary["balance_due"],
@@ -4441,7 +4461,8 @@ def _build_parent_portal_payload(family, headers):
             "transaction_ref": (family_invoice or {}).get("transaction_ref")
         },
         "settings": enriched_settings,
-        "announcements": announcements
+        "announcements": announcements,
+        "announcements_available": raw_announcements is not None
     }, None
 
 
@@ -4522,12 +4543,17 @@ def parent_login():
 
     search_tail = normalized_input[-10:]
     # Look up family by phone tail (digits-only, safe), then verify normalized match
-    r = _sb_get(
-        f"{SUPABASE_URL}/rest/v1/families?guardian_phone=ilike.%25{search_tail}%25&select=*,students(*)",
-        headers=headers,
-    )
+    try:
+        r = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/families?guardian_phone=ilike.%25{search_tail}%25&select=*,students(*)",
+            headers=headers, timeout=5,
+        )
+    except requests.RequestException:
+        return jsonify({"error": "The portal could not connect. Please try again."}), 503
+    if not r.ok:
+        return jsonify({"error": "The portal could not connect. Please try again."}), 503
     generic_auth_err = "Phone number ya password durust nahi hai (Incorrect phone number or password)."
-    if not r.ok or not r.json():
+    if not r.json():
         _record_login_failure("parent")
         return jsonify({"error": generic_auth_err}), 401
 
@@ -4552,9 +4578,16 @@ def parent_login():
     if err_resp:
         return err_resp
 
-    _migrate_password_record("families", family)
-    for student in family.get("students", []):
-        _migrate_password_record("students", student)
+    migration_items = [("families", family)] + [
+        ("students", student) for student in family.get("students", [])
+    ]
+    if app.config.get("TESTING"):
+        for table, record in migration_items:
+            _migrate_password_record(table, record)
+    else:
+        _start_background_password_migration([
+            (table, dict(record)) for table, record in migration_items if _needs_password_migration(record)
+        ])
 
     # Establish secure HttpOnly parent session cookie (persists 180 days)
     session.permanent = True
@@ -4583,11 +4616,14 @@ def parent_session():
         return jsonify({"error": "Not signed in."}), 401
 
     headers = get_headers()
-    r = _sb_get(
-        f"{SUPABASE_URL}/rest/v1/families",
-        headers=headers,
-        params={"id": f"eq.{family_id}", "select": "*,students(*)"},
-    )
+    try:
+        r = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/families",
+            headers=headers, timeout=5,
+            params={"id": f"eq.{family_id}", "select": "*,students(*)"},
+        )
+    except requests.RequestException:
+        return jsonify({"error": "Could not load family account."}), 502
     if not r.ok:
         return jsonify({"error": "Could not load family account."}), 502
     rows = r.json()
@@ -4739,8 +4775,13 @@ def student_details(student_id):
             return err_resp
 
     # Student record
-    r_std = _sb_get(f"{SUPABASE_URL}/rest/v1/students?id=eq.{student_id}&select=*,families(*)", headers=headers)
-    if not r_std.ok or not r_std.json():
+    try:
+        r_std = _sb_get(f"{SUPABASE_URL}/rest/v1/students?id=eq.{student_id}&select=*,families(*)", headers=headers)
+    except requests.RequestException:
+        return jsonify({"error": "Student records could not be refreshed."}), 502
+    if not r_std.ok:
+        return jsonify({"error": "Student records could not be refreshed."}), 502
+    if not r_std.json():
         return jsonify({"error": "Student not found"}), 404
     student = r_std.json()[0]
 
@@ -4753,20 +4794,26 @@ def student_details(student_id):
             return jsonify({"error": "Access denied for this student."}), 403
 
     def _fetch_att():
-        r_att = _sb_get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=366", headers=headers)
-        rows = r_att.json() if r_att.ok else []
+        try:
+            r_att = _sb_get(f"{SUPABASE_URL}/rest/v1/attendance?student_id=eq.{student_id}&order=attendance_date.desc&limit=366", headers=headers, timeout=5)
+            rows = r_att.json() if r_att.ok else None
+        except requests.RequestException:
+            rows = None
+        if not isinstance(rows, list):
+            return [] if is_staff else None
         if is_staff:
             return [normalize_attendance_row(row) for row in rows]
         parent_rows = [normalize_attendance_row_for_parent(row) for row in rows]
         return [row for row in parent_rows if row is not None]
 
     def _fetch_scores():
-        rows, error = fetch_all("quiz_scores", {
-            "student_id": f"eq.{student_id}",
-            "select": "*,quizzes(*)",
-            "order": "created_at.desc",
-        })
-        return rows if not error else []
+        try:
+            rows, error = fetch_all("quiz_scores", {
+                "student_id": f"eq.{student_id}", "select": "*,quizzes(*)", "order": "created_at.desc",
+            })
+        except requests.RequestException:
+            rows, error = None, True
+        return rows if not error else ([] if is_staff else None)
 
     def _fetch_anns():
         cached_ann = _cache_get("announcements_top30")
@@ -4790,6 +4837,9 @@ def student_details(student_id):
             attendance = f_att.result()
             scores = f_sc.result()
             raw_ann = f_ann.result()
+
+    if not is_staff and (attendance is None or scores is None):
+        return jsonify({"error": "Student records could not be refreshed."}), 502
 
     stu_cls = (student.get("class_level") or "").strip()
     announcements = [
@@ -5284,7 +5334,7 @@ def _supabase_kv_enabled():
 _KV_MISSING_SENTINEL = ("__KV_MISSING__",)
 
 
-def supabase_kv_get(key):
+def supabase_kv_get(key, *, timeout=8):
     """Read a persistent JSON blob from Supabase (cached in-memory + pooled HTTP keep-alive)."""
     if not _supabase_kv_enabled():
         return None
@@ -5296,7 +5346,7 @@ def supabase_kv_get(key):
             f"{SUPABASE_URL}/rest/v1/announcements",
             headers=get_headers(),
             params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"eq.{key}", "select": "id,message", "order": "created_at.asc", "limit": "1"},
-            timeout=8,
+            timeout=timeout,
         )
         if r.ok:
             rows = r.json()
@@ -5681,35 +5731,39 @@ def delete_push_endpoints(endpoints, family_id=None):
     return removed
 
 
-def _deliver_single_push(sub_info, payload):
-    """Send one web push; returns ('sent'|'expired'|'failed', endpoint, error_detail)."""
+def _deliver_single_push(sub_info, payload, retry_transient=False):
+    """Send web push; acceptance by the push service is not a device receipt."""
     endpoint = sub_info.get("endpoint")
-    try:
-        webpush(
-            subscription_info=sub_info,
-            data=payload,
-            vapid_private_key=VAPID_PRIVATE_KEY,
-            vapid_claims={"sub": VAPID_EMAIL},
-            ttl=86400,
-            headers={"Urgency": "high"},
-            timeout=10,
-        )
-        return "sent", endpoint, None
-    except WebPushException as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        body_txt = ""
+    for attempt in range(2 if retry_transient else 1):
         try:
-            body_txt = (getattr(exc, "response", None).text or "").strip()[:120]
+            webpush(
+                subscription_info=sub_info,
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_EMAIL},
+                ttl=86400,
+                headers={"Urgency": "high"},
+                timeout=10,
+            )
+            return "sent", endpoint, None
+        except WebPushException as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            if status in (404, 410):
+                return "expired", endpoint, f"Expired device (HTTP {status})"
+            # Only retry an explicit transient rejection. Do not retry an ambiguous
+            # timeout (could have been accepted), an expired device or bad keys.
+            if retry_transient and attempt == 0 and status in (429, 500, 502, 503, 504):
+                retry_after = (getattr(response, "headers", None) or {}).get("Retry-After")
+                if retry_after is None or (str(retry_after).isdigit() and int(retry_after) <= 2):
+                    time.sleep(max(0.5, float(retry_after or 0)))
+                    continue
+            detail = f"HTTP {status}" if status else "Push service request failed."
+            logging.warning("Web push rejected (%s), device %s", detail, _push_endpoint_ref(endpoint))
+            return "failed", endpoint, detail
         except Exception:
-            pass
-        detail = f"HTTP {status}: {body_txt or str(exc)[:120]}" if status else str(exc)[:140]
-        if status in (404, 410):
-            return "expired", endpoint, f"Expired device ({detail})"
-        logging.warning("WebPushException (%s) for endpoint %s: %s", status, str(endpoint)[:60], detail)
-        return "failed", endpoint, detail
-    except Exception as exc:
-        logging.exception("Web push failed")
-        return "failed", endpoint, str(exc)[:140]
+            logging.warning("Web push could not be sent to device %s", _push_endpoint_ref(endpoint))
+            return "failed", endpoint, "Push service request failed."
 
 
 def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", preloaded_subs=None):
@@ -5747,10 +5801,10 @@ def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", p
             results.append({"endpoint_ref": "unknown", "status": "invalid", "error": "Subscription data is missing."})
 
     if len(deliverable) == 1:
-        outcomes = [_deliver_single_push(deliverable[0]["subscription"], payload)]
+        outcomes = [_deliver_single_push(deliverable[0]["subscription"], payload, retry_transient=True)]
     elif deliverable:
         with ThreadPoolExecutor(max_workers=min(6, len(deliverable))) as pool:
-            futures = [pool.submit(_deliver_single_push, item["subscription"], payload) for item in deliverable]
+            futures = [pool.submit(_deliver_single_push, item["subscription"], payload, retry_transient=True) for item in deliverable]
             outcomes = [future.result() for future in futures]
     else:
         outcomes = []
@@ -5876,8 +5930,8 @@ def push_test_self():
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return jsonify({"error": "Push notifications are not configured on the server."}), 500
     payload = json.dumps({
-        "title": "PEMS Academy — Notifications Working!",
-        "body": "Great! Your phone will now receive academy alerts outside the app.",
+        "title": "PEMS Academy — Test Alert",
+        "body": "If you see this in your phone notifications, alerts are working on this device.",
         "url": portal_url,
         "tag": f"pems-test-{int(time.time())}",
     })

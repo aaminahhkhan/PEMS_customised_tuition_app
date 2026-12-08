@@ -13,35 +13,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="PEMS">
-  <link rel="preconnect" href="https://cdn.tailwindcss.com">
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- FontAwesome Icons -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="/static/parent.min.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+        media="print" onload="this.media='all'">
   <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
+    .hidden { display: none !important; }
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 480px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
     .child-tab.active { background-color: #2563eb; color: #ffffff; font-weight: 700; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2); }
-    @keyframes gentleFloatGlow {
-      0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); }
-      50% { transform: translateY(-3px) scale(1.06); box-shadow: 0 6px 14px -2px rgba(37, 99, 235, 0.45), 0 0 0 6px rgba(255, 255, 255, 0); }
-    }
-    @keyframes gentleIndigoPulse {
-      0%, 100% { transform: translateY(0) scale(1); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.45); }
-      50% { transform: translateY(-3px) scale(1.06); box-shadow: 0 6px 14px -2px rgba(79, 70, 229, 0.45), 0 0 0 6px rgba(79, 70, 229, 0); }
-    }
-    @keyframes slowBellRing {
-      0%, 60%, 100% { transform: rotate(0deg); }
-      68% { transform: rotate(14deg); }
-      76% { transform: rotate(-12deg); }
-      84% { transform: rotate(8deg); }
-      92% { transform: rotate(-5deg); }
-    }
-    .cta-install-anim { animation: gentleFloatGlow 2.4s ease-in-out infinite; }
-    .cta-allow-anim { animation: gentleIndigoPulse 2.6s ease-in-out infinite; }
-    .bell-wiggle { animation: slowBellRing 3.4s ease-in-out infinite; transform-origin: top center; }
   </style>
 </head>
 <body class="text-slate-800">
@@ -70,6 +51,10 @@
       <i class="fa-solid fa-rotate fa-spin mr-1"></i> Connecting to PEMS Academy for latest updates...
     </div>
 
+    <div id="parent-refresh-warning" role="status" class="hidden bg-amber-50 p-2 text-center text-xs text-amber-900">
+      <span id="parent-refresh-copy"></span>
+      <button type="button" class="font-bold underline" onclick="refreshParentSession(true)">Retry / Dobara try karein</button>
+    </div>
     <!-- ==================== SPLASH LOADER (Shown instead of login for returning users) ==================== -->
     <section id="view-splash" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
       <img src="/static/icon-192.png?v={{ asset_version }}" alt="PEMS Academy" class="w-20 h-20 rounded-2xl border-2 border-[#e6decb] shadow-md bg-[#f8f1e1] animate-pulse">
@@ -77,7 +62,7 @@
       <p id="splash-status-text" class="text-xs text-slate-500">Opening your portal...</p>
       <div id="splash-offline-retry" class="hidden mt-2 space-y-2 max-w-[240px]">
         <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-semibold">
-          Internet connection nahi hai. Reconnect karke Retry dabain.
+          <span id="splash-retry-copy">The portal could not connect. Please try again.</span>
         </p>
         <button type="button" onclick="retryFromSplash()" class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-sm">
           Retry
@@ -107,7 +92,7 @@
               <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
                 <i class="fa-solid fa-phone text-xs"></i>
               </span>
-              <input type="tel" id="login-phone" required placeholder="03001234567" class="w-full pl-9 pr-3 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
+              <input type="tel" id="login-phone" name="username" autocomplete="username" inputmode="tel" required placeholder="03001234567" class="w-full pl-9 pr-3 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
             </div>
           </div>
 
@@ -117,7 +102,7 @@
               <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
                 <i class="fa-solid fa-lock text-xs"></i>
               </span>
-              <input type="password" id="login-password" required placeholder="Enter your password" class="w-full pl-9 pr-10 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
+              <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="Enter your password" class="w-full pl-9 pr-10 py-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none font-semibold">
               <button type="button" onclick="togglePasswordVisibility('login-password')" aria-label="Show or hide password" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600">
                 <i class="fa-solid fa-eye text-xs"></i>
               </button>
@@ -125,7 +110,8 @@
             <p class="text-[11px] text-slate-400 mt-1" data-key="password_hint">Password academy administration se hasil karein.</p>
           </div>
 
-          <button type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center space-x-2">
+          <p id="parent-login-error" class="hidden text-sm text-rose-700" role="alert"></p>
+          <button id="parent-login-submit" type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center space-x-2">
             <span data-key="btn_login">Login Karein (Access Portal)</span> <i class="fa-solid fa-arrow-right text-xs"></i>
           </button>
         </form>
@@ -207,7 +193,7 @@
               <p id="pwa-install-subtitle" class="text-[11px] text-blue-100 leading-snug">Phone ki home screen par 1 tap mein install karein.</p>
             </div>
           </div>
-          <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="cta-install-anim px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+          <button id="pwa-install-btn" type="button" onclick="triggerPwaInstall()" class="px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
             <i class="fa-solid fa-download text-[11px]"></i> <span>Install App</span>
           </button>
         </div>
@@ -223,11 +209,17 @@
               <p id="push-banner-body" class="text-[11px] text-indigo-700 leading-snug">Attendance, test results aur zaroori notices ke liye Enable karein.</p>
             </div>
           </div>
-          <button id="push-banner-btn" type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
+          <button id="push-banner-btn" type="button" onclick="enableParentPushNotifications()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shrink-0 shadow-md flex items-center gap-1.5">
             <i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>
           </button>
         </div>
 
+        <section id="parent-phone-setup" class="bg-white rounded-2xl border border-slate-200 p-4" aria-live="polite">
+          <p class="text-xs font-black text-slate-800" id="parent-phone-setup-title"></p>
+          <p class="mt-1 text-xs text-slate-600" id="parent-phone-setup-detail"></p>
+          <p class="mt-1 text-xs text-indigo-800" id="parent-phone-test-status" role="status"></p>
+          <button id="parent-phone-test-btn" type="button" class="hidden mt-2 text-xs font-bold text-indigo-700 underline" onclick="testParentPhoneAlert()">Send test alert / Test alert bhejein</button>
+        </section>
         <!-- 1. FEE STATUS & PAYMENT CARD -->
         <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
           <div class="flex justify-between items-start mb-3">
@@ -240,7 +232,11 @@
             </span>
           </div>
 
-          <div class="bg-slate-50 rounded-xl p-3 border border-slate-100 mb-4 space-y-2">
+          <p id="parent-billing-warning" class="hidden mb-3 text-xs text-amber-800" role="status">
+            <span id="parent-billing-warning-copy"></span>
+            <button type="button" class="font-bold underline" onclick="refreshParentSession(true)">Retry / Dobara try karein</button>
+          </p>
+          <div id="parent-fee-amounts" class="bg-slate-50 rounded-xl p-3 border border-slate-100 mb-4 space-y-2">
             <div class="flex justify-between items-center text-xs">
               <span class="text-slate-600 font-medium">
                 <i class="fa-solid fa-money-bill-wave text-emerald-600 mr-1.5"></i> 
@@ -248,7 +244,7 @@
               </span>
               <span class="font-extrabold text-slate-900 text-sm" id="fee-cash-amount">Rs. 0</span>
             </div>
-            <div class="flex justify-between items-center text-xs pt-1 border-t border-slate-200">
+            <div id="parent-online-fee-row" class="flex justify-between items-center text-xs pt-1 border-t border-slate-200">
               <span class="text-indigo-900 font-semibold">
                 <i class="fa-solid fa-mobile-screen text-indigo-600 mr-1.5"></i> 
                 <span data-key="online_fee_label">JazzCash:</span>
@@ -260,7 +256,7 @@
             </p>
           </div>
 
-          <p class="text-xs font-bold text-slate-700 mb-2 flex items-center">
+          <p id="parent-fee-due" class="text-xs font-bold text-slate-700 mb-2 flex items-center">
             <i class="fa-regular fa-calendar-check text-blue-600 mr-1.5"></i>
             <span data-key="due_label">Aakhri Tareekh:</span>
             <span id="fee-due-day" class="ml-1 text-blue-700 font-extrabold">10th of every month</span>
@@ -268,7 +264,7 @@
           <p id="fee-balance-notice" class="hidden text-xs font-semibold text-indigo-700 mb-2"></p>
 
           <!-- Online Payment Instructions & Submit TID -->
-          <div class="border-t border-slate-100 pt-3 mt-3">
+          <div id="parent-online-payment" class="hidden border-t border-slate-100 pt-3 mt-3">
             <button onclick="togglePaymentDrawer()" class="w-full text-left flex justify-between items-center text-xs font-bold text-blue-600 hover:text-blue-700">
               <span><i class="fa-solid fa-wallet mr-1"></i> <span data-key="pay_online_btn">Pay Online (JazzCash)</span></span>
               <i id="payment-drawer-icon" class="fa-solid fa-chevron-down text-xs transition"></i>
@@ -279,8 +275,8 @@
               <div class="grid grid-cols-1 gap-2 text-xs">
                 <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <p class="font-bold text-amber-900">JazzCash</p>
-                    <p class="text-xs text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num">03001234567</p>
+                    <p class="font-bold text-amber-900" id="disp-pay-method-label">Online transfer</p>
+                    <p class="text-xs text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num"></p>
                     <p class="text-[10px] text-amber-600 truncate" id="disp-jazzcash-title">PEMS ACADEMY</p>
                   </div>
                   <button onclick="copyText('disp-jazzcash-num')" class="text-[11px] font-bold text-amber-800 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-lg flex items-center space-x-1 shrink-0">
@@ -290,7 +286,7 @@
 
                 <div class="hidden bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
                   <p class="font-bold text-emerald-900">EasyPaisa</p>
-                  <p class="text-[11px] text-emerald-800 font-extrabold tracking-tight" id="disp-easypaisa-num">03451234567</p>
+                  <p class="text-[11px] text-emerald-800 font-extrabold tracking-tight" id="disp-easypaisa-num"></p>
                   <p class="text-[10px] text-emerald-600 truncate" id="disp-easypaisa-title">PEMS ACADEMY</p>
                   <button onclick="copyText('disp-easypaisa-num')" class="mt-1.5 text-[10px] font-bold text-emerald-800 bg-emerald-200/60 px-2 py-0.5 rounded flex items-center space-x-1">
                     <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
@@ -327,6 +323,10 @@
           <div id="sibling-tabs-bar" class="flex space-x-2 overflow-x-auto pb-1">
             <!-- Sibling Buttons injected by JS -->
           </div>
+          <p id="parent-child-refresh" class="hidden mt-2 text-xs text-amber-800" role="status">
+            <span id="parent-child-refresh-copy"></span>
+            <button type="button" class="font-bold underline" onclick="retryLoadCurrentChild()">Retry / Dobara try karein</button>
+          </p>
 
           <!-- Selected Child Detail Card -->
           <div id="selected-child-card" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm mt-3 space-y-4">
@@ -459,7 +459,7 @@
   </div>
 
   <!-- MODAL: PUSH NOTIFICATION NUDGE (Auto-pops on open for users who haven't enabled notifications yet) -->
-  <div id="modal-push-nudge" role="dialog" aria-modal="true" aria-labelledby="push-nudge-title" onclick="if(event.target===this) closeModal('modal-push-nudge')" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
+  <div id="modal-push-nudge" role="dialog" aria-modal="true" aria-labelledby="push-nudge-title" onclick="if(event.target===this) dismissPushNudge()" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
     <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xs w-full p-6 text-center space-y-4">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shadow-sm">
         <i class="fa-solid fa-bell text-2xl text-indigo-600 bell-wiggle"></i>
@@ -471,7 +471,7 @@
         </p>
       </div>
       <div class="space-y-2 pt-1">
-        <button id="push-nudge-allow-btn" type="button" onclick="enableParentPushNotifications()" class="cta-allow-anim w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold rounded-xl shadow-md flex items-center justify-center gap-2">
+        <button id="push-nudge-allow-btn" type="button" onclick="enableParentPushNotifications()" class="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold rounded-xl shadow-md flex items-center justify-center gap-2">
           <i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>
         </button>
         <button type="button" onclick="dismissPushNudge()" class="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-600">
@@ -531,6 +531,10 @@
     let lastSyncedParentPushSub = null;
     let enablingParentPush = false;
     let checkingPushBannerPromise = null;
+    let pushDeviceState = "idle";
+    let parentPushTestPending = false;
+    let parentPushRecoveryTimer = null;
+    let installedFromThisPage = false;
     let currentFamilyData = null;
     let parentPaymentRequestId = "";
     let parentPaymentRequestFamilyId = "";
@@ -539,7 +543,22 @@
     let currentChildAttendanceRecords = [];
     let parentAttYear = new Date().getFullYear();
     let parentAttMonth = new Date().getMonth();
-    let currentLang = localStorage.getItem("pems_lang") || "ur"; // default to Roman Urdu for ease of parents!
+    let currentLang = "ur";
+    try { currentLang = localStorage.getItem("pems_lang") === "en" ? "en" : "ur"; } catch (_) {}
+    const parentText = (en, ur) => currentLang === "ur" ? ur : en;
+    let parentLoginPending = false;
+    let parentSessionPromise = null;
+    let parentSessionVerified = false;
+    let parentBillingAvailable = false;
+    let pendingInboxFromPush = new URLSearchParams(window.location.search).get("alerts") === "1";
+    if (pendingInboxFromPush) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("alerts");
+      history.replaceState(history.state, "", cleanUrl);
+    }
+    let lastParentWakeCheck = 0;
+    let parentSessionGeneration = 0;
+    let parentLogoutPending = false;
 
     function shiftParentAttMonth(delta) {
       parentAttMonth += delta;
@@ -707,7 +726,8 @@
       applyLanguage(currentLang);
       document.addEventListener("keydown", (ev) => {
         if (ev.key === "Escape") {
-          ["modal-push-nudge", "modal-parent-notifications", "modal-kid-select"].forEach(id => {
+          if (!document.getElementById("modal-push-nudge")?.classList.contains("hidden")) dismissPushNudge();
+          ["modal-parent-notifications", "modal-kid-select"].forEach(id => {
             document.getElementById(id)?.classList.add("hidden");
           });
         }
@@ -733,6 +753,7 @@
       // If already logged in, refresh display badges
       if (currentFamilyData) {
         updateFeeBadgeText();
+        renderParentPhoneSetup();
       }
     }
 
@@ -747,6 +768,16 @@
 
     function showParentLoginScreen() {
       currentFamilyData = null;
+      parentSessionVerified = false;
+      parentBillingAvailable = false;
+      pushDeviceState = "idle";
+      if (parentPushRecoveryTimer) clearTimeout(parentPushRecoveryTimer);
+      parentPushRecoveryTimer = null;
+      parentInboxLoadedAt = 0;
+      parentInboxFamily = null;
+      lastSyncedParentPushSub = null;
+      pendingInboxFromPush = false;
+      setParentRefreshWarning(false);
       selectedStudentIndex = 0;
       lastLoadedChildId = null;
       activeKidModeStudent = null;
@@ -778,13 +809,30 @@
     // 1. SECURE ONE-TIME LOGIN (STAYS SIGNED IN VIA HttpOnly COOKIE — NO PASSWORD IN localStorage)
     async function handleParentLogin(e, legacyCreds = null) {
       if (e) e.preventDefault();
+      if (parentLoginPending) return;
+      const form = document.getElementById("parent-login-form");
+      const submit = document.getElementById("parent-login-submit");
+      const message = document.getElementById("parent-login-error");
+      const setLoginError = (text) => {
+        if (!message) return;
+        message.textContent = text;
+        message.classList.toggle("hidden", !text);
+      };
       const phone = legacyCreds ? legacyCreds.phone : document.getElementById("login-phone").value.trim();
       const password = legacyCreds ? legacyCreds.password : document.getElementById("login-password").value.trim();
       if (!phone || !password) {
-        if (!legacyCreds) alert("Baraye meharbani mobile number aur password dono darj karein.");
+        if (!legacyCreds) setLoginError(parentText("Enter your registered phone number and password.", "Apna registered mobile number aur password likhein."));
         return;
       }
 
+      parentLoginPending = true;
+      setLoginError("");
+      const originalLabel = submit?.innerHTML;
+      if (submit && !legacyCreds) {
+        submit.disabled = true;
+        submit.textContent = parentText("Signing in…", "Login ho raha hai…");
+        form?.setAttribute("aria-busy", "true");
+      }
       const syncBanner = document.getElementById("sync-status-banner");
       let syncTimer = null;
       if (legacyCreds && syncBanner && navigator.onLine) {
@@ -792,14 +840,16 @@
       }
 
       try {
-        const res = await fetch("/api/parent/login", {
+        const res = await _fetchWithTimeout("/api/parent/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({ phone: phone, password: password })
-        });
+        }, 15000);
         const data = await res.json().catch(() => ({}));
-        if (res.ok) {
+        if (res.ok && data.family) {
+          parentSessionVerified = true;
+          setParentRefreshWarning(false);
           const alreadyShowingDashboard = !document.getElementById("view-parent-dashboard")?.classList.contains("hidden");
           currentFamilyData = data;
           try {
@@ -815,59 +865,110 @@
           if (legacyCreds) {
             showParentLoginScreen();
           } else {
-            alert(data.error || "Ghalat details! Baraye meharbani check karein.");
+            setLoginError(parentText("Check your registered mobile number and password.", "Registered mobile number aur password check karein."));
           }
-        } else if (!legacyCreds) {
-          alert(data.error || "Server busy hai, thori dair baad dubara try karein.");
+        } else if (legacyCreds) {
+          showParentConnectionIssue();
+        } else {
+          setLoginError(res.status === 429
+            ? parentText("Too many attempts. Wait a few minutes and try again.", "Bohat zyada attempts huay hain. Kuch minutes baad try karein.")
+            : parentText("Could not connect to PEMS. Try again in a moment.", "PEMS se rabta nahi ho saka. Thori dair baad try karein."));
         }
       } catch (err) {
         // If legacy upgrade failed due to offline/cold-start, keep legacy creds intact so next open retries seamlessly
-        if (!legacyCreds) alert("Server se rabta nahi ho saka.");
+        if (legacyCreds) showParentConnectionIssue();
+        else setLoginError(parentText("Could not connect to PEMS. Check your internet and try again.", "PEMS se rabta nahi ho saka. Internet check kar ke dobara try karein."));
       } finally {
+        parentLoginPending = false;
+        if (submit && !legacyCreds) {
+          submit.disabled = false;
+          submit.innerHTML = originalLabel;
+          form?.removeAttribute("aria-busy");
+          applyLanguage(currentLang);
+        }
         if (syncTimer) clearTimeout(syncTimer);
         if (syncBanner) syncBanner.classList.add("hidden");
       }
     }
 
-    function retryFromSplash() {
-      const retryBox = document.getElementById("splash-offline-retry");
-      const statusTxt = document.getElementById("splash-status-text");
-      if (retryBox) retryBox.classList.add("hidden");
-      if (statusTxt) statusTxt.innerText = "Connecting to PEMS Academy...";
-      refreshParentSession(false);
+    function setParentRefreshWarning(show) {
+      document.getElementById("parent-refresh-warning")?.classList.toggle("hidden", !show);
+      const copy = document.getElementById("parent-refresh-copy");
+      if (copy && show) copy.textContent = parentText(
+        "Showing saved information. Live updates aren’t available yet.",
+        "Purana record dikh raha hai. Naya record abhi load nahi hua."
+      );
     }
 
-    async function refreshParentSession(isBackground = false) {
-      const syncBanner = document.getElementById("sync-status-banner");
-      let syncTimer = null;
-      if (isBackground && syncBanner && navigator.onLine) {
-        // Only show "Connecting..." if server takes > 1.2s (e.g. Render free-tier cold start)
-        syncTimer = setTimeout(() => syncBanner.classList.remove("hidden"), 1200);
+    function showParentConnectionIssue() {
+      if (currentFamilyData) {
+        setParentRefreshWarning(true);
+        parentBillingAvailable = false;
+        document.getElementById("parent-online-payment")?.classList.add("hidden");
+        document.getElementById("parent-online-fee-row")?.classList.add("hidden");
+        document.getElementById("fee-surcharge-notice")?.classList.add("hidden");
+        return;
       }
+      const retryBox = document.getElementById("splash-offline-retry");
+      const status = document.getElementById("splash-status-text");
+      const copy = document.getElementById("splash-retry-copy");
+      if (status) status.textContent = parentText("Couldn’t open the portal", "Portal nahi khul saka");
+      if (copy) copy.textContent = parentText(
+        "Check your connection and tap Retry. You don’t need to enter your password again.",
+        "Internet check karke Retry dabain. Password dobara likhne ki zaroorat nahi."
+      );
+      retryBox?.classList.remove("hidden");
+    }
+
+    function retryFromSplash() {
+      document.getElementById("splash-offline-retry")?.classList.add("hidden");
+      const status = document.getElementById("splash-status-text");
+      if (status) status.textContent = parentText("Connecting to PEMS Academy…", "PEMS Academy se rabta ho raha hai…");
       try {
-        const res = await fetch("/api/parent/session", { credentials: "same-origin" });
+        const saved = JSON.parse(localStorage.getItem(PARENT_LEGACY_AUTH_KEY) || "null");
+        if (saved?.phone && saved?.password) return handleParentLogin(null, saved);
+      } catch (_) {}
+      return refreshParentSession(false);
+    }
+
+    function refreshParentSession(isBackground = false) {
+      if (parentLogoutPending) return Promise.resolve(false);
+      if (parentSessionPromise) return parentSessionPromise;
+      const generation = parentSessionGeneration;
+      parentSessionPromise = runParentSessionRefresh(isBackground, generation).finally(() => { parentSessionPromise = null; });
+      return parentSessionPromise;
+    }
+
+    async function runParentSessionRefresh(isBackground, generation) {
+      const syncBanner = document.getElementById("sync-status-banner");
+      const syncTimer = isBackground && syncBanner && navigator.onLine
+        ? setTimeout(() => syncBanner.classList.remove("hidden"), 1200) : null;
+      try {
+        const res = await _fetchWithTimeout("/api/parent/session", { credentials: "same-origin" }, 16000);
         const data = await res.json().catch(() => ({}));
+        if (generation !== parentSessionGeneration) return false;
         if (res.ok && data.family) {
+          const previous = currentFamilyData;
+          if (data.announcements_available === false && previous?.family?.id === data.family.id) {
+            data.announcements = previous.announcements || [];
+          }
           currentFamilyData = data;
+          parentSessionVerified = true;
+          setParentRefreshWarning(false);
           try {
             localStorage.setItem(PARENT_LOGGED_IN_KEY, "1");
             localStorage.setItem(PARENT_CACHE_STORAGE_KEY, JSON.stringify(data));
           } catch (_) {}
-          showParentDashboard({ isRefresh: isBackground && !document.getElementById("view-parent-dashboard")?.classList.contains("hidden") });
+          showParentDashboard({ isRefresh: isBackground && Boolean(previous) });
           return true;
         }
         if (res.status === 401 || res.status === 404) {
           showParentLoginScreen();
+          return false;
         }
+        showParentConnectionIssue();
       } catch (_) {
-        // Offline or Render cold start — keep cached dashboard visible if present;
-        // if splash is still showing (cache evicted), show offline Retry instead of spinning forever
-        if (!currentFamilyData) {
-          const retryBox = document.getElementById("splash-offline-retry");
-          const statusTxt = document.getElementById("splash-status-text");
-          if (statusTxt) statusTxt.innerText = "Offline";
-          if (retryBox) retryBox.classList.remove("hidden");
-        }
+        if (generation === parentSessionGeneration) showParentConnectionIssue();
       } finally {
         if (syncTimer) clearTimeout(syncTimer);
         if (syncBanner) syncBanner.classList.add("hidden");
@@ -895,6 +996,9 @@
     }
 
     async function logout() {
+      if (parentLogoutPending) return;
+      parentLogoutPending = true;
+      parentSessionGeneration++;
       // Unsubscribe this device from push notifications (bounded timeout so logout never hangs offline)
       try {
         if ("serviceWorker" in navigator && "PushManager" in window) {
@@ -921,6 +1025,7 @@
 
       pushNudgeShownThisLoad = false;
       showParentLoginScreen();
+      parentLogoutPending = false;
     }
 
     // Auto-login immediately via secure HttpOnly cookie (and migrate any legacy localStorage creds once)
@@ -941,14 +1046,25 @@
           }
         }
       });
-      window.addEventListener("offline", updateOnlineBanner);
+      window.addEventListener("offline", () => {
+        updateOnlineBanner();
+        renderParentPhoneSetup();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && parentSessionVerified && navigator.onLine &&
+            Date.now() - lastParentWakeCheck > 120000) {
+          lastParentWakeCheck = Date.now();
+          refreshParentSession(true);
+        }
+      });
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.addEventListener("message", (event) => {
           if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
             if (currentFamilyData || localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1") {
+              pendingInboxFromPush = true;
+              parentInboxLoadedAt = 0;
               refreshParentSession(true);
-              loadParentNotifications();
             }
           }
         });
@@ -1083,7 +1199,7 @@
       iosGuide?.classList.add("hidden");
       pwaBanner?.classList.add("hidden");
 
-      if (env.isStandalone) {
+      if (env.isStandalone || installedFromThisPage) {
         return env;
       }
 
@@ -1124,10 +1240,46 @@
       return env;
     }
 
+    function renderParentPhoneSetup() {
+      const title = document.getElementById("parent-phone-setup-title");
+      const detail = document.getElementById("parent-phone-setup-detail");
+      const testBtn = document.getElementById("parent-phone-test-btn");
+      if (!title || !detail) return;
+      const env = detectPlatformEnv();
+      const allowTest = parentSessionVerified && navigator.onLine && pushDeviceState === "ready";
+      testBtn?.classList.toggle("hidden", !allowTest);
+      if (!parentSessionVerified || !navigator.onLine) {
+        title.textContent = parentText("Phone alerts", "Phone alerts");
+        detail.textContent = parentText("Connect to check alerts on this device.", "Is phone ke alerts check karne ke liye internet connect karein.");
+      } else if (env.isInAppBrowser) {
+        title.textContent = parentText("Open PEMS in your browser", "PEMS browser mein kholein");
+        detail.textContent = parentText("Use the guide above to install and turn on phone alerts.", "Install aur phone alerts ke liye upar diye gaye steps follow karein.");
+      } else if (env.isIOS && !env.isStandalone) {
+        title.textContent = parentText("Step 1 of 2: Install PEMS", "Step 1: PEMS install karein");
+        detail.textContent = parentText("Then open PEMS from your Home Screen and turn on phone alerts.", "Phir Home Screen se PEMS khol kar phone alerts on karein.");
+      } else if (pushDeviceState === "blocked" || pushDeviceState === "sync") {
+        title.textContent = parentText("Phone alerts need attention", "Phone alerts check karein");
+        detail.textContent = parentText("Use the message above to fix alerts. Your in-app inbox still works.", "Alerts theek karne ke liye upar dekhein. App ka inbox ab bhi kaam karta hai.");
+      } else if (pushDeviceState === "unsupported") {
+        title.textContent = parentText("Phone alerts aren’t available here", "Is browser mein phone alerts nahi chal sakte");
+        detail.textContent = parentText("You can still read updates using the bell in PEMS.", "Updates app ke bell mein dekh sakte hain.");
+      } else if (allowTest) {
+        title.textContent = parentText("Phone alerts are on", "Phone alerts on hain");
+        detail.textContent = env.isStandalone || installedFromThisPage
+          ? parentText("Send a test alert to check that this phone shows it outside the app.", "Test alert bhej kar dekhein ke phone app ke bahar bhi alert dikhata hai.")
+          : parentText("Install PEMS for quick access. Phone alerts are set up for this device.", "Jaldi kholne ke liye PEMS install karein. Is device par phone alerts set hain.");
+      } else {
+        title.textContent = parentText("Set up phone alerts", "Phone alerts set karein");
+        detail.textContent = parentText("Turn on alerts to get academy updates even when PEMS isn’t open.", "Alerts on karein taake PEMS band honay par bhi academy ke updates mil sakein.");
+      }
+    }
+
     async function checkPushNotificationBanner() {
+      if (!parentSessionVerified || !currentFamilyData || activeKidModeStudent) return;
       if (checkingPushBannerPromise) return checkingPushBannerPromise;
       checkingPushBannerPromise = _runCheckPushNotificationBanner().finally(() => {
         checkingPushBannerPromise = null;
+        renderParentPhoneSetup();
       });
       return checkingPushBannerPromise;
     }
@@ -1152,6 +1304,7 @@
 
       // Unsupported browser (e.g. very old iOS < 16.4 or unsupported desktop browser)
       if (!env.supportsPush) {
+        pushDeviceState = "unsupported";
         banner.classList.remove("hidden");
         modalEnableBar?.classList.add("hidden");
         if (titleEl) titleEl.textContent = "Notifications Not Supported Here";
@@ -1174,22 +1327,23 @@
 
       // Browser supports push! Check REAL state: Notification.permission AND active subscription saved in Supabase
       if (Notification.permission === "granted") {
+        const familyId = currentFamilyData.family.id;
         let verifiedInDb = false;
         try {
           const reg = await getReadyServiceWorker();
           const existingSub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
           if (existingSub && existingSub.endpoint) {
-            const stRes = await fetch("/api/parent/push/status", {
+            const stRes = await _fetchWithTimeout("/api/parent/push/status", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "same-origin",
               body: JSON.stringify({ endpoint: existingSub.endpoint }),
-            });
-            if (stRes.status === 401) {
-              return;
-            }
+            }, 6500);
+            if (stRes.status === 401 || currentFamilyData?.family?.id !== familyId) return;
+            if (!stRes.ok) throw new Error("Push status unavailable");
             const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
-            if (stData.enabled && stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
+            if (!stData.enabled) throw new Error("Push service disabled");
+            if (stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
               lastSyncedParentPushSub = existingSub;
               verifiedInDb = true;
             } else {
@@ -1204,7 +1358,11 @@
           verifiedInDb = false;
         }
 
+        if (currentFamilyData?.family?.id !== familyId) return;
+        pushDeviceState = verifiedInDb ? "ready" : "sync";
         if (verifiedInDb) {
+          if (parentPushRecoveryTimer) clearTimeout(parentPushRecoveryTimer);
+          parentPushRecoveryTimer = null;
           banner.classList.add("hidden");
           nudge?.classList.add("hidden");
           modalEnableBar?.classList.add("hidden");
@@ -1212,7 +1370,10 @@
           // Permission is already granted: a server/network failure is NOT a permission problem.
           // Keep a non-blocking retry banner; never auto-open the permission popup here.
           if (titleEl) titleEl.textContent = "Notifications Need Syncing";
-          if (bodyEl) bodyEl.textContent = "Chrome permission is allowed, but this device could not be verified. Tap Retry when online.";
+          if (bodyEl) bodyEl.textContent = parentText(
+            "This phone allows alerts, but PEMS couldn’t connect them yet. Tap Retry.",
+            "Phone alerts allow hain, magar PEMS abhi connect nahi kar saka. Retry dabain."
+          );
           if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-rotate-right text-[11px]"></i> <span>Retry</span>';
           btnEl?.classList.remove("hidden");
           banner.classList.remove("hidden");
@@ -1223,6 +1384,7 @@
       }
 
       if (Notification.permission === "default") {
+        pushDeviceState = "idle";
         if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>';
         if (titleEl) titleEl.textContent = "Enable Notifications";
         if (bodyEl) bodyEl.textContent = "Attendance, test results aur zaroori notices ke liye Enable karein.";
@@ -1238,13 +1400,17 @@
           if (mBody) mBody.innerHTML = "Attendance, test results aur zaroori holiday notices foran phone par paane ke liye <b>Allow Notifications</b> dabain.";
           mAllowBtn?.classList.remove("hidden");
           setTimeout(() => {
-            if (Notification.permission === "default") nudge.classList.remove("hidden");
-          }, 150);
+            if (parentSessionVerified && currentFamilyData && navigator.onLine && !activeKidModeStudent
+                && Notification.permission === "default" && _canAutoShowPushNudge()) {
+              nudge.classList.remove("hidden");
+            }
+          }, 850);
         }
         return;
       }
 
       // Permission denied: show non-blocking settings instructions, not a modal on every visit.
+      pushDeviceState = "blocked";
       const deniedSteps = env.isIOS
         ? "Notifications blocked hain. <b>iPhone Settings → Notifications → PEMS → Allow Notifications</b> ON karein, phir app dubara kholein."
         : "Notifications blocked hain. Chrome mein upar <b>lock/tune icon → Permissions → Notifications → Allow</b> karein (ya Phone Settings → Apps → PEMS / Chrome → Notifications → Allow).";
@@ -1258,17 +1424,18 @@
     }
 
     async function syncParentPushSubscription(knownPublicKey = null) {
-      if (!currentFamilyData?.family?.id) return false;
+      const familyId = currentFamilyData?.family?.id;
+      if (!familyId || !parentSessionVerified) return false;
       let publicKey = knownPublicKey || (EMBEDDED_PUSH_ENABLED && EMBEDDED_VAPID_PUBLIC_KEY ? EMBEDDED_VAPID_PUBLIC_KEY : "");
       if (!publicKey) {
-        const keyRes = await fetch("/api/parent/push/public-key", { credentials: "same-origin" });
+        const keyRes = await _fetchWithTimeout("/api/parent/push/public-key", { credentials: "same-origin" }, 6500);
         const keyData = await keyRes.json().catch(() => ({}));
         if (!keyData.enabled || !keyData.public_key) return false;
         publicKey = keyData.public_key;
       }
 
       const reg = await getReadyServiceWorker();
-      if (!reg || !reg.pushManager) return false;
+      if (!reg || !reg.pushManager || currentFamilyData?.family?.id !== familyId) return false;
 
       let sub = await reg.pushManager.getSubscription();
       if (sub && !keysMatchVapid(sub, publicKey)) {
@@ -1282,37 +1449,49 @@
           applicationServerKey: urlBase64ToUint8Array(publicKey)
         });
       }
+      if (currentFamilyData?.family?.id !== familyId) return false;
       const res = await _fetchWithTimeout("/api/parent/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          family_id: currentFamilyData.family.id,
+          family_id: familyId,
           subscription: sub.toJSON()
         })
       }, 10000);
-      if (res.ok) {
-        lastSyncedParentPushSub = sub;
-      }
-      return res.ok;
+      if (!res.ok || currentFamilyData?.family?.id !== familyId) return false;
+      lastSyncedParentPushSub = sub;
+      return true;
     }
 
     let parentNotificationsList = [];
+    let parentInboxPromise = null;
+    let parentInboxLoadedAt = 0;
+    let parentInboxFamily = null;
 
-    async function loadParentNotifications() {
+    function loadParentNotifications() {
       const fid = currentFamilyData?.family?.id;
-      if (!fid) return;
-      try {
-        const res = await _fetchWithTimeout(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`, { credentials: "same-origin" }, 12000);
-        if (!res.ok) return false;
-        const data = await res.json();
-        if (!Array.isArray(data.notifications)) return false;
-        parentNotificationsList = data.notifications;
-        updateParentNotifBadge();
-        return true;
-      } catch (_) {
-        return false;
-      }
+      if (!fid || !parentSessionVerified) return Promise.resolve(false);
+      if (parentInboxPromise?.fid === fid) return parentInboxPromise.promise;
+      if (parentInboxFamily === fid && Date.now() - parentInboxLoadedAt < 15000) return Promise.resolve(true);
+      const request = { fid };
+      request.promise = (async () => {
+        try {
+          const res = await _fetchWithTimeout(`/api/parent/notifications?family_id=${encodeURIComponent(fid)}`, { credentials: "same-origin" }, 10000);
+          if (!res.ok) return false;
+          const data = await res.json();
+          if (currentFamilyData?.family?.id !== fid || !Array.isArray(data.notifications)) return false;
+          parentNotificationsList = data.notifications;
+          parentInboxFamily = fid;
+          parentInboxLoadedAt = Date.now();
+          updateParentNotifBadge();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      })().finally(() => { if (parentInboxPromise === request) parentInboxPromise = null; });
+      parentInboxPromise = request;
+      return request.promise;
     }
 
     function _parseNotifTs(ts) {
@@ -1348,7 +1527,7 @@
 
       const fid = currentFamilyData?.family?.id;
       if (fid && parentNotificationsList.length) {
-        const latestMs = Math.max(...parentNotificationsList.map(n => _parseNotifTs(n.created_at)), Date.now());
+        const latestMs = Math.max(...parentNotificationsList.map(n => _parseNotifTs(n.created_at)));
         localStorage.setItem(`pems_notif_seen_${fid}`, new Date(latestMs).toISOString());
         updateParentNotifBadge();
       }
@@ -1404,62 +1583,70 @@
       }
     }
 
-    async function enableParentPushNotifications() {
-      if (enablingParentPush) return;
-      const env = detectPlatformEnv();
-      if (!env.supportsPush) {
-        checkPushNotificationBanner();
-        return;
+    async function testParentPhoneAlert() {
+      const status = document.getElementById("parent-phone-test-status");
+      const btn = document.getElementById("parent-phone-test-btn");
+      const sub = lastSyncedParentPushSub;
+      if (parentPushTestPending || !sub || pushDeviceState !== "ready" || !parentSessionVerified) return;
+      const familyId = currentFamilyData?.family?.id;
+      parentPushTestPending = true;
+      if (btn) btn.disabled = true;
+      if (status) status.textContent = parentText("Sending a test alert…", "Test alert bhej rahe hain…");
+      let accepted = false;
+      try {
+        const res = await _fetchWithTimeout("/api/parent/push/test-self", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ subscription: sub.toJSON(), url: "/parent" })
+        }, 12000);
+        const data = res.ok ? await res.json().catch(() => ({})) : {};
+        accepted = Boolean(res.ok && (data.sent || data.success));
+      } catch (_) {
+        // The browser's push service or network may be temporarily unavailable.
+      } finally {
+        if (btn) btn.disabled = false;
+        parentPushTestPending = false;
       }
+      if (status && currentFamilyData?.family?.id === familyId) status.textContent = accepted
+        ? parentText("Test sent. Check this phone’s notification tray. If it doesn’t appear, check phone notification settings.", "Test bhej diya. Notification tray check karein. Agar nazar na aaye to phone ki notification settings check karein.")
+        : parentText("Test couldn’t be confirmed. Check your connection and try again.", "Test confirm nahi hua. Internet check kar ke dobara try karein.");
+    }
+
+    async function enableParentPushNotifications() {
+      if (enablingParentPush || !parentSessionVerified) return;
+      const env = detectPlatformEnv();
+      if (!env.supportsPush) return checkPushNotificationBanner();
       enablingParentPush = true;
       _setPushEnableButtonsLoading(true);
+      let ready = false;
       try {
-        // Must be triggered directly by a user tap (required on iOS Safari PWA and Chrome)
-        const perm = await Notification.requestPermission();
-        if (perm !== "granted") {
-          _setPushEnableButtonsLoading(false);
-          await checkPushNotificationBanner();
-          return;
-        }
-        const ok = await syncParentPushSubscription();
-        _setPushEnableButtonsLoading(false);
-        if (ok) {
-          document.getElementById("push-optin-banner")?.classList.add("hidden");
-          document.getElementById("modal-push-nudge")?.classList.add("hidden");
-          document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
-          let testDelivered = false;
-          try {
-            const sub = lastSyncedParentPushSub;
-            if (sub) {
-              const testRes = await _fetchWithTimeout("/api/parent/push/test-self", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                credentials: "same-origin",
-                body: JSON.stringify({ subscription: sub.toJSON(), url: "/parent" }),
-              }, 8000);
-              const testData = testRes.ok ? await testRes.json().catch(() => ({})) : {};
-              testDelivered = Boolean(testRes.ok && (testData.sent || testData.success));
-            }
-          } catch (_) {
-            testDelivered = false;
-          }
-          if (testDelivered) {
-            alert("Notifications enabled! Test alert phone par bhej diya gaya hai.");
-          } else {
-            alert("Notifications saved! Agar test alert phone par nazar na aaye to Chrome aur Phone ki notification settings check karein.");
-          }
-        } else {
-          // Save to database failed -> keep banners visible so parent can retry!
-          alert("Notifications save nahi ho sakin. Internet check karke dobara Enable dabain.");
-          await checkPushNotificationBanner();
-        }
-      } catch (err) {
-        _setPushEnableButtonsLoading(false);
-        alert("Notifications enable nahi ho sakin (HTTPS aur Chrome/Safari zaroori hai).");
-        await checkPushNotificationBanner();
+        // Ask only from a direct tap. A retry when permission is already granted never prompts again.
+        const permission = Notification.permission === "default"
+          ? await Notification.requestPermission() : Notification.permission;
+        if (permission === "granted") ready = await syncParentPushSubscription();
+      } catch (_) {
+        ready = false;
       } finally {
         enablingParentPush = false;
         _setPushEnableButtonsLoading(false);
+      }
+      if (!parentSessionVerified) return;
+      if (ready) {
+        pushDeviceState = "ready";
+        document.getElementById("push-optin-banner")?.classList.add("hidden");
+        document.getElementById("modal-push-nudge")?.classList.add("hidden");
+        document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
+        renderParentPhoneSetup();
+        testParentPhoneAlert();
+      } else {
+        dismissPushNudge();
+        checkPushNotificationBanner();
+        if (Notification.permission === "granted" && !parentPushRecoveryTimer) {
+          parentPushRecoveryTimer = setTimeout(() => {
+            parentPushRecoveryTimer = null;
+            if (navigator.onLine && !document.hidden) checkPushNotificationBanner();
+          }, 15000);
+        }
       }
     }
 
@@ -1467,17 +1654,25 @@
     function showParentDashboard(opts = {}) {
       document.getElementById("view-splash")?.classList.add("hidden");
       document.getElementById("view-login").classList.add("hidden");
-      document.getElementById("view-kid-mode").classList.add("hidden");
-      document.getElementById("view-parent-dashboard").classList.remove("hidden");
+      if (!activeKidModeStudent) {
+        document.getElementById("view-kid-mode").classList.add("hidden");
+        document.getElementById("view-parent-dashboard").classList.remove("hidden");
+      }
 
       const fam = currentFamilyData.family;
       const fee = currentFamilyData.fee_info;
-      // Check notification subscription immediately on opening the app (even from instant cache) so unsubscribed parents always get the popup right away!
-      checkPushNotificationBanner();
-      if (!opts.fromCache) {
-        loadParentNotifications();
+      if (opts.fromCache) setParentRefreshWarning(true);
+      renderParentPhoneSetup();
+      if (!opts.fromCache && !activeKidModeStudent) {
+        if (pendingInboxFromPush) {
+          pendingInboxFromPush = false;
+          openParentNotifications();
+        } else {
+          loadParentNotifications();
+        }
+        checkPushNotificationBanner();
       }
-      const settings = currentFamilyData.settings;
+      const settings = currentFamilyData.settings || {};
       const students = currentFamilyData.students;
       const partialPayment = fee.status === "PARTIALLY_PAID";
       const amountDue = partialPayment ? fee.balance_due : fee.base_fee;
@@ -1493,14 +1688,17 @@
 
       updateFeeBadgeText();
 
-      // Settings numbers & flexible online payment accounts
-      document.getElementById("disp-jazzcash-num").innerText = settings.jazzcash_number || "03001234567";
-      document.getElementById("disp-jazzcash-title").innerText = settings.jazzcash_title || "PEMS ACADEMY";
-      document.getElementById("disp-easypaisa-num").innerText = settings.easypaisa_number || "03451234567";
-      document.getElementById("disp-easypaisa-title").innerText = settings.easypaisa_title || "PEMS ACADEMY";
-      try { populateParentPaymentMethods(settings); } catch (e) { console.warn("Payment methods render skipped", e); }
-
-      renderSiblingTabs(Boolean(opts.isRefresh));
+      const billingOk = fee.status !== "UNAVAILABLE";
+      parentBillingAvailable = billingOk && parentSessionVerified && !opts.fromCache;
+      document.getElementById("parent-fee-amounts").classList.toggle("hidden", !billingOk);
+      document.getElementById("parent-fee-due").classList.toggle("hidden", !billingOk);
+      document.getElementById("parent-billing-warning").classList.toggle("hidden", billingOk);
+      document.getElementById("parent-billing-warning-copy").textContent = parentText(
+        "Fees couldn’t be refreshed. The rest of your portal is available.",
+        "Fees ka record load nahi hua. Baqi portal use kar sakte hain."
+      );
+      populateParentPaymentMethods(settings);
+      renderSiblingTabs(Boolean(opts.isRefresh), Boolean(opts.fromCache));
       renderParentNotices();
     }
 
@@ -1508,9 +1706,14 @@
       const sel = document.getElementById("parent-pay-method");
       if (!sel) return;
       const onlineMethods = (Array.isArray(settings.payment_methods) ? settings.payment_methods : [])
-        .filter(m => m && m.enabled && m.code !== "CASH");
-      if (!onlineMethods.length) {
-        sel.innerHTML = `<option value="JAZZCASH" data-id="">JazzCash</option>`;
+        .filter(m => m && m.enabled && m.code !== "CASH" && String(m.account_number || "").trim());
+      const showPayment = parentBillingAvailable && onlineMethods.length > 0;
+      document.getElementById("parent-online-payment")?.classList.toggle("hidden", !showPayment);
+      document.getElementById("parent-online-fee-row")?.classList.toggle("hidden", !showPayment);
+      document.getElementById("fee-surcharge-notice")?.classList.toggle("hidden", !showPayment);
+      if (!showPayment) {
+        sel.innerHTML = "";
+        document.getElementById("disp-jazzcash-num").textContent = "";
         return;
       }
       const prevId = sel.selectedOptions?.[0]?.dataset?.id || "";
@@ -1519,7 +1722,7 @@
       ).join("");
       if (prevId) {
         const match = Array.from(sel.options).find(o => o.dataset.id === prevId);
-        if (match) sel.value = match.value;
+        if (match) sel.selectedIndex = Array.from(sel.options).indexOf(match);
       }
       onParentPayMethodChange();
     }
@@ -1528,8 +1731,9 @@
       const sel = document.getElementById("parent-pay-method");
       const opt = sel?.selectedOptions?.[0];
       if (!opt || !currentFamilyData) return;
-      if (opt.dataset.number) document.getElementById("disp-jazzcash-num").innerText = opt.dataset.number;
-      if (opt.dataset.title) document.getElementById("disp-jazzcash-title").innerText = opt.dataset.title;
+      document.getElementById("disp-jazzcash-num").innerText = opt.dataset.number || "";
+      document.getElementById("disp-jazzcash-title").innerText = opt.dataset.title || "";
+      document.getElementById("disp-pay-method-label").textContent = opt.textContent;
       if (opt.dataset.fee !== undefined && opt.dataset.fee !== "") {
         const extra = Number(opt.dataset.fee) || 0;
         const fee = currentFamilyData.fee_info || {};
@@ -1544,6 +1748,12 @@
       const fee = currentFamilyData.fee_info;
       const badge = document.getElementById("fee-status-badge");
 
+      if (fee.status === "UNAVAILABLE") {
+        badge.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-900";
+        badge.innerText = parentText("Unavailable", "Abhi dastiyab nahi");
+        document.getElementById("fee-balance-notice").classList.add("hidden");
+        return;
+      }
       if (fee.status === "PAID") {
         badge.className = "px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800";
         badge.innerText = currentLang === "ur" ? "Fees Jama Ho Chuki Hai" : "Paid (" + (fee.payment_method || "CASH") + ")";
@@ -1578,7 +1788,7 @@
     let childDetailsReqSeq = 0;
     let childDetailsAbortCtrl = null;
 
-    function renderSiblingTabs(skipReloadIfSame = false) {
+    function renderSiblingTabs(skipReloadIfSame = false, cacheOnly = false) {
       const students = currentFamilyData.students || [];
       document.getElementById("siblings-count-label").innerText = students.length === 1 ? "1 Student" : `${students.length} Siblings`;
 
@@ -1597,13 +1807,14 @@
 
       const activeStudent = students[selectedStudentIndex];
       if (!skipReloadIfSame || activeStudent.id !== lastLoadedChildId) {
-        loadSelectedChildDetails(activeStudent);
+        loadSelectedChildDetails(activeStudent, cacheOnly);
       }
     }
 
     function selectChild(idx) {
+      if (selectedStudentIndex === idx && lastLoadedChildId) return;
       selectedStudentIndex = idx;
-      renderSiblingTabs(false);
+      renderSiblingTabs(false, !navigator.onLine);
     }
 
     function retryLoadCurrentChild() {
@@ -1612,7 +1823,7 @@
       if (activeStudent) loadSelectedChildDetails(activeStudent);
     }
 
-    async function loadSelectedChildDetails(student) {
+    async function loadSelectedChildDetails(student, cacheOnly = false) {
       if (!student) return;
       const reqSeq = ++childDetailsReqSeq;
       if (childDetailsAbortCtrl) {
@@ -1620,7 +1831,13 @@
       }
       childDetailsAbortCtrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
 
-      lastLoadedChildId = student.id;
+      lastLoadedChildId = cacheOnly ? null : student.id;
+      document.getElementById("parent-child-refresh")?.classList.add("hidden");
+      const showChildStale = () => {
+        const copy = document.getElementById("parent-child-refresh-copy");
+        if (copy) copy.textContent = parentText("Showing saved student records.", "Student ka purana record dikh raha hai.");
+        document.getElementById("parent-child-refresh")?.classList.remove("hidden");
+      };
       document.getElementById("child-card-name").innerText = student.name;
       document.getElementById("child-card-school").innerText = student.school_name || "PEMS Academy";
       document.getElementById("child-card-class").innerText = student.class_level;
@@ -1682,6 +1899,12 @@
         if (quizContainer) quizContainer.innerHTML = `<p class="text-xs text-slate-400">${currentLang === "ur" ? "Test scores load ho rahe hain..." : "Loading test scores..."}</p>`;
       }
 
+      if (cacheOnly) {
+        if (hasCachedChild) showChildStale();
+        return;
+      }
+      const controller = childDetailsAbortCtrl;
+      const timeout = controller ? setTimeout(() => controller.abort(), 11000) : null;
       try {
         const fetchOpts = { credentials: "same-origin" };
         if (childDetailsAbortCtrl) fetchOpts.signal = childDetailsAbortCtrl.signal;
@@ -1694,6 +1917,8 @@
             if (attContainer) attContainer.innerHTML = errHtml;
             if (quizContainer) quizContainer.innerHTML = "";
           }
+          if (hasCachedChild) showChildStale();
+          lastLoadedChildId = null;
           return;
         }
         const data = await res.json();
@@ -1702,25 +1927,30 @@
         renderChildPayload(data);
 
       } catch (err) {
-        if (err && err.name === "AbortError") return;
         if (reqSeq !== childDetailsReqSeq || lastLoadedChildId !== student.id) return;
-        console.error("Error loading child details", err);
+        lastLoadedChildId = null;
+        if (hasCachedChild) showChildStale();
         if (!hasCachedChild) {
           const errHtml = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2"><span>${currentLang === "ur" ? "Internet masla — record load nahi ho saka." : "Network error — could not load record."}</span><button type="button" onclick="retryLoadCurrentChild()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]">${currentLang === "ur" ? "Dobara Try Karein" : "Retry"}</button></div>`;
           if (attContainer) attContainer.innerHTML = errHtml;
           if (quizContainer) quizContainer.innerHTML = "";
         }
+      } finally {
+        if (timeout) clearTimeout(timeout);
       }
     }
 
     function renderParentNotices() {
       const feed = document.getElementById("parent-notice-feed");
       const list = currentFamilyData.announcements || [];
+      const stale = currentFamilyData.announcements_available === false
+        ? `<p class="text-xs text-amber-800">${parentText("Notices couldn’t be refreshed.", "Notice board load nahi hua.")} <button type="button" class="underline" onclick="refreshParentSession(true)">Retry / Dobara try karein</button></p>`
+        : "";
       if (list.length === 0) {
-        feed.innerHTML = `<p class="text-xs text-slate-400">No notices posted.</p>`;
+        feed.innerHTML = stale || `<p class="text-xs text-slate-400">${parentText("No notices posted.", "Abhi koi notice nahi hai.")}</p>`;
         return;
       }
-      feed.innerHTML = list.map(a => `
+      feed.innerHTML = stale + list.map(a => `
         <div class="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-xs">
           <div class="flex justify-between items-start mb-1">
             <h4 class="font-bold text-slate-900">${escapeHtml(a.title)}</h4>
@@ -1764,14 +1994,23 @@
       return parentPaymentRequestId;
     }
 
-    function copyText(elemId) {
-      const text = document.getElementById(elemId).innerText;
-      navigator.clipboard.writeText(text);
-      alert(currentLang === "ur" ? "Number Copy Ho Gaya: " + text : "Copied: " + text);
+    async function copyText(elemId) {
+      if (!parentBillingAvailable) return;
+      const text = document.getElementById(elemId).innerText.trim();
+      if (!text) return;
+      const status = document.getElementById("payment-submit-status");
+      try {
+        await navigator.clipboard.writeText(text);
+        if (status) status.textContent = parentText("Account number copied.", "Account number copy ho gaya.");
+      } catch (_) {
+        if (status) status.textContent = parentText("Couldn’t copy. Press and hold the number to copy it.", "Copy nahi hua. Number ko daba kar copy karein.");
+      }
+      status?.classList.remove("hidden");
     }
 
     async function submitParentPayment(e) {
       e.preventDefault();
+      if (!parentBillingAvailable) return;
       const statusEl = document.getElementById("payment-submit-status");
       const btnEl = document.getElementById("btn-submit-tid");
       const showPayStatus = (msg, isError) => {
@@ -1820,6 +2059,11 @@
           try { sessionStorage.removeItem(`pems_payment_request_${currentFamilyData.family.id}`); } catch (_) {}
           parentPaymentRequestId = "";
           refreshParentSession(false);
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = btnEl.dataset.originalHtml || "Submit";
+          }
+          document.getElementById("parent-tx-ref").value = "";
         } else {
           showPayStatus(resData.error || (currentLang === "ur" ? "Payment submit nahi ho saki." : "Error submitting payment"), true);
           if (btnEl) {
@@ -1923,6 +2167,7 @@
       const expectedPin = (currentFamilyData.family || {}).parent_pin || "1234";
 
       if (pin === expectedPin) {
+        activeKidModeStudent = null;
         document.getElementById("view-kid-mode").classList.add("hidden");
         document.getElementById("view-parent-dashboard").classList.remove("hidden");
       } else if (pin !== null) {
@@ -1943,7 +2188,10 @@
 
       window.addEventListener("appinstalled", () => {
         deferredInstallPrompt = null;
+        installedFromThisPage = true;
         document.getElementById("pwa-install-banner")?.classList.add("hidden");
+        renderParentPhoneSetup();
+        checkPushNotificationBanner();
       });
 
       updateInstallAndBrowserGuides();

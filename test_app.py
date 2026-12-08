@@ -1428,6 +1428,75 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(sess_res.status_code, 200)
             self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
 
+    def test_parent_billing_outage_does_not_block_login_or_clear_existing_cookie(self):
+        family = {
+            "id": "family-billing-degraded", "guardian_phone": "03001112222",
+            "guardian_name": "Test Parent", "password": "DEMO-PASSWORD",
+            "students": [], "custom_monthly_fee": 1500,
+        }
+        billing_ok = False
+
+        def db_get(url, **kwargs):
+            if "/families" in url:
+                return response([family])
+            if "/fee_invoices" in url:
+                return response([], ok=billing_ok, status_code=200 if billing_ok else 503)
+            return response([])
+
+        with patch.object(app.requests, "get", side_effect=db_get):
+            serializer = app.app.session_interface.get_signing_serializer(app.app)
+            legacy = serializer.dumps({"_permanent": True, "parent_family_id": family["id"]})
+            self.client.set_cookie(app.app.config["SESSION_COOKIE_NAME"], legacy)
+            existing = self.client.get("/api/parent/session")
+            self.assertEqual(existing.status_code, 200)
+            self.assertEqual(existing.json["fee_info"]["status"], "UNAVAILABLE")
+            self.assertEqual(existing.json["settings"]["payment_methods"], [])
+            new_client = app.app.test_client()
+            login = new_client.post("/api/parent/login", json={"phone": "03001112222", "password": "demo-password"})
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(login.json["family"]["id"], family["id"])
+            billing_ok = True
+            for client in (self.client, new_client):
+                recovered = client.get("/api/parent/session")
+                self.assertEqual(recovered.status_code, 200)
+                self.assertNotEqual(recovered.json["fee_info"]["status"], "UNAVAILABLE")
+                self.assertFalse(any(m.get("account_number") == "03001234567"
+                                     for m in recovered.json["settings"]["payment_methods"]))
+
+    def test_parent_lookup_outage_is_not_reported_as_a_bad_password(self):
+        with patch.object(app.requests, "get", return_value=response([], ok=False, status_code=503)):
+            login = self.client.post("/api/parent/login", json={"phone": "03001112222", "password": "demo"})
+        self.assertEqual(login.status_code, 503)
+        self.assertNotIn("Incorrect", login.json["error"])
+
+    def test_parent_attendance_failure_is_not_returned_as_empty_records(self):
+        student = {"id": "s1", "family_id": "f1", "class_level": "X"}
+        def db_get(url, **kwargs):
+            if "/students" in url:
+                return response([student])
+            if "/attendance" in url:
+                return response([], ok=False, status_code=503)
+            return response([])
+        with self.client.session_transaction() as session:
+            session["parent_family_id"] = "f1"
+        with patch.object(app.requests, "get", side_effect=db_get):
+            result = self.client.get("/api/student/s1/details")
+        self.assertEqual(result.status_code, 502)
+        self.assertNotIn("attendance", result.json)
+
+    def test_parent_push_retries_transient_rejection_but_not_expired_device(self):
+        sub = {"endpoint": "https://push.example/fixture"}
+        transient_response = response([], ok=False, status_code=503)
+        transient_response.headers = {}
+        transient = app.WebPushException("temporary", response=transient_response)
+        expired = app.WebPushException("expired", response=response([], ok=False, status_code=410))
+        with patch.object(app, "webpush", side_effect=[transient, None]) as send, patch.object(app.time, "sleep"):
+            self.assertEqual(app._deliver_single_push(sub, "{}", retry_transient=True)[0], "sent")
+            self.assertEqual(send.call_count, 2)
+        with patch.object(app, "webpush", side_effect=expired) as send:
+            self.assertEqual(app._deliver_single_push(sub, "{}", retry_transient=True)[0], "expired")
+            send.assert_called_once()
+
     def test_prechange_signed_session_cookies_still_work_for_all_roles(self):
         app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
         serializer = app.app.session_interface.get_signing_serializer(app.app)
