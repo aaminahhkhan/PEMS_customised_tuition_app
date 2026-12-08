@@ -5771,7 +5771,7 @@ def _deliver_single_push(sub_info, payload, retry_transient=False):
             return "failed", endpoint, "Push service request failed."
 
 
-def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", preloaded_subs=None):
+def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", preloaded_subs=None, *, record_history=True):
     tag_str = str(tag or "")
     if tag_str.startswith("ann-"):
         kind = "announcement"
@@ -5783,7 +5783,7 @@ def send_push_to_family(family_id, title, body, url="/parent", tag="pems-fee", p
         kind = "fee"
     # Announcements are already read directly from Supabase's announcements table in /api/parent/notifications,
     # so skip writing N duplicate copies into parent_notif_history during large announcement blasts.
-    if kind != "announcement":
+    if record_history and kind != "announcement":
         append_notif_history(family_id, title, body, kind=kind)
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return {"sent": 0, "failed": 0, "no_subscription": 1, "errors": ["VAPID keys not configured on server."]}
@@ -6074,6 +6074,26 @@ def parent_notifications():
 
     results.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
     return jsonify({"notifications": results[:30]})
+
+
+@app.post("/api/admin/parent-push/test")
+def admin_test_parent_push():
+    if session.get("role") != "admin":
+        return jsonify({"error": "Admin access required."}), 403
+    data = request.get_json(silent=True)
+    family_id = data.get("family_id") if isinstance(data, dict) else None
+    if not isinstance(family_id, str) or not family_id.strip():
+        return jsonify({"error": "Select one family."}), 400
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return jsonify({"error": "Phone push is unavailable on the server."}), 503
+    result = send_push_to_family(
+        family_id.strip(),
+        "PEMS Academy — Test Alert",
+        "This is a test of your PEMS phone notifications.",
+        tag=f"parent-test-{secrets.token_hex(8)}",
+        record_history=False,
+    )
+    return jsonify({key: result[key] for key in ("sent", "failed", "no_subscription", "errors")})
 
 
 @app.route("/api/fees/send-reminder", methods=["POST"])
