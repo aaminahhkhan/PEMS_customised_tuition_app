@@ -312,8 +312,8 @@
         </select>
         <select id="family-status-filter" onchange="renderFamilyDirectory()" class="border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="ALL">All Status</option>
-          <option value="LOGGED_IN">✓ Logged In</option>
-          <option value="NOT_LOGGED_IN">Not Logged In</option>
+          <option value="LOGGED_IN">Has signed in</option>
+          <option value="NOT_LOGGED_IN">No sign-in recorded</option>
           <option value="SUBSCRIBED">🔔 Subscribed</option>
           <option value="NOT_SUBSCRIBED">🔕 Not Subscribed</option>
         </select>
@@ -321,12 +321,17 @@
 
       <!-- Clickable Login & Push Adoption Filter Pills -->
       <div id="families-adoption-summary" class="flex flex-wrap items-center gap-2 mb-3 text-xs">
-        <button type="button" id="fam-pill-logged" onclick="toggleFamilyStatusPill('LOGGED_IN')" title="Click to filter Logged In families" class="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold transition cursor-pointer">
-          ✓ Logged In: <span id="fam-stat-logged">0</span> / <span id="fam-stat-total">0</span>
+        <button type="button" id="fam-pill-logged" onclick="toggleFamilyStatusPill('LOGGED_IN')" title="Show families with a recorded sign-in" class="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold transition cursor-pointer">
+          Has signed in: <span id="fam-stat-logged">0</span> / <span id="fam-stat-total">0</span>
         </button>
         <button type="button" id="fam-pill-push" onclick="toggleFamilyStatusPill('SUBSCRIBED')" title="Click to filter Subscribed families" class="px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold transition cursor-pointer">
           🔔 Subscribed: <span id="fam-stat-push">0</span> / <span id="fam-stat-total-2">0</span>
         </button>
+      </div>
+
+      <div class="flex items-center gap-2 mb-2">
+        <button type="button" id="families-refresh-btn" onclick="loadFamilies(true)" class="px-2 py-1 text-xs font-bold text-indigo-700 underline">Refresh status</button>
+        <span id="families-refresh-status" class="text-xs text-slate-500" role="status"></span>
       </div>
 
       <div id="families-container" class="space-y-2">
@@ -1891,18 +1896,53 @@
     }
 
     // 3. FAMILIES & SIBLINGS
-    async function loadFamilies() {
+    let familiesLoadPromise = null;
+    let familiesLoadedAt = 0;
+
+    function loadFamilies(keepVisible = false) {
+      if (familiesLoadPromise) return familiesLoadPromise;
+      familiesLoadPromise = refreshFamilyDirectory(keepVisible).finally(() => { familiesLoadPromise = null; });
+      return familiesLoadPromise;
+    }
+
+    async function refreshFamilyDirectory(keepVisible) {
       const container = document.getElementById("families-container");
-      container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">Loading directory...</p>`;
+      const btn = document.getElementById("families-refresh-btn");
+      const status = document.getElementById("families-refresh-status");
+      const keepList = keepVisible && Boolean(familiesLoadedAt);
+      if (!keepList) container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">Loading directory...</p>`;
+      if (btn) btn.disabled = true;
+      if (status) status.textContent = "Refreshing…";
       try {
-        const res = await fetch("/api/families");
+        const res = await fetch("/api/families", {cache: "no-store", signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(15000) : undefined});
         if (!res.ok) throw new Error(`Family request failed (${res.status})`);
         currentFamiliesList = await res.json();
+        familiesLoadedAt = Date.now();
         renderFamilyDirectory();
+        if (status) status.textContent = "Updated just now";
       } catch (e) {
         console.error("Error loading families", e);
-        container.innerHTML = `<p class="text-center text-rose-500 py-8 text-xs">Error loading families</p>`;
+        if (!keepList) container.innerHTML = `<p class="text-center text-rose-500 py-8 text-xs">Error loading families</p>`;
+        if (status) status.textContent = keepList ? "Couldn’t refresh. Showing the last loaded list." : "Couldn’t refresh. Try again.";
+      } finally {
+        if (btn) btn.disabled = false;
       }
+    }
+
+    function refreshVisibleFamilies() {
+      const tab = document.getElementById("tab-families");
+      if (!document.hidden && tab && !tab.classList.contains("hidden") && Date.now() - familiesLoadedAt > 10000) {
+        loadFamilies(true);
+      }
+    }
+    document.addEventListener("visibilitychange", refreshVisibleFamilies);
+    window.addEventListener("focus", refreshVisibleFamilies);
+
+    function familySignInLabel(family) {
+      if (!family.last_login_at) return "No sign-in recorded";
+      const date = new Date(family.last_login_at);
+      return Number.isNaN(date.getTime()) ? "Sign-in recorded" :
+        "Last sign-in: " + date.toLocaleString(undefined, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
     }
 
     function renderFamilyDirectory() {
@@ -1977,8 +2017,8 @@
                   <p class="text-xs text-slate-500 mt-0.5 whitespace-nowrap">${escapeHtml(fam.guardian_phone || "No phone")}</p>
                   <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
                     ${fam.has_logged_in
-                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" title="${fam.last_login_at ? 'Last login: ' + new Date(fam.last_login_at).toLocaleString() : 'Logged in'}">✓ Logged in</span>`
-                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 whitespace-nowrap">Not logged in</span>`}
+                      ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" >${escapeHtml(familySignInLabel(fam))}</span>`
+                      : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 whitespace-nowrap">No sign-in recorded</span>`}
                     ${fam.push_subscribed
                       ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">🔔 Subscribed (${fam.push_devices})</span>`
                       : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-400 whitespace-nowrap">🔕 No push</span>`}
@@ -3205,7 +3245,7 @@
                 <i class="fa-regular fa-copy"></i><span>Copy</span>
               </button>
             ` : ""}
-            <span class="px-2 py-1 rounded-lg text-[10px] font-bold ${fam.has_logged_in ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}">${fam.has_logged_in ? "✓ Active" : "Not Logged In"}</span>
+            <span class="px-2 py-1 rounded-lg text-[10px] font-bold ${fam.has_logged_in ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}">${escapeHtml(familySignInLabel(fam))}</span>
             <span class="px-2 py-1 rounded-lg text-[10px] font-bold ${fam.push_subscribed ? "bg-indigo-50 text-indigo-700 border border-indigo-200" : "bg-slate-100 text-slate-400"}">${fam.push_subscribed ? "🔔 Push" : "🔕"}</span>
           </div>
 

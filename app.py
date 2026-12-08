@@ -2167,7 +2167,7 @@ def handle_families():
             fam["push_subscribed"] = p_count > 0
             fam["last_login_at"] = act.get("last_login_at")
             fam["login_count"] = int(act.get("login_count") or 0)
-            fam["has_logged_in"] = bool(act.get("last_login_at")) or p_count > 0
+            fam["has_logged_in"] = bool(act.get("last_login_at"))
         if pending_migrations:
             _start_background_password_migration(pending_migrations)
         return jsonify(families)
@@ -6140,34 +6140,59 @@ FEE_REMINDER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 PARENT_ACTIVITY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parent_activity.json")
 
 
+_parent_activity_write_lock = threading.Lock()
+_parent_activity_memory_lock = threading.Lock()
+_parent_activity_recent = {}
+
+
 def load_parent_activity():
-    remote = supabase_kv_get("parent_activity")
-    if isinstance(remote, dict):
-        return remote
-    if not os.path.exists(PARENT_ACTIVITY_FILE):
-        return {}
+    """Merge login history rather than letting an older storage copy mask a recent sign-in."""
+    combined = {}
+
+    def merge(entries):
+        if not isinstance(entries, dict):
+            return
+        for fid, entry in entries.items():
+            if not isinstance(entry, dict) or not entry.get("last_login_at"):
+                continue
+            previous = combined.get(fid, {})
+            if str(entry["last_login_at"]) >= str(previous.get("last_login_at") or ""):
+                combined[fid] = dict(entry)
+
+    merge(supabase_kv_get("parent_activity"))
     try:
         with open(PARENT_ACTIVITY_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+            merge(json.load(f))
+    except (OSError, ValueError):
+        pass
+    with _parent_activity_memory_lock:
+        merge(_parent_activity_recent)
+    return combined
 
 
 def record_parent_login(family_id):
     if not family_id:
         return
-    data = load_parent_activity()
-    entry = data.get(family_id) or {}
-    entry["last_login_at"] = datetime.now(timezone.utc).isoformat()
-    entry["login_count"] = int(entry.get("login_count") or 0) + 1
-    data[family_id] = entry
-    supabase_kv_set("parent_activity", data)
-    try:
-        with open(PARENT_ACTIVITY_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except OSError:
-        pass
+    with _parent_activity_write_lock:
+        data = load_parent_activity()
+        entry = dict(data.get(family_id) or {})
+        entry["last_login_at"] = datetime.now(timezone.utc).isoformat()
+        entry["login_count"] = int(entry.get("login_count") or 0) + 1
+        data[family_id] = entry
+        # Visible to Admin even if durable storage is temporarily unavailable;
+        # the caller still records login in a background thread.
+        if not app.config.get("TESTING"):
+            with _parent_activity_memory_lock:
+                _parent_activity_recent[family_id] = entry
+        try:
+            pending_path = PARENT_ACTIVITY_FILE + ".pending"
+            with open(pending_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(pending_path, PARENT_ACTIVITY_FILE)
+        except OSError:
+            logging.warning("Could not cache parent sign-in history on disk.")
+        if not supabase_kv_set("parent_activity", data) and _supabase_kv_enabled():
+            logging.warning("Could not persist parent sign-in history to shared storage.")
 
 
 def load_reminder_log():

@@ -1428,6 +1428,27 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(sess_res.status_code, 200)
             self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
 
+    def test_parent_login_history_prefers_newer_local_record_over_stale_shared_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "parent_activity.json"
+            path.write_text(json.dumps({
+                "fixture": {"login_count": 2, "last_login_at": "2026-12-08T07:09:25+00:00"}
+            }), encoding="utf-8")
+            stale = {
+                "fixture": {"login_count": 1, "last_login_at": "2026-12-08T07:08:43+00:00"},
+                "other": {"login_count": 1, "last_login_at": "2026-12-07T10:00:00+00:00"},
+            }
+            with patch.object(app, "PARENT_ACTIVITY_FILE", str(path)), \
+                 patch.object(app, "supabase_kv_get", return_value=stale), \
+                 patch.object(app, "supabase_kv_set", return_value=False), \
+                 patch.object(app, "_parent_activity_recent", {}):
+                result = app.load_parent_activity()
+                self.assertEqual(result["fixture"]["login_count"], 2)
+                self.assertIn("other", result)
+                app.record_parent_login("fixture")
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["fixture"]["login_count"], 3)
+                self.assertIn("other", app.load_parent_activity())
+
     def test_parent_billing_outage_does_not_block_login_or_clear_existing_cookie(self):
         family = {
             "id": "family-billing-degraded", "guardian_phone": "03001112222",

@@ -88,7 +88,7 @@ async function run() {
   });
   const contexts = [];
   try {
-    async function fixture({ marker = false, permission = "denied", device = "Pixel 7", query = "", serviceWorkers = "block" } = {}) {
+    async function fixture({ marker = false, permission = "denied", device = "Pixel 7", query = "", serviceWorkers = "block", failBrowserSubscribe = false } = {}) {
       const context = await browser.newContext({ ...devices[device], serviceWorkers });
       contexts.push(context);
       await context.route("**/*", r => r.request().url().startsWith(origin) ? r.continue() : r.abort());
@@ -96,7 +96,8 @@ async function run() {
       page.setDefaultTimeout(9000);
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
-      await page.addInitScript(({ marker, permission, serviceWorkers }) => {
+      await page.addInitScript(({ marker, permission, serviceWorkers, failBrowserSubscribe }) => {
+        window.pemsTestFailBrowserSubscribe = failBrowserSubscribe;
         localStorage.setItem("pems_lang", "en");
         if (marker) localStorage.setItem("pems_parent_logged_in", "1");
         let current = sessionStorage.getItem("pems-fixture-permission") || permission;
@@ -111,14 +112,17 @@ async function run() {
             toJSON: () => ({ endpoint: "https://push.example/device", keys: { p256dh: "fixture", auth: "fixture" } }) };
           let saved = current === "granted" ? sub : null;
           const registration = { active: true, pushManager: {
-            getSubscription: async () => saved, subscribe: async () => saved = sub
+            getSubscription: async () => saved, subscribe: async () => {
+              if (window.pemsTestFailBrowserSubscribe) throw new DOMException("fixture browser failure", "AbortError");
+              return saved = sub;
+            }
           } };
           Object.defineProperty(navigator, "serviceWorker", { value: {
             register: async () => registration, ready: Promise.resolve(registration),
             getRegistration: async () => registration, addEventListener() {}
           } });
         }
-      }, { marker, permission, serviceWorkers });
+      }, { marker, permission, serviceWorkers, failBrowserSubscribe });
       await page.goto(origin + "/parent" + query);
       return { page, context, errors };
     }
@@ -205,6 +209,23 @@ async function run() {
     assert.equal(cfg.hits["/api/parent/push/test-self"], 1);
     await f.context.close();
     console.log("PASS: dismissal survives reopening; enabling registers once and sends a test; reopening stays quiet");
+
+    reset();
+    f = await fixture({ marker: true, permission: "default", failBrowserSubscribe: true });
+    await visible(f.page, "#modal-push-nudge");
+    await f.page.locator("#push-nudge-allow-btn").click();
+    await contains(f.page, "#push-banner-body", "Chrome couldn’t register this phone");
+    assert.equal(cfg.hits["/api/parent/push/subscribe"] || 0, 0);
+    await f.page.evaluate(() => { window.pemsTestFailBrowserSubscribe = false; });
+    await f.page.locator("#push-banner-btn").click();
+    await contains(f.page, "#parent-phone-setup-title", "Phone alerts are on");
+    assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
+    await contains(f.page, "#pwa-install-btn", "How to install");
+    await f.page.locator("#pwa-install-btn").click();
+    await visible(f.page, "#parent-install-help");
+    assert.deepEqual(f.errors, []);
+    await f.context.close();
+    console.log("PASS: Chrome failure is identified without a server call; Retry recovers; install help is inline");
 
     reset({ pushStatus: 503 });
     f = await fixture({ marker: true, permission: "granted" });

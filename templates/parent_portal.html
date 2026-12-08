@@ -204,6 +204,8 @@
           </button>
         </div>
 
+        <p id="parent-install-help" class="hidden text-xs text-slate-600" role="status"></p>
+
         <!-- PUSH NOTIFICATION OPT-IN / DENIED / STATUS BANNER -->
         <div id="push-optin-banner" class="hidden bg-indigo-50 border-2 border-indigo-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -522,7 +524,7 @@
         </button>
       </div>
       <div id="modal-notif-enable-bar" class="hidden px-4 pt-3">
-        <button type="button" onclick="enableParentPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
+        <button id="modal-notif-enable-btn" type="button" onclick="enableParentPushNotifications()" class="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-sm flex items-center justify-center gap-2">
           <i class="fa-solid fa-bell"></i> <span>Turn On Phone Notifications</span>
         </button>
       </div>
@@ -558,7 +560,6 @@
     let checkingPushBannerPromise = null;
     let pushDeviceState = "idle";
     let parentPushTestPending = false;
-    let parentPushRecoveryTimer = null;
     let installedFromThisPage = false;
     let currentFamilyData = null;
     let parentPaymentRequestId = "";
@@ -804,8 +805,6 @@
       parentSessionVerified = false;
       parentBillingAvailable = false;
       pushDeviceState = "idle";
-      if (parentPushRecoveryTimer) clearTimeout(parentPushRecoveryTimer);
-      parentPushRecoveryTimer = null;
       parentInboxLoadedAt = 0;
       parentInboxFamily = null;
       lastSyncedParentPushSub = null;
@@ -1229,22 +1228,40 @@
       }
     }
 
-    async function getReadyServiceWorker(timeoutMs = 3500) {
-      if (!("serviceWorker" in navigator)) return null;
-      let reg = await navigator.serviceWorker.getRegistration("/");
-      if (!reg && swReadyWarmPromise) {
-        reg = await swReadyWarmPromise;
-      }
-      if (!reg) {
-        swReadyWarmPromise = navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
-        reg = await swReadyWarmPromise;
-      }
-      if (!reg) return null;
-      if (reg.active) return reg;
-      return await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise((resolve) => setTimeout(() => resolve(reg), timeoutMs))
-      ]);
+    function pushStep(operation, code, timeoutMs) {
+      let timer;
+      return Promise.race([
+        Promise.resolve().then(operation),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(code)), timeoutMs); })
+      ]).catch(() => { throw new Error(code); }).finally(() => clearTimeout(timer));
+    }
+
+    async function getReadyServiceWorker() {
+      if (!("serviceWorker" in navigator)) throw new Error("browser-start");
+      return pushStep(async () => {
+        let reg = await navigator.serviceWorker.getRegistration("/");
+        if (!reg) reg = await swReadyWarmPromise;
+        if (!reg) reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        if (reg?.active && reg.pushManager) return reg;
+        reg = await navigator.serviceWorker.ready;
+        if (!reg?.active || !reg.pushManager) throw new Error("browser-start");
+        return reg;
+      }, "browser-start", 8000);
+    }
+
+    function parentPushFailureMessage(code) {
+      const copy = {
+        "browser-start": ["Chrome couldn’t start alerts for this page. Reopen this tab and tap Retry.", "Chrome is page ke alerts start nahi kar saka. Tab dobara khol kar Retry karein."],
+        "browser-read": ["Chrome couldn’t check this phone’s alert registration. Tap Retry.", "Chrome is phone ki alert registration check nahi kar saka. Retry dabain."],
+        "browser-subscribe": ["Chrome couldn’t register this phone for alerts. Check your connection and tap Retry.", "Chrome phone ko alerts ke liye register nahi kar saka. Internet check karke Retry karein."],
+        "browser-replace": ["Chrome couldn’t refresh the old alert registration. Tap Retry.", "Chrome purani alert registration refresh nahi kar saka. Retry dabain."],
+        "server-status": ["PEMS couldn’t check your alert registration. Tap Retry.", "PEMS alert registration check nahi kar saka. Retry dabain."],
+        "server-key": ["PEMS phone alerts are temporarily unavailable. Try again in a moment.", "PEMS phone alerts abhi dastiyab nahi. Thori dair baad try karein."],
+        "server-save": ["Chrome registered this phone, but PEMS couldn’t save it. Tap Retry.", "Chrome ne phone register kiya, magar PEMS save nahi kar saka. Retry dabain."],
+        "session-check": ["PEMS couldn’t verify this session for alerts. Reopen the portal without signing out and try again.", "PEMS alerts ke liye session verify nahi kar saka. Sign out kiye baghair portal dobara kholein."]
+      };
+      const message = copy[code] || copy["server-status"];
+      return parentText(message[0], message[1]);
     }
 
     function keysMatchVapid(sub, publicKeyBase64) {
@@ -1331,6 +1348,10 @@
       // Android / Desktop browser (not yet installed)
       if (pwaBanner) {
         pwaBanner.classList.remove("hidden");
+        const label = document.querySelector("#pwa-install-btn span");
+        if (label) label.textContent = deferredInstallPrompt
+          ? parentText("Install app", "App install karein")
+          : parentText("How to install", "Install ka tareeqa");
       }
       return env;
     }
@@ -1424,40 +1445,40 @@
       if (Notification.permission === "granted") {
         const familyId = currentFamilyData.family.id;
         let verifiedInDb = false;
+        let failure = "server-status";
         try {
           const reg = await getReadyServiceWorker();
-          const existingSub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+          const existingSub = await pushStep(() => reg.pushManager.getSubscription(), "browser-read", 4500);
           if (existingSub && existingSub.endpoint) {
             const stRes = await _fetchWithTimeout("/api/parent/push/status", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "same-origin",
               body: JSON.stringify({ endpoint: existingSub.endpoint }),
-            }, 6500);
-            if (stRes.status === 401 || currentFamilyData?.family?.id !== familyId) return;
-            if (!stRes.ok) throw new Error("Push status unavailable");
+            }, 6500).catch(() => { throw new Error("server-status"); });
+            if (currentFamilyData?.family?.id !== familyId) return;
+            if (stRes.status === 401 || stRes.status === 403) throw new Error("session-check");
+            if (!stRes.ok) throw new Error("server-status");
             const stData = stRes.ok ? await stRes.json().catch(() => ({})) : {};
-            if (!stData.enabled) throw new Error("Push service disabled");
+            if (!stData.enabled) throw new Error("server-key");
             if (stData.subscribed && keysMatchVapid(existingSub, stData.public_key)) {
               lastSyncedParentPushSub = existingSub;
               verifiedInDb = true;
             } else {
               // Missing in Supabase or stale VAPID key -> silently re-subscribe & save!
-              verifiedInDb = await syncParentPushSubscription(stData.public_key || null).catch(() => false);
+              verifiedInDb = await syncParentPushSubscription(stData.public_key || null, reg, existingSub);
             }
           } else {
             // Permission is granted, but browser subscription expired/missing -> silently re-subscribe!
-            verifiedInDb = await syncParentPushSubscription().catch(() => false);
+            verifiedInDb = await syncParentPushSubscription(null, reg, null);
           }
-        } catch (_) {
-          verifiedInDb = false;
+        } catch (error) {
+          failure = error?.message || failure;
         }
 
         if (currentFamilyData?.family?.id !== familyId) return;
         pushDeviceState = verifiedInDb ? "ready" : "sync";
         if (verifiedInDb) {
-          if (parentPushRecoveryTimer) clearTimeout(parentPushRecoveryTimer);
-          parentPushRecoveryTimer = null;
           banner.classList.add("hidden");
           nudge?.classList.add("hidden");
           modalEnableBar?.classList.add("hidden");
@@ -1465,17 +1486,14 @@
           // Permission is already granted: a server/network failure is NOT a permission problem.
           // Keep a non-blocking retry banner; never auto-open the permission popup here.
           if (titleEl) titleEl.textContent = "Notifications Need Syncing";
-          if (bodyEl) bodyEl.textContent = parentText(
-            "This phone allows alerts, but PEMS couldn’t connect them yet. Tap Retry.",
-            "Phone alerts allow hain, magar PEMS abhi connect nahi kar saka. Retry dabain."
-          );
+          if (bodyEl) bodyEl.textContent = parentPushFailureMessage(failure);
           if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-rotate-right text-[11px]"></i> <span>Retry</span>';
           btnEl?.classList.remove("hidden");
           banner.classList.remove("hidden");
           modalEnableBar?.classList.add("hidden");
           nudge?.classList.add("hidden");
         }
-        return;
+        return verifiedInDb;
       }
 
       if (Notification.permission === "default") {
@@ -1518,43 +1536,38 @@
       nudge?.classList.add("hidden");
     }
 
-    async function syncParentPushSubscription(knownPublicKey = null) {
+    async function syncParentPushSubscription(knownPublicKey, reg, sub) {
       const familyId = currentFamilyData?.family?.id;
       if (!familyId || !parentSessionVerified) return false;
       let publicKey = knownPublicKey || (EMBEDDED_PUSH_ENABLED && EMBEDDED_VAPID_PUBLIC_KEY ? EMBEDDED_VAPID_PUBLIC_KEY : "");
       if (!publicKey) {
-        const keyRes = await _fetchWithTimeout("/api/parent/push/public-key", { credentials: "same-origin" }, 6500);
-        const keyData = await keyRes.json().catch(() => ({}));
-        if (!keyData.enabled || !keyData.public_key) return false;
+        const keyRes = await _fetchWithTimeout("/api/parent/push/public-key", { credentials: "same-origin" }, 6500)
+          .catch(() => { throw new Error("server-key"); });
+        const keyData = keyRes.ok ? await keyRes.json().catch(() => ({})) : {};
+        if (!keyData.enabled || !keyData.public_key) throw new Error("server-key");
         publicKey = keyData.public_key;
       }
-
-      const reg = await getReadyServiceWorker();
-      if (!reg || !reg.pushManager || currentFamilyData?.family?.id !== familyId) return false;
-
-      let sub = await reg.pushManager.getSubscription();
+      if (currentFamilyData?.family?.id !== familyId || parentLogoutPending) return false;
       if (sub && !keysMatchVapid(sub, publicKey)) {
-        // VAPID key changed on server -> drop stale subscription and create a fresh one
-        await sub.unsubscribe().catch(() => {});
+        const removed = await pushStep(() => sub.unsubscribe(), "browser-replace", 4500);
+        if (!removed) throw new Error("browser-replace");
         sub = null;
       }
       if (!sub) {
-        sub = await reg.pushManager.subscribe({
+        sub = await pushStep(() => reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(publicKey)
-        });
+        }), "browser-subscribe", 10000);
       }
-      if (currentFamilyData?.family?.id !== familyId) return false;
+      if (currentFamilyData?.family?.id !== familyId || parentLogoutPending) return false;
       const res = await _fetchWithTimeout("/api/parent/push/subscribe", {
-        method: "POST",
+        method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          family_id: familyId,
-          subscription: sub.toJSON()
-        })
-      }, 10000);
-      if (!res.ok || currentFamilyData?.family?.id !== familyId) return false;
+        body: JSON.stringify({ family_id: familyId, subscription: sub.toJSON() })
+      }, 12000).catch(() => { throw new Error("server-save"); });
+      if (res.status === 401 || res.status === 403) throw new Error("session-check");
+      if (!res.ok) throw new Error("server-save");
+      if (currentFamilyData?.family?.id !== familyId || parentLogoutPending) return false;
       lastSyncedParentPushSub = sub;
       return true;
     }
@@ -1661,23 +1674,6 @@
       }).join("");
     }
 
-    function _setPushEnableButtonsLoading(isLoading) {
-      const nudgeBtn = document.getElementById("push-nudge-allow-btn");
-      const bannerBtn = document.getElementById("push-banner-btn");
-      if (nudgeBtn) {
-        nudgeBtn.disabled = isLoading;
-        nudgeBtn.innerHTML = isLoading
-          ? `<i class="fa-solid fa-circle-notch fa-spin"></i> <span>Enabling...</span>`
-          : `<i class="fa-solid fa-bell"></i> <span>Allow Notifications</span>`;
-      }
-      if (bannerBtn) {
-        bannerBtn.disabled = isLoading;
-        bannerBtn.innerHTML = isLoading
-          ? `<i class="fa-solid fa-circle-notch fa-spin text-[11px]"></i> <span>Enabling...</span>`
-          : `<i class="fa-solid fa-bell text-[11px]"></i> <span>Enable</span>`;
-      }
-    }
-
     async function testParentPhoneAlert() {
       const status = document.getElementById("parent-phone-test-status");
       const btn = document.getElementById("parent-phone-test-btn");
@@ -1708,41 +1704,36 @@
     }
 
     async function enableParentPushNotifications() {
-      if (enablingParentPush || !parentSessionVerified) return;
+      if (enablingParentPush || !parentSessionVerified || parentLogoutPending) return;
       const env = detectPlatformEnv();
       if (!env.supportsPush) return checkPushNotificationBanner();
       enablingParentPush = true;
-      _setPushEnableButtonsLoading(true);
+      // This action shares the same in-flight check as automatic registration.
+      // Keep the existing action label so a failed Retry does not turn into Enable.
+      const buttons = ["push-nudge-allow-btn", "push-banner-btn", "modal-notif-enable-btn"]
+        .map(id => document.getElementById(id)).filter(Boolean);
+      for (const button of buttons) {
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+      }
+      const progress = document.getElementById("parent-phone-test-status");
+      if (progress) progress.textContent = parentText("Checking phone alerts…", "Phone alerts check ho rahe hain…");
       let ready = false;
       try {
-        // Ask only from a direct tap. A retry when permission is already granted never prompts again.
-        const permission = Notification.permission === "default"
-          ? await Notification.requestPermission() : Notification.permission;
-        if (permission === "granted") ready = await syncParentPushSubscription();
+        if (Notification.permission === "default") await Notification.requestPermission();
+        if (Notification.permission !== "granted") dismissPushNudge();
+        ready = Boolean(await checkPushNotificationBanner() || pushDeviceState === "ready");
       } catch (_) {
         ready = false;
       } finally {
         enablingParentPush = false;
-        _setPushEnableButtonsLoading(false);
-      }
-      if (!parentSessionVerified) return;
-      if (ready) {
-        pushDeviceState = "ready";
-        document.getElementById("push-optin-banner")?.classList.add("hidden");
-        document.getElementById("modal-push-nudge")?.classList.add("hidden");
-        document.getElementById("modal-notif-enable-bar")?.classList.add("hidden");
-        renderParentPhoneSetup();
-        testParentPhoneAlert();
-      } else {
-        dismissPushNudge();
-        checkPushNotificationBanner();
-        if (Notification.permission === "granted" && !parentPushRecoveryTimer) {
-          parentPushRecoveryTimer = setTimeout(() => {
-            parentPushRecoveryTimer = null;
-            if (navigator.onLine && !document.hidden) checkPushNotificationBanner();
-          }, 15000);
+        for (const button of buttons) {
+          button.disabled = false;
+          button.removeAttribute("aria-busy");
         }
+        if (progress) progress.textContent = "";
       }
+      if (ready && parentSessionVerified && !parentLogoutPending) testParentPhoneAlert();
     }
 
     // 2. DASHBOARD DISPLAY
@@ -2293,17 +2284,26 @@
     })();
 
     async function triggerPwaInstall() {
+      const help = document.getElementById("parent-install-help");
       if (deferredInstallPrompt) {
-        deferredInstallPrompt.prompt();
-        try {
-          const choice = await deferredInstallPrompt.userChoice;
-          if (choice && choice.outcome === "accepted") {
-            document.getElementById("pwa-install-banner")?.classList.add("hidden");
-          }
-        } catch (e) {}
+        const promptEvent = deferredInstallPrompt;
         deferredInstallPrompt = null;
-      } else {
-        alert('App install karne ke liye:\nChrome mein upar right side 3 dots (⋮) dabain → "Install app" ya "Add to Home screen" select karein.');
+        try {
+          await promptEvent.prompt();
+          const choice = await promptEvent.userChoice;
+          if (choice?.outcome === "accepted") {
+            document.getElementById("pwa-install-banner")?.classList.add("hidden");
+            help?.classList.add("hidden");
+            return;
+          }
+        } catch (_) {}
+        updateInstallAndBrowserGuides();
+      } else if (help) {
+        help.textContent = parentText(
+          "Chrome isn’t offering the install prompt right now. In the Chrome menu (⋮), look for Install app or Add to Home screen.",
+          "Chrome abhi install ka prompt nahi dikha raha. Chrome menu (⋮) mein Install app ya Add to Home screen dekhein."
+        );
+        help.classList.remove("hidden");
       }
     }
   </script>
