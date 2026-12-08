@@ -5901,7 +5901,7 @@ def push_unsubscribe():
 
 @app.route("/api/parent/push/test-self", methods=["POST"])
 def push_test_self():
-    """Send an immediate high-urgency test push ONLY to the authenticated caller's own registered browser subscription."""
+    """Allow staff diagnostics only. Parent clients never send welcome/test pushes."""
     role = session.get("role")
     is_staff = role in ("admin", "teacher")
     parent_fid = (session.get("parent_family_id") or "").strip()
@@ -5920,7 +5920,7 @@ def push_test_self():
     if _parent_auth_enforced():
         if role == "admin":
             teacher_eps = {(s.get("subscription") or {}).get("endpoint") for s in load_teacher_push_subscriptions()}
-            if endpoint not in teacher_eps and not is_push_endpoint_registered(endpoint):
+            if endpoint not in teacher_eps:
                 return jsonify({"error": "Device subscription is not registered yet."}), 403
         elif role == "teacher":
             entries = [
@@ -5932,6 +5932,10 @@ def push_test_self():
         else:
             if not is_push_endpoint_registered(endpoint, family_id=parent_fid):
                 return jsonify({"error": "Device subscription does not belong to this family account."}), 403
+    # Older open tabs may still call this after enabling alerts. Never send
+    # a diagnostic push to parents; academy alerts use the normal sender.
+    if not is_staff or portal_url != "/teacher":
+        return jsonify({"success": False, "sent": 0}), 410
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
         return jsonify({"error": "Push notifications are not configured on the server."}), 500
     payload = json.dumps({

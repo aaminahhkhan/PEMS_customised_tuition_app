@@ -26,7 +26,7 @@ parent data to staging. Do not send production test alerts.
    Reopen from the icon and confirm the setup status is correct and no permission
    dialog repeats. On iPhone, add the app to the Home Screen first and open it from
    there before turning on alerts. Test both Allow and Block/Maybe later.
-3. Use **Send test alert**. Close the app, lock the phone, then use staging to
+3. Close the app, lock the phone, then use staging to
    publish a test notice to the test family. Confirm it appears in the phone’s
    notification tray, not just in PEMS. Tap the phone alert and confirm it
    opens the parent inbox. Repeat with temporary loss of connectivity.

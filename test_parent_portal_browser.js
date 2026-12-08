@@ -169,7 +169,7 @@ async function run() {
     await f.page.locator("#splash-offline-retry button").click();
     await visible(f.page, "#view-parent-dashboard");
     await hidden(f.page, "#modal-push-nudge");
-    await contains(f.page, "#parent-phone-setup-title", "Phone alerts need attention");
+    await contains(f.page, "#push-banner-title", "Notifications are blocked");
     cfg.sessionDelay = 1600;
     const reopenStart = Date.now();
     await f.page.reload();
@@ -195,33 +195,33 @@ async function run() {
 
     reset();
     f = await fixture({ marker: true, permission: "default" });
-    await visible(f.page, "#modal-push-nudge");
-    await f.page.keyboard.press("Escape");
-    await hidden(f.page, "#modal-push-nudge");
-    await f.page.reload();
     await visible(f.page, "#push-banner-btn");
-    await f.page.waitForTimeout(1000);
-    assert.equal(await f.page.locator("#modal-push-nudge").isVisible(), false);
+    assert.equal(await f.page.locator("#modal-push-nudge").count(), 0);
+    assert.equal(cfg.hits["/api/parent/push/subscribe"] || 0, 0);
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-phone-setup-title", "Phone alerts are on");
-    await contains(f.page, "#parent-phone-test-status", "Test sent.");
+    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
+    await hidden(f.page, "#push-optin-banner");
     assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
-    assert.equal(cfg.hits["/api/parent/push/test-self"], 1);
+    assert.equal(cfg.hits["/api/parent/push/test-self"] || 0, 0);
+    assert.equal(await f.page.locator("#parent-phone-test-btn").count(), 0);
     await f.page.reload();
-    await contains(f.page, "#parent-phone-setup-title", "Phone alerts are on");
-    assert.equal(cfg.hits["/api/parent/push/test-self"], 1);
+    await f.page.waitForFunction(() => document.querySelector("#view-parent-dashboard") &&
+      !document.querySelector("#view-parent-dashboard").classList.contains("hidden"));
+    await hidden(f.page, "#push-optin-banner");
+    assert.equal(cfg.hits["/api/parent/push/test-self"] || 0, 0);
+    assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
     await f.context.close();
-    console.log("PASS: dismissal survives reopening; enabling registers once and sends a test; reopening stays quiet");
+    console.log("PASS: no popup or diagnostic alert; enabling registers the phone and reopening stays quiet");
 
     reset();
     f = await fixture({ marker: true, permission: "default", failBrowserSubscribe: true });
-    await visible(f.page, "#modal-push-nudge");
-    await f.page.locator("#push-nudge-allow-btn").click();
+    await visible(f.page, "#push-banner-btn");
+    await f.page.locator("#push-banner-btn").click();
     await contains(f.page, "#push-banner-body", "Chrome couldn’t register this phone");
     assert.equal(cfg.hits["/api/parent/push/subscribe"] || 0, 0);
     await f.page.evaluate(() => { window.pemsTestFailBrowserSubscribe = false; });
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-phone-setup-title", "Phone alerts are on");
+    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
     assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
     await contains(f.page, "#pwa-install-btn", "How to install");
     await f.page.locator("#pwa-install-btn").click();
@@ -232,11 +232,11 @@ async function run() {
 
     reset({ pushStatus: 503 });
     f = await fixture({ marker: true, permission: "granted" });
-    await contains(f.page, "#push-banner-title", "Notifications Need Syncing");
+    await contains(f.page, "#push-banner-title", "Couldn’t turn on notifications");
     await hidden(f.page, "#modal-push-nudge");
     cfg.pushStatus = 200;
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-phone-setup-title", "Phone alerts are on");
+    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
     assert.deepEqual(f.errors, []);
     await f.context.close();
     console.log("PASS: existing permission with server failure gets Retry instead of a permission popup");
@@ -244,7 +244,7 @@ async function run() {
     reset();
     f = await fixture({ marker: true, permission: "default", device: "iPhone 13", query: "?alerts=1" });
     await visible(f.page, "#view-parent-dashboard");
-    await contains(f.page, "#parent-phone-setup-title", "Step 1 of 2: Install PEMS");
+    await contains(f.page, "#ios-guide-title", "Install PEMS App on iPhone");
     await visible(f.page, "#ios-install-guide");
     await hidden(f.page, "#modal-push-nudge");
     await contains(f.page, "#parent-notifications-list", "Test alert");

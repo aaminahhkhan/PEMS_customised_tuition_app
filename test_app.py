@@ -1309,14 +1309,14 @@ class AcademyApiTests(unittest.TestCase):
                 )
                 self.assertEqual(res_ssrf.status_code, 403)
 
-                # fam-A CAN send test-self to its own registered endpoint
+                # Even an old Parent Portal tab cannot send itself a diagnostic alert.
                 with patch.object(app, "webpush") as mock_push:
                     res_ok = self.client.post(
                         "/api/parent/push/test-self",
                         json={"subscription": {"endpoint": "https://push.example/fam-a", "keys": dict(VALID_PUSH_KEYS)}},
                     )
-                self.assertEqual(res_ok.status_code, 200)
-                self.assertEqual(mock_push.call_count, 1)
+                self.assertEqual(res_ok.status_code, 410)
+                mock_push.assert_not_called()
         finally:
             app.app.config["ENFORCE_AUTH_IN_TESTS"] = False
 
@@ -1347,6 +1347,16 @@ class AcademyApiTests(unittest.TestCase):
                     self.assertEqual(denied_unsubscribe.status_code, 403)
                     self.assertEqual(denied_test.status_code, 403)
                     self.assertEqual(len(app.load_teacher_push_subscriptions()), 2)
+
+                    with patch.object(app, "webpush") as push:
+                        old_parent_tab = self.client.post("/api/parent/push/test-self",
+                                                          json={"subscription": sub_a, "url": "/parent"})
+                        self.assertEqual(old_parent_tab.status_code, 410)
+                        push.assert_not_called()
+                        teacher_test = self.client.post("/api/parent/push/test-self",
+                                                        json={"subscription": sub_a, "url": "/teacher"})
+                        self.assertEqual(teacher_test.status_code, 200)
+                        push.assert_called_once()
 
                     allowed_unsubscribe = self.client.post("/api/teacher/push/unsubscribe", json={"endpoint": sub_a["endpoint"]})
                     self.assertEqual(allowed_unsubscribe.status_code, 200)
@@ -2117,30 +2127,17 @@ class AcademyApiTests(unittest.TestCase):
             app.app.config["ENFORCE_RATE_LIMIT_IN_TESTS"] = False
             app._login_attempts.clear()
 
-    def test_parent_notification_popup_regression_guards(self):
-        """Keep permission prompts quiet without altering parent authentication/session logic."""
-        from pathlib import Path
+    def test_parent_notification_prompts_are_inline_and_never_send_test_push(self):
         html = (Path(__file__).resolve().parent / "templates" / "parent_portal.html").read_text(encoding="utf-8")
+        self.assertNotIn("modal-push-nudge", html)
+        self.assertNotIn("/api/parent/push/test-self", html)
+        self.assertNotIn("Send test alert", html)
+        self.assertIn('id="push-banner-btn"', html)
+        self.assertIn('id="parent-notification-feedback"', html)
+        self.assertIn("Couldn’t turn on notifications", html)
+        self.assertIn("Notifications could not be refreshed.", html)
 
-        self.assertIn("!pushNudgeShownThisLoad && _canAutoShowPushNudge()", html)
-        self.assertIn('localStorage.setItem("pems_push_nudge_dismissed_at"', html)
-        # Already-granted Chrome permission must never trigger the permission modal on sync error.
-        granted_flow = html.split('if (Notification.permission === "granted") {', 1)[1].split(
-            'if (Notification.permission === "default") {', 1
-        )[0]
-        self.assertIn('Notifications Need Syncing', granted_flow)
-        self.assertIn('nudge?.classList.add("hidden")', granted_flow)
-        self.assertNotIn('nudge.classList.remove("hidden")', granted_flow)
-
-        denied_flow = html.split('const deniedSteps = env.isIOS', 1)[1].split(
-            'async function syncParentPushSubscription(', 1
-        )[0]
-        self.assertIn('nudge?.classList.add("hidden")', denied_flow)
-        self.assertNotIn('nudge.classList.remove("hidden")', denied_flow)
-        self.assertIn('Notifications could not be refreshed.', html)
-        self.assertIn('const loaded = await loadParentNotifications();', html)
-
-    def test_fast_push_subscribe_and_embedded_vapid_and_popup_for_unsubscribed_parents(self):
+    def test_fast_push_subscribe_and_embedded_vapid_for_unsubscribed_parents(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
             with patch.object(app, "PUSH_SUBS_FILE", temp_subs), \
@@ -2151,8 +2148,8 @@ class AcademyApiTests(unittest.TestCase):
                 html = page.get_data(as_text=True)
                 # Embedded VAPID key avoids extra HTTP round-trip on notification enable
                 self.assertIn("VAPID-FAST-KEY-123", html)
-                # Dashboard checks push banner immediately on open so unsubscribed parents always get popup
-                self.assertIn("modal-push-nudge", html)
+                # Use a non-blocking banner rather than opening a modal.
+                self.assertIn("push-optin-banner", html)
                 self.assertIn("checkPushNotificationBanner();", html)
 
                 with self.client.session_transaction() as sess:
@@ -2473,7 +2470,7 @@ class AcademyApiTests(unittest.TestCase):
         self.assertIn("/api/teacher/push/subscribe", sw_renewal)
 
         parent_html = (Path(__file__).resolve().parent / "templates" / "parent_portal.html").read_text(encoding="utf-8")
-        self.assertIn('await _fetchWithTimeout("/api/parent/push/test-self"', parent_html)
+        self.assertNotIn("/api/parent/push/test-self", parent_html)
 
 
 if __name__ == "__main__":
