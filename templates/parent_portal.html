@@ -1058,6 +1058,31 @@
       }
     }
 
+    async function requestVerifiedParentSignout() {
+      try {
+        const result = await _fetchWithTimeout("/api/parent/logout", {
+          method: "POST", credentials: "same-origin", cache: "no-store"
+        }, 18000);
+        const payload = result.ok ? await result.json().catch(() => null) : null;
+        if (payload?.success === true) return true;
+      } catch (_) {
+        // The server can revoke the session before the browser receives the reply.
+      }
+      setParentSignoutMessage("parent-signout-progress", parentText(
+        "Checking whether you’re signed out…", "Check kar rahe hain ke sign out hua ya nahi…"
+      ));
+      try {
+        const session = await _fetchWithTimeout("/api/parent/session?check=1", {
+          credentials: "same-origin", cache: "no-store"
+        }, 8500);
+        if (session.status !== 401) return false;
+        const payload = await session.json().catch(() => null);
+        return payload?.signed_in === false;
+      } catch (_) {
+        return false;
+      }
+    }
+
     async function confirmParentSignout() {
       const dialog = document.getElementById("parent-signout-dialog");
       const cancel = document.getElementById("parent-signout-cancel");
@@ -1092,9 +1117,7 @@
             body: JSON.stringify({ endpoint: sub.endpoint }),
           }, 2500).catch(() => {});
         }
-        const result = await _fetchWithTimeout("/api/parent/logout", { method: "POST", credentials: "same-origin" }, 6500);
-        const payload = result.ok ? await result.json().catch(() => null) : null;
-        if (!result.ok || payload?.success !== true) throw new Error("Sign-out was not confirmed");
+        if (!await requestVerifiedParentSignout()) throw new Error("Sign-out was not confirmed");
 
         signoutConfirmed = true;
         // Stop local push delivery only after the server confirms the sign-out.

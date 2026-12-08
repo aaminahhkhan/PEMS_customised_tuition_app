@@ -4610,6 +4610,11 @@ def parent_login():
 def parent_session():
     """Return fresh parent dashboard data using the secure HttpOnly session cookie."""
     family_id, err_resp = _require_parent_family_id()
+    if request.args.get("check") == "1":
+        # A device whose sign-out reply was delayed/lost can confirm the
+        # server-side session state without fetching any family data.
+        signed_in = bool(family_id) and err_resp is None
+        return jsonify({"signed_in": signed_in}), 200 if signed_in else 401
     if err_resp:
         return err_resp
     if not family_id:

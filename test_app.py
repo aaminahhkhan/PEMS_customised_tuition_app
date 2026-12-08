@@ -1428,6 +1428,25 @@ class AcademyApiTests(unittest.TestCase):
             self.assertEqual(sess_res.status_code, 200)
             self.assertEqual(sess_res.get_json()["family"]["id"], "fam-session-1")
 
+    def test_signout_can_be_verified_without_reading_family_data(self):
+        before = app.app.config.get("ENFORCE_AUTH_IN_TESTS", False)
+        app.app.config["ENFORCE_AUTH_IN_TESTS"] = True
+        try:
+            with self.client.session_transaction() as session:
+                session["parent_family_id"] = "test-family"
+                session["parent_sid"] = "signout-verification-fixture"
+            with patch.object(app, "_sb_get", side_effect=AssertionError("No family data request")):
+                first = self.client.get("/api/parent/session?check=1")
+                self.assertEqual(first.status_code, 200)
+                self.assertEqual(first.json, {"signed_in": True})
+                with patch.object(app, "_is_session_revoked", return_value=True):
+                    second = self.client.get("/api/parent/session?check=1")
+                self.assertEqual(second.status_code, 401)
+                self.assertEqual(second.json, {"signed_in": False})
+                self.assertIn("no-store", second.headers["Cache-Control"])
+        finally:
+            app.app.config["ENFORCE_AUTH_IN_TESTS"] = before
+
     def test_parent_login_history_prefers_newer_local_record_over_stale_shared_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "parent_activity.json"

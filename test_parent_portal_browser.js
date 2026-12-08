@@ -22,7 +22,7 @@ const dashboard = {
 let cfg;
 function reset(patch = {}) {
   cfg = { loginStatus: 200, sessionStatus: 200, detailsStatus: 200, pushStatus: 200, billing: true,
-    loginDelay: 0, sessionDelay: 0, inboxDelay: 0, signoutStatus: 200, signoutDelay: 0, hits: {}, registered: false, ...patch };
+    loginDelay: 0, sessionDelay: 0, inboxDelay: 0, signoutStatus: 200, signoutDelay: 0, signoutRevoked: false, hits: {}, registered: false, ...patch };
 }
 reset();
 function reply(res, status, data) {
@@ -36,6 +36,9 @@ const server = http.createServer((req, res) => {
   if (p === "/parent" || p === "/portal") {
     res.writeHead(200, { "Content-Type": "text/html", "X-Pems-Offline-Shell": "public" });
     return res.end(html);
+  }
+  if (p === "/api/parent/session" && url.searchParams.get("check") === "1") {
+    return reply(res, cfg.signoutRevoked ? 401 : 200, { signed_in: !cfg.signoutRevoked });
   }
   if (p === "/api/parent/login" || p === "/api/parent/session") {
     const login = p.endsWith("login");
@@ -294,6 +297,30 @@ async function run() {
     assert.deepEqual(f.errors, []);
     await f.context.close();
     console.log("PASS: sign-out confirmation, cancel and Escape, offline message, single request, failure retry, and signed-out confirmation");
+
+    reset({ signoutStatus: 503, signoutRevoked: true });
+    f = await fixture({ marker: true });
+    await visible(f.page, "#view-parent-dashboard");
+    await f.page.locator("#parent-signout-trigger").click();
+    await f.page.locator("#parent-signout-confirm").click();
+    await contains(f.page, "#parent-signout-success", "signed out on this device");
+    await hidden(f.page, "#view-parent-dashboard");
+    assert.equal(cfg.hits["/api/parent/logout"], 1);
+    assert.equal(cfg.hits["/api/parent/session"], 2);
+    assert.deepEqual(f.errors, []);
+    await f.context.close();
+    console.log("PASS: when the logout response fails but the session was revoked, the portal verifies and exits");
+
+    reset({ signoutDelay: 7100 });
+    f = await fixture({ marker: true });
+    await visible(f.page, "#view-parent-dashboard");
+    await f.page.locator("#parent-signout-trigger").click();
+    await f.page.locator("#parent-signout-confirm").click();
+    await contains(f.page, "#parent-signout-success", "signed out on this device");
+    assert.equal(cfg.hits["/api/parent/logout"], 1);
+    assert.equal(cfg.hits["/api/parent/session"], 1);
+    await f.context.close();
+    console.log("PASS: sign-out can succeed even if Render replies after the old 6.5-second limit");
 
     reset();
     f = await fixture({ serviceWorkers: "allow" });
