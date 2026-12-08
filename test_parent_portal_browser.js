@@ -22,7 +22,7 @@ const dashboard = {
 let cfg;
 function reset(patch = {}) {
   cfg = { loginStatus: 200, sessionStatus: 200, detailsStatus: 200, pushStatus: 200, billing: true,
-    loginDelay: 0, sessionDelay: 0, inboxDelay: 0, hits: {}, registered: false, ...patch };
+    loginDelay: 0, sessionDelay: 0, inboxDelay: 0, signoutStatus: 200, signoutDelay: 0, hits: {}, registered: false, ...patch };
 }
 reset();
 function reply(res, status, data) {
@@ -44,6 +44,11 @@ const server = http.createServer((req, res) => {
       ...dashboard, fee_info: { ...dashboard.fee_info, status: cfg.billing ? "PENDING" : "UNAVAILABLE" }
     } : { error: "Fixture failure" }), login ? cfg.loginDelay : cfg.sessionDelay);
   }
+  if (p === "/api/parent/logout") {
+    return setTimeout(() => reply(res, cfg.signoutStatus,
+      cfg.signoutStatus === 200 ? { success: true } : { error: "Fixture failure" }), cfg.signoutDelay);
+  }
+  if (p === "/api/parent/push/unsubscribe") return reply(res, 200, { success: true });
   if (p === "/api/parent/notifications") return setTimeout(() => reply(res, 200, {
     notifications: [{ title: "Test alert", body: "Fixture", created_at: "2026-12-08T05:00:00Z" }]
   }), cfg.inboxDelay);
@@ -223,6 +228,51 @@ async function run() {
     assert.deepEqual(f.errors, []);
     await f.context.close();
     console.log("PASS: iPhone-style browser gets install-first instructions; notification deep link opens inbox");
+
+    reset({ signoutStatus: 503, signoutDelay: 700 });
+    f = await fixture({ marker: true });
+    await visible(f.page, "#view-parent-dashboard");
+    const signout = f.page.locator("#parent-signout-trigger");
+    await signout.click();
+    await visible(f.page, "#parent-signout-dialog");
+    assert.equal(await f.page.evaluate(() => document.activeElement.id), "parent-signout-cancel");
+    assert.equal(cfg.hits["/api/parent/logout"] || 0, 0);
+    await f.page.locator("#parent-signout-cancel").click();
+    await hidden(f.page, "#parent-signout-dialog");
+    await signout.click();
+    await f.page.keyboard.press("Escape");
+    await hidden(f.page, "#parent-signout-dialog");
+    assert.equal(cfg.hits["/api/parent/logout"] || 0, 0);
+
+    await signout.click();
+    await f.context.setOffline(true);
+    await f.page.locator("#parent-signout-confirm").click();
+    await contains(f.page, "#parent-signout-error", "offline");
+    assert.equal(cfg.hits["/api/parent/logout"] || 0, 0);
+    await f.context.setOffline(false);
+
+    await f.page.locator("#parent-signout-confirm").click();
+    await contains(f.page, "#parent-signout-progress", "Signing out");
+    assert.equal(await f.page.locator("#parent-signout-confirm").isDisabled(), true);
+    assert.equal(await f.page.locator("#parent-signout-cancel").isDisabled(), true);
+    await f.page.keyboard.press("Escape");
+    await visible(f.page, "#parent-signout-dialog");
+    await contains(f.page, "#parent-signout-error", "Couldn’t confirm sign-out");
+    assert.equal(cfg.hits["/api/parent/logout"], 1);
+    assert.equal(await f.page.evaluate(() => localStorage.getItem("pems_parent_logged_in")), "1");
+    await hidden(f.page, "#view-login");
+
+    cfg.signoutStatus = 200;
+    await f.page.locator("#parent-signout-confirm").click();
+    await hidden(f.page, "#parent-signout-dialog");
+    await visible(f.page, "#view-login");
+    await hidden(f.page, "#view-parent-dashboard");
+    await contains(f.page, "#parent-signout-success", "signed out on this device");
+    assert.equal(await f.page.evaluate(() => localStorage.getItem("pems_parent_logged_in")), null);
+    assert.equal(cfg.hits["/api/parent/logout"], 2);
+    assert.deepEqual(f.errors, []);
+    await f.context.close();
+    console.log("PASS: sign-out confirmation, cancel and Escape, offline message, single request, failure retry, and signed-out confirmation");
 
     reset();
     f = await fixture({ serviceWorkers: "allow" });

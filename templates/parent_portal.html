@@ -20,6 +20,9 @@
   <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
     .hidden { display: none !important; }
+    #parent-signout-dialog { width: min(23rem, calc(100% - 2rem)); margin: auto; }
+    #parent-signout-dialog::backdrop { background: rgb(15 23 42 / 0.58); }
+    #parent-signout-dialog button:disabled { opacity: 0.55; cursor: wait; }
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 480px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
     .child-tab.active { background-color: #2563eb; color: #ffffff; font-weight: 700; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2); }
@@ -85,6 +88,7 @@
         <h1 class="text-2xl font-black text-slate-900 tracking-tight">PEMS ACADEMY</h1>
         <p class="text-xs text-slate-500 mb-6" data-key="portal_subtitle">Parent & Student Mobile Portal</p>
 
+        <p id="parent-signout-success" class="hidden mb-4 p-3 rounded-xl bg-emerald-50 text-sm text-emerald-700" role="status"></p>
         <form id="parent-login-form" onsubmit="handleParentLogin(event)" class="space-y-4">
           <div>
             <label for="login-phone" class="block text-xs font-bold text-slate-700 mb-1.5" data-key="label_phone">Registered Mobile Number</label>
@@ -137,8 +141,10 @@
           <button onclick="openKidModeModal()" class="hidden px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center space-x-1.5">
             <i class="fa-solid fa-child"></i> <span data-key="btn_student_mode">Student Mode</span>
           </button>
-          <button type="button" onclick="logout()" title="Logout" aria-label="Logout" class="p-2 text-slate-400 hover:text-slate-600 text-xs">
-            <i class="fa-solid fa-right-from-bracket"></i>
+          <button id="parent-signout-trigger" type="button" onclick="openParentSignout()" aria-haspopup="dialog"
+                  class="p-2 text-slate-600 hover:text-slate-800 text-xs font-bold">
+            <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+            <span data-key="signout_action">Sign out</span>
           </button>
         </div>
       </header>
@@ -458,6 +464,25 @@
 
   </div>
 
+  <dialog id="parent-signout-dialog" class="rounded-2xl bg-white p-5 text-slate-900 shadow-xl"
+          aria-labelledby="parent-signout-title" aria-describedby="parent-signout-description"
+          oncancel="if (parentLogoutPending) event.preventDefault()">
+    <h2 id="parent-signout-title" class="text-base font-black" data-key="signout_title">Sign out of PEMS?</h2>
+    <p id="parent-signout-description" class="mt-2 text-sm text-slate-600" data-key="signout_description">
+      This signs you out on this device only. You’ll need your mobile number and password to sign back in.
+    </p>
+    <p id="parent-signout-progress" class="hidden mt-3 text-sm text-indigo-800" role="status" aria-live="polite"></p>
+    <p id="parent-signout-error" class="hidden mt-3 text-sm text-rose-700" role="alert"></p>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      <button id="parent-signout-cancel" type="button" autofocus onclick="this.closest('dialog').close()"
+              class="px-3 py-2 rounded-lg bg-slate-100 text-sm font-bold text-slate-700 disabled:opacity-50"
+              data-key="signout_cancel">Stay signed in</button>
+      <button id="parent-signout-confirm" type="button" onclick="confirmParentSignout()"
+              class="px-3 py-2 rounded-lg bg-indigo-600 text-sm font-bold text-white disabled:opacity-50"
+              data-key="signout_action">Sign out</button>
+    </div>
+  </dialog>
+
   <!-- MODAL: PUSH NOTIFICATION NUDGE (Auto-pops on open for users who haven't enabled notifications yet) -->
   <div id="modal-push-nudge" role="dialog" aria-modal="true" aria-labelledby="push-nudge-title" onclick="if(event.target===this) dismissPushNudge()" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-5">
     <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-xs w-full p-6 text-center space-y-4">
@@ -653,6 +678,10 @@
 
     const translations = {
       en: {
+        signout_title: "Sign out of PEMS?",
+        signout_description: "This signs you out on this device only. You’ll need your mobile number and password to sign back in.",
+        signout_cancel: "Stay signed in",
+        signout_action: "Sign out",
         portal_subtitle: "Parent & Student Mobile Portal",
         security_notice: "Secure Login: Only registered parents can access.",
         label_phone: "Registered Mobile Number",
@@ -687,6 +716,10 @@
         notif_modal_sub: "Fee reminders, test results, notices & attendance alerts"
       },
       ur: {
+        signout_title: "PEMS se sign out karein?",
+        signout_description: "Sirf is device se sign out hoga. Dobara login ke liye mobile number aur password chahiye hoga.",
+        signout_cancel: "Signed in rahein",
+        signout_action: "Sign out",
         portal_subtitle: "Walidain Aur Bachon Ka Mobile Portal",
         security_notice: "Mehfooz Authentication: Sirf registered walidain login kar sakte hain.",
         label_phone: "Apna Mobile Number Likhein",
@@ -826,6 +859,7 @@
       }
 
       parentLoginPending = true;
+      document.getElementById("parent-signout-success")?.classList.add("hidden");
       setLoginError("");
       const originalLabel = submit?.innerHTML;
       if (submit && !legacyCreds) {
@@ -995,37 +1029,98 @@
       return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(timer));
     }
 
-    async function logout() {
-      if (parentLogoutPending) return;
+    function setParentSignoutMessage(id, message = "") {
+      const element = document.getElementById(id);
+      element.textContent = message;
+      element.classList.toggle("hidden", !message);
+    }
+
+    function openParentSignout() {
+      const dialog = document.getElementById("parent-signout-dialog");
+      if (parentLogoutPending || !currentFamilyData || dialog.open) return;
+      setParentSignoutMessage("parent-signout-error");
+      dialog.showModal();
+    }
+
+    async function findParentSignoutSubscription() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+      const lookup = (async () => {
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        return registration?.pushManager ? registration.pushManager.getSubscription() : null;
+      })();
+      // Do not wait on service worker installation to end a session.
+      let timer;
+      try {
+        return await Promise.race([lookup, new Promise(resolve => { timer = setTimeout(() => resolve(null), 1000); })]);
+      } catch (_) {
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    async function confirmParentSignout() {
+      const dialog = document.getElementById("parent-signout-dialog");
+      const cancel = document.getElementById("parent-signout-cancel");
+      const confirm = document.getElementById("parent-signout-confirm");
+      if (!dialog.open || parentLogoutPending) return;
+      if (!navigator.onLine) {
+        setParentSignoutMessage("parent-signout-error", parentText(
+          "You’re offline. Connect to the internet, then try signing out again.",
+          "Internet band hai. Connect karke dobara sign out karein."
+        ));
+        return;
+      }
+
       parentLogoutPending = true;
       parentSessionGeneration++;
-      // Unsubscribe this device from push notifications (bounded timeout so logout never hangs offline)
+      cancel.disabled = true;
+      confirm.disabled = true;
+      setParentSignoutMessage("parent-signout-error");
+      setParentSignoutMessage("parent-signout-progress", parentText("Signing out…", "Sign out ho raha hai…"));
+      let signoutConfirmed = false;
+      let sub = null;
+      let detachAttempted = false;
       try {
-        if ("serviceWorker" in navigator && "PushManager" in window) {
-          const reg = await navigator.serviceWorker.getRegistration("/") || await Promise.race([
-            navigator.serviceWorker.ready,
-            new Promise((r) => setTimeout(() => r(null), 1000))
-          ]);
-          const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
-          if (sub) {
-            await _fetchWithTimeout("/api/parent/push/unsubscribe", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "same-origin",
-              body: JSON.stringify({ endpoint: sub.endpoint }),
-            }, 2500).catch(() => {});
-            await sub.unsubscribe().catch(() => {});
-          }
+        sub = await findParentSignoutSubscription();
+        if (sub?.endpoint) {
+          // Remove the server association while the parent session can still authorize it.
+          detachAttempted = true;
+          await _fetchWithTimeout("/api/parent/push/unsubscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          }, 2500).catch(() => {});
         }
-      } catch (_) {}
+        const result = await _fetchWithTimeout("/api/parent/logout", { method: "POST", credentials: "same-origin" }, 6500);
+        const payload = result.ok ? await result.json().catch(() => null) : null;
+        if (!result.ok || payload?.success !== true) throw new Error("Sign-out was not confirmed");
 
-      await _fetchWithTimeout("/api/parent/logout", { method: "POST", credentials: "same-origin" }, 2500).catch(() => {});
-      // Wait for service worker to clear cached private parent page before returning to login screen
-      await clearSwPrivateCache("parent");
-
-      pushNudgeShownThisLoad = false;
-      showParentLoginScreen();
-      parentLogoutPending = false;
+        signoutConfirmed = true;
+        // Stop local push delivery only after the server confirms the sign-out.
+        if (sub) Promise.resolve().then(() => sub.unsubscribe()).catch(() => {});
+        await clearSwPrivateCache("parent");
+        pushNudgeShownThisLoad = false;
+        showParentLoginScreen();
+        setParentSignoutMessage("parent-signout-success", parentText("You’re signed out on this device.", "Is device par aap sign out ho gaye hain."));
+        dialog.close();
+        document.getElementById("login-phone")?.focus();
+      } catch (_) {
+        setParentSignoutMessage("parent-signout-error", parentText(
+          "Couldn’t confirm sign-out. Try again. If this is a shared device, don’t leave it until you see the sign-in screen.",
+          "Sign out confirm nahi hua. Dobara try karein. Shared device ho to login screen nazar aane tak device na chhorein."
+        ));
+      } finally {
+        parentLogoutPending = false;
+        cancel.disabled = false;
+        confirm.disabled = false;
+        setParentSignoutMessage("parent-signout-progress");
+        if (!signoutConfirmed) {
+          confirm.focus();
+          if (detachAttempted) checkPushNotificationBanner();
+        }
+      }
     }
 
     // Auto-login immediately via secure HttpOnly cookie (and migrate any legacy localStorage creds once)
