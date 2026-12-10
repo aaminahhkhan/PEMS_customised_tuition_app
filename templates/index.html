@@ -292,6 +292,12 @@
         </button>
       </div>
 
+      <!-- Active / Deactivated view switch -->
+      <div class="flex gap-2 mb-3">
+        <button type="button" id="fam-view-active" onclick="setFamilyView('active')" class="px-4 py-1.5 rounded-full text-xs font-bold border transition">Active <span id="fam-view-active-count" class="opacity-70"></span></button>
+        <button type="button" id="fam-view-inactive" onclick="setFamilyView('inactive')" class="px-4 py-1.5 rounded-full text-xs font-bold border transition"><i class="fa-solid fa-user-slash mr-1"></i>Deactivated <span id="fam-view-inactive-count" class="opacity-70"></span></button>
+      </div>
+
       <!-- Search and Sort Controls -->
       <div class="bg-white border border-slate-200 rounded-xl p-3 mb-4 flex flex-wrap gap-3 items-center">
         <div class="relative flex-1 min-w-[220px]">
@@ -2025,6 +2031,59 @@
         "Last sign-in: " + date.toLocaleString(undefined, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
     }
 
+    let familyViewMode = "active";
+    function setFamilyView(mode) {
+      familyViewMode = mode === "inactive" ? "inactive" : "active";
+      renderFamilyDirectory();
+    }
+
+    function renderDeactivatedDirectory(container, query) {
+      const rows = [];
+      currentFamiliesList.forEach(fam => {
+        const kids = fam.students || [];
+        if (fam.is_active === false) {
+          rows.push({ type: "family", fam, kids });
+        } else {
+          kids.filter(k => k.is_active === false).forEach(k => rows.push({ type: "student", fam, kid: k }));
+        }
+      });
+      const matches = rows.filter(r => {
+        if (!query) return true;
+        const text = r.type === "family"
+          ? `${r.fam.guardian_name || ""} ${r.fam.guardian_phone || ""} ${r.kids.map(k => k.name).join(" ")}`
+          : `${r.kid.name || ""} ${r.fam.guardian_name || ""} ${r.fam.guardian_phone || ""}`;
+        return text.toLowerCase().includes(query);
+      });
+      if (!matches.length) {
+        container.innerHTML = `<p class="text-center text-slate-400 py-8 text-xs">${rows.length ? "No matching deactivated records." : "No deactivated students or families."}</p>`;
+        return;
+      }
+      container.innerHTML = matches.map(r => {
+        if (r.type === "family") {
+          const reason = r.fam.deactivation_reason ? ` · Reason: ${escapeHtml(r.fam.deactivation_reason)}` : "";
+          const when = r.fam.deactivated_at ? ` · ${escapeHtml(new Date(r.fam.deactivated_at).toLocaleDateString())}` : "";
+          return `<div class="bg-rose-50/40 border border-rose-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2"><h3 class="text-sm font-bold text-slate-900">${escapeHtml(r.fam.guardian_name)}</h3><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">Family deactivated</span></div>
+              <p class="text-xs text-slate-500">${escapeHtml(r.fam.guardian_phone || "")} · ${r.kids.length} student(s): ${escapeHtml(r.kids.map(k => k.name).join(", "))}${reason}${when}</p>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" data-action="open-family-drawer" data-family-id="${escapeHtml(r.fam.id)}" class="px-2.5 py-1 border border-slate-200 text-slate-600 text-[11px] font-bold rounded-lg hover:bg-slate-50">View</button>
+              <button type="button" data-action="set-family-active" data-family-id="${escapeHtml(r.fam.id)}" data-guardian-name="${escapeHtml(r.fam.guardian_name || "")}" data-next-active="true" class="px-2.5 py-1 border border-emerald-200 text-emerald-700 text-[11px] font-bold rounded-lg hover:bg-emerald-50">Reactivate Family</button>
+            </div></div>`;
+        }
+        return `<div class="bg-rose-50/40 border border-rose-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2"><h3 class="text-sm font-bold text-slate-900">${escapeHtml(r.kid.name)}</h3><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">Student deactivated</span></div>
+            <p class="text-xs text-slate-500">${escapeHtml(r.kid.class_level || "")} (${escapeHtml(r.kid.hall_name || "Hall 1")}) · Family: ${escapeHtml(r.fam.guardian_name || "")} ${escapeHtml(r.fam.guardian_phone || "")}</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" data-action="open-family-drawer" data-family-id="${escapeHtml(r.fam.id)}" class="px-2.5 py-1 border border-slate-200 text-slate-600 text-[11px] font-bold rounded-lg hover:bg-slate-50">View</button>
+            <button type="button" data-action="set-student-active" data-student-id="${escapeHtml(r.kid.id)}" data-next-active="true" class="px-2.5 py-1 border border-emerald-200 text-emerald-700 text-[11px] font-bold rounded-lg hover:bg-emerald-50">Reactivate Student</button>
+          </div></div>`;
+      }).join("");
+    }
+
     function renderFamilyDirectory() {
       const container = document.getElementById("families-container");
       if (!currentFamiliesList.length) {
@@ -2032,9 +2091,33 @@
         return;
       }
 
-      const totalCount = currentFamiliesList.length;
-      const loggedCount = currentFamiliesList.filter(f => f.has_logged_in).length;
-      const pushCount = currentFamiliesList.filter(f => f.push_subscribed).length;
+      const inactiveFamilyCount = currentFamiliesList.filter(f => f.is_active === false).length;
+      const inactiveStudentCount = currentFamiliesList
+        .filter(f => f.is_active !== false)
+        .reduce((n, f) => n + (f.students || []).filter(k => k.is_active === false).length, 0);
+      const activeFamilies = currentFamiliesList.filter(f => f.is_active !== false);
+      const aBtn = document.getElementById("fam-view-active");
+      const iBtn = document.getElementById("fam-view-inactive");
+      const onCls = ["bg-indigo-600", "text-white", "border-indigo-600"];
+      const offCls = ["bg-white", "text-slate-600", "border-slate-300"];
+      if (aBtn && iBtn) {
+        const inactiveMode = familyViewMode === "inactive";
+        aBtn.classList.remove(...onCls, ...offCls); aBtn.classList.add(...(inactiveMode ? offCls : onCls));
+        iBtn.classList.remove(...onCls, ...offCls); iBtn.classList.add(...(inactiveMode ? onCls : offCls));
+        document.getElementById("fam-view-active-count").textContent = `(${activeFamilies.length})`;
+        document.getElementById("fam-view-inactive-count").textContent = `(${inactiveFamilyCount + inactiveStudentCount})`;
+      }
+      const searchQuery = (document.getElementById("family-search")?.value || "").trim().toLowerCase();
+      const adoption = document.getElementById("families-adoption-summary");
+      if (adoption) adoption.classList.toggle("hidden", familyViewMode === "inactive");
+      if (familyViewMode === "inactive") {
+        renderDeactivatedDirectory(container, searchQuery);
+        return;
+      }
+
+      const totalCount = activeFamilies.length;
+      const loggedCount = activeFamilies.filter(f => f.has_logged_in).length;
+      const pushCount = activeFamilies.filter(f => f.push_subscribed).length;
       const elLogged = document.getElementById("fam-stat-logged");
       const elPush = document.getElementById("fam-stat-push");
       const elTot1 = document.getElementById("fam-stat-total");
@@ -2053,7 +2136,7 @@
       if (pillLogged) pillLogged.classList.toggle("ring-emerald-600", statusFilter === "LOGGED_IN");
       if (pillPush) pillPush.classList.toggle("ring-2", statusFilter === "SUBSCRIBED");
       if (pillPush) pillPush.classList.toggle("ring-indigo-600", statusFilter === "SUBSCRIBED");
-      let families = currentFamiliesList.filter(fam => {
+      let families = activeFamilies.filter(fam => {
         const haystack = `${fam.guardian_name || ""} ${fam.guardian_phone || ""} ${fam.address || ""} ${(fam.students || []).map(s => s.name).join(" ")}`.toLowerCase();
         if (query && !haystack.includes(query)) return false;
         if (statusFilter === "LOGGED_IN" && !fam.has_logged_in) return false;
