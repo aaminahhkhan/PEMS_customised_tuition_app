@@ -1432,6 +1432,86 @@
 
   <!-- JAVASCRIPT LOGIC -->
   <script>
+
+    // ---------- In-app dialogs (replace browser alert/confirm/prompt) ----------
+    (function () {
+      const queue = [];
+      let busy = false;
+      function el(tag, css, text) {
+        const e = document.createElement(tag);
+        if (css) e.style.cssText = css;
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      function run() {
+        if (busy || !queue.length) return;
+        busy = true;
+        const job = queue.shift();
+        const prevFocus = document.activeElement;
+        const overlay = el("div", "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(2px);");
+        const card = el("div", "background:#fff;border-radius:18px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.3);overflow:hidden;font-family:inherit;");
+        card.setAttribute("role", "dialog");
+        card.setAttribute("aria-modal", "true");
+        const tone = { info: ["#2563eb", "#eff6ff", "ℹ"], error: ["#e11d48", "#fff1f2", "!"], warn: ["#d97706", "#fffbeb", "?"], success: ["#059669", "#ecfdf5", "✓"] }[job.tone] || ["#2563eb", "#eff6ff", "ℹ"];
+        const body = el("div", "padding:20px 20px 8px;display:flex;gap:12px;align-items:flex-start;");
+        body.appendChild(el("div", `flex:none;width:36px;height:36px;border-radius:50%;background:${tone[1]};color:${tone[0]};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;`, tone[2]));
+        const textWrap = el("div", "flex:1;min-width:0;");
+        textWrap.appendChild(el("div", "font-weight:800;font-size:15px;color:#0f172a;margin-bottom:4px;", job.title));
+        textWrap.appendChild(el("div", "font-size:13px;color:#475569;white-space:pre-wrap;word-break:break-word;line-height:1.45;", job.message));
+        let input = null;
+        if (job.kind === "prompt") {
+          input = el("input", "margin-top:12px;width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;outline:none;");
+          input.type = "text";
+          input.value = job.defaultValue || "";
+          textWrap.appendChild(input);
+        }
+        body.appendChild(textWrap);
+        const actions = el("div", "padding:14px 20px 18px;display:flex;justify-content:flex-end;gap:8px;");
+        function close(result) {
+          overlay.remove();
+          document.removeEventListener("keydown", onKey, true);
+          busy = false;
+          try { prevFocus && prevFocus.focus && prevFocus.focus(); } catch (e) {}
+          job.resolve(result);
+          run();
+        }
+        const okValue = () => (job.kind === "prompt" ? input.value : true);
+        const cancelValue = job.kind === "prompt" ? null : false;
+        if (job.kind !== "alert") {
+          const cancel = el("button", "padding:8px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;font-size:13px;cursor:pointer;", job.cancelText || "Cancel");
+          cancel.type = "button";
+          cancel.onclick = () => close(cancelValue);
+          actions.appendChild(cancel);
+        }
+        const ok = el("button", `padding:8px 18px;border-radius:10px;border:0;background:${job.danger ? "#e11d48" : "#2563eb"};color:#fff;font-weight:700;font-size:13px;cursor:pointer;`, job.okText || "OK");
+        ok.type = "button";
+        ok.onclick = () => close(okValue());
+        actions.appendChild(ok);
+        function onKey(ev) {
+          if (ev.key === "Escape") { ev.stopPropagation(); close(job.kind === "alert" ? undefined : cancelValue); }
+          else if (ev.key === "Enter" && (job.kind !== "prompt" || ev.target === input)) { ev.preventDefault(); ev.stopPropagation(); close(job.kind === "alert" ? undefined : okValue()); }
+        }
+        document.addEventListener("keydown", onKey, true);
+        overlay.addEventListener("mousedown", (ev) => { if (ev.target === overlay && job.kind === "alert") close(undefined); });
+        card.appendChild(body);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+        (input || ok).focus();
+        if (input) input.select();
+      }
+      function enqueue(job) { return new Promise((resolve) => { job.resolve = resolve; queue.push(job); run(); }); }
+      function guessTone(msg) {
+        const m = String(msg).toLowerCase();
+        if (/fail|error|could not|cannot|invalid|not found|denied|unable|required|please/.test(m)) return "error";
+        if (/success|saved|updated|sent|deleted|created|copied/.test(m)) return "success";
+        return "info";
+      }
+      window.appAlert = (message, title) => enqueue({ kind: "alert", message: String(message ?? ""), title: title || "Notice", tone: guessTone(message) });
+      window.appConfirm = (message, opts = {}) => enqueue({ kind: "confirm", message: String(message ?? ""), title: opts.title || "Please confirm", tone: "warn", danger: opts.danger !== false && /delete|remove|permanent/i.test(message), okText: opts.okText || "Yes, continue", cancelText: opts.cancelText });
+      window.appPrompt = (message, defaultValue = "", opts = {}) => enqueue({ kind: "prompt", message: String(message ?? ""), defaultValue, title: opts.title || "Enter a value", tone: "info", okText: opts.okText || "OK" });
+      window.alert = (message) => { appAlert(message); };
+    })();
     let currentAttendanceList = [];
     let currentFamiliesList = [];
     let currentFeesList = [];
@@ -1791,7 +1871,7 @@
       }).catch(e => console.error("Error saving admin attendance draft", e));
     }
 
-    function markFilteredLeave() {
+    async function markFilteredLeave() {
       const search = (document.getElementById("att-search")?.value || "").trim().toLowerCase();
       const cls = document.getElementById("att-class-filter")?.value || "ALL";
       const filtered = currentAttendanceList.filter(s => {
@@ -1801,7 +1881,7 @@
       });
       if (!filtered.length) return;
       const scopeLabel = cls !== "ALL" ? cls : (search ? `matching "${search}"` : "ALL shown students");
-      if (!confirm(`Mark ${filtered.length} student(s) (${scopeLabel}) as LEAVE / Chutti? Click Save afterwards to publish to parents.`)) return;
+      if (!await appConfirm(`Mark ${filtered.length} student(s) (${scopeLabel}) as LEAVE / Chutti? Click Save afterwards to publish to parents.`)) return;
       const batchSeq = ++adminSaveSeq;
       filtered.forEach(s => {
         const isDraft = !(s.published_status && s.published_status === "LEAVE");
@@ -2245,10 +2325,10 @@
     async function setFamilyActive(familyId, guardianName, isActive) {
       let reason = "";
       if (!isActive) {
-        const input = prompt(`Deactivate ${guardianName || "this family"}? Parent login will be blocked and all students archived.\nReason (optional, e.g. left academy / unpaid fees):`);
+        const input = await appPrompt(`Deactivate ${guardianName || "this family"}? Parent login will be blocked and all students archived.\nReason (optional, e.g. left academy / unpaid fees):`);
         if (input === null) return;
         reason = input;
-      } else if (!confirm(`Reactivate ${guardianName || "this family"} and all its students?`)) {
+      } else if (!await appConfirm(`Reactivate ${guardianName || "this family"} and all its students?`)) {
         return;
       }
       try {
@@ -2271,7 +2351,7 @@
     }
 
     async function setStudentActive(studentId, isActive) {
-      if (!isActive && !confirm("Deactivate this student? They will be removed from attendance and fees (can be reactivated later).")) return;
+      if (!isActive && !await appConfirm("Deactivate this student? They will be removed from attendance and fees (can be reactivated later).")) return;
       try {
         const response = await fetch(`/api/students/${studentId}`, {
           method: "PATCH",
@@ -2469,8 +2549,8 @@
       saveTeacherRemindersAll();
     }
 
-    function deleteTeacherReminderItem(idx) {
-      if (!confirm("Remove this teacher reminder?")) return;
+    async function deleteTeacherReminderItem(idx) {
+      if (!await appConfirm("Remove this teacher reminder?")) return;
       currentTeacherReminders.splice(idx, 1);
       saveTeacherRemindersAll();
     }
@@ -2910,7 +2990,7 @@
 
     async function deleteEditingTemplate() {
       if (!editingAnnTemplateId) return;
-      if (!confirm("Delete this saved template?")) return;
+      if (!await appConfirm("Delete this saved template?")) return;
       const res = await fetch(`/api/announcement-templates/${editingAnnTemplateId}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { alert(data.error || "Could not delete template."); return; }
@@ -2925,7 +3005,7 @@
         alert("Type a Headline and Message below first, then click Save Current.");
         return;
       }
-      const label = prompt("Enter a short button name for this template (e.g. 📢 Exam Schedule):", title.slice(0, 24));
+      const label = await appPrompt("Enter a short button name for this template (e.g. 📢 Exam Schedule):", title.slice(0, 24));
       if (!label || !label.trim()) return;
       const res = await fetch("/api/announcement-templates", {
         method: "POST",
@@ -2970,7 +3050,7 @@
     }
 
     async function deleteAnnouncement(annId) {
-      if (!confirm("Delete this announcement?")) return;
+      if (!await appConfirm("Delete this announcement?")) return;
       const res = await fetch(`/api/announcements/${annId}`, { method: "DELETE" });
       if (res.ok) loadAnnouncements();
       else alert("Could not delete announcement.");
@@ -3123,7 +3203,7 @@
 
     async function deleteQuiz(quizId) {
       const quiz = currentQuizzesList.find(item => item.id === quizId);
-      if (!confirm(`Delete quiz "${quiz?.title || "this quiz"}" and all its student marks?`)) return;
+      if (!await appConfirm(`Delete quiz "${quiz?.title || "this quiz"}" and all its student marks?`)) return;
       try {
         const res = await fetch(`/api/quizzes/${quizId}`, { method: "DELETE" });
         const data = await res.json();
@@ -3176,7 +3256,7 @@
     }
 
     async function clearAdminQuizScore(quizId, studentId) {
-      if (!confirm("Remove this student's saved mark?")) return;
+      if (!await appConfirm("Remove this student's saved mark?")) return;
       try {
         const res = await fetch(`/api/quizzes/${quizId}/scores/${studentId}`, { method: "DELETE" });
         if (!res.ok) throw new Error("Could not remove score.");
@@ -3478,7 +3558,7 @@
     }
 
     async function deleteStudent(studentId, studentName, familyId) {
-      if (!confirm(`Permanently delete student "${studentName}" (including their attendance & quiz marks)?`)) return;
+      if (!await appConfirm(`Permanently delete student "${studentName}" (including their attendance & quiz marks)?`)) return;
       try {
         const res = await fetch(`/api/students/${studentId}`, { method: "DELETE" });
         const data = await res.json().catch(() => ({}));
@@ -3491,7 +3571,7 @@
     }
 
     async function deleteFamily(familyId, familyName) {
-      if (!confirm(`Permanently delete "${familyName}" and ALL students & fee records in this family?`)) return;
+      if (!await appConfirm(`Permanently delete "${familyName}" and ALL students & fee records in this family?`)) return;
       try {
         const res = await fetch(`/api/families/${familyId}`, { method: "DELETE" });
         const data = await res.json().catch(() => ({}));
@@ -3651,7 +3731,7 @@
 
     async function testParentPush(button) {
       const { familyId, familyName } = button.dataset;
-      if (!familyId || button.disabled || !confirm(`Send a test alert to ${familyName}'s registered devices?`)) return;
+      if (!familyId || button.disabled || !await appConfirm(`Send a test alert to ${familyName}'s registered devices?`)) return;
       button.disabled = true;
       try {
         const res = await fetch("/api/admin/parent-push/test", {
@@ -3674,7 +3754,7 @@
     }
 
     async function sendFeePushReminder(familyId, sendAll = false) {
-      if (sendAll && !confirm("Send a phone push notification reminder to all unpaid families who enabled notifications?")) return;
+      if (sendAll && !await appConfirm("Send a phone push notification reminder to all unpaid families who enabled notifications?")) return;
       try {
         const res = await fetch("/api/fees/send-reminder", {
           method: "POST",
@@ -3698,7 +3778,7 @@
         await navigator.clipboard.writeText(text);
         alert("Login message copied!");
       } catch (e) {
-        prompt("Copy login message:", text);
+        await appPrompt("Copy login message:", text);
       }
     }
 
@@ -3982,7 +4062,7 @@
     }
 
     async function renameHall(oldName) {
-      const newName = prompt(`Rename "${oldName}" to:`, oldName);
+      const newName = await appPrompt(`Rename "${oldName}" to:`, oldName);
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
       try {
         const res = await fetch("/api/halls", {
@@ -4008,7 +4088,7 @@
         return;
       }
       const fallback = remaining[0];
-      if (!confirm(`Delete "${name}"? Any students currently in "${name}" will be moved to "${fallback}".`)) return;
+      if (!await appConfirm(`Delete "${name}"? Any students currently in "${name}" will be moved to "${fallback}".`)) return;
       try {
         const res = await fetch("/api/halls", {
           method: "DELETE",
@@ -4408,7 +4488,7 @@
 
     async function adminNotifySundayParents(selectedDate) {
       if (!adminCurrentSundayRec) return;
-      if (!confirm("Send push notification to parents of scheduled Sunday classes?")) return;
+      if (!await appConfirm("Send push notification to parents of scheduled Sunday classes?")) return;
       try {
         const res = await fetch("/api/sunday-schedule", {
           method: "POST",
@@ -4427,7 +4507,7 @@
     }
 
     async function adminTurnOffSunday(selectedDate) {
-      if (!confirm("Turn off custom Sunday classes for this date?")) return;
+      if (!await appConfirm("Turn off custom Sunday classes for this date?")) return;
       try {
         const res = await fetch("/api/sunday-schedule", {
           method: "DELETE",
@@ -4557,8 +4637,8 @@
       persistPaymentMethods(updated);
     }
 
-    function deletePaymentMethod(id) {
-      if (!confirm("Remove this payment account?")) return;
+    async function deletePaymentMethod(id) {
+      if (!await appConfirm("Remove this payment account?")) return;
       const updated = currentPaymentMethods.filter(m => m.id !== id);
       persistPaymentMethods(updated);
     }
@@ -4629,7 +4709,7 @@
     }
 
     async function renameClassItem(oldName) {
-      const newName = prompt(`Rename class "${oldName}" to:`, oldName);
+      const newName = await appPrompt(`Rename class "${oldName}" to:`, oldName);
       if (!newName || newName.trim() === oldName) return;
       try {
         const res = await fetch("/api/classes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old_name: oldName, new_name: newName.trim() }) });
@@ -4643,7 +4723,7 @@
     }
 
     async function deleteClassItem(name) {
-      if (!confirm(`Remove "${name}" from the class list?`)) return;
+      if (!await appConfirm(`Remove "${name}" from the class list?`)) return;
       try {
         const res = await fetch("/api/classes", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
         const data = await res.json().catch(() => ({}));
@@ -5029,7 +5109,7 @@
     }
 
     async function deleteTeacher(id) {
-      if (!confirm("Delete this teacher account?")) return;
+      if (!await appConfirm("Delete this teacher account?")) return;
       try {
         const res = await fetch(`/api/teachers/${id}`, { method: "DELETE" });
         if (!res.ok) throw new Error("Could not delete teacher.");
