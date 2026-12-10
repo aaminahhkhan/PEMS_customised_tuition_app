@@ -2242,7 +2242,36 @@
       }
     }
 
+    async function setFamilyActive(familyId, guardianName, isActive) {
+      let reason = "";
+      if (!isActive) {
+        const input = prompt(`Deactivate ${guardianName || "this family"}? Parent login will be blocked and all students archived.\nReason (optional, e.g. left academy / unpaid fees):`);
+        if (input === null) return;
+        reason = input;
+      } else if (!confirm(`Reactivate ${guardianName || "this family"} and all its students?`)) {
+        return;
+      }
+      try {
+        const response = await fetch(`/api/families/${familyId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: isActive, reason })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not update family status.");
+        await Promise.all([
+          loadFamilies(), loadFees(), loadStats(),
+          loadAttendance(document.getElementById("att-date-picker").value),
+          loadQuizzes()
+        ]);
+        openFamilyDetailsDrawer(familyId);
+      } catch (error) {
+        alert(error.message || "Could not update family status.");
+      }
+    }
+
     async function setStudentActive(studentId, isActive) {
+      if (!isActive && !confirm("Archive this student? They will be removed from attendance and fees (can be reactivated later).")) return;
       try {
         const response = await fetch(`/api/students/${studentId}`, {
           method: "PATCH",
@@ -3344,6 +3373,12 @@
                 </div>`;
               }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg text-center">No students linked yet.</p>'}
             </div>
+          </div>
+
+          <!-- Family deactivation -->
+          <div class="pt-3 border-t border-slate-200 flex items-center justify-between">
+            <span class="text-[11px] ${fam.is_active === false ? "text-rose-600 font-bold" : "text-slate-400"}">${fam.is_active === false ? "Family is inactive: parent login blocked" : "Deactivate family (blocks parent login, archives all students)"}</span>
+            <button type="button" data-action="set-family-active" data-family-id="${escapeHtml(fam.id)}" data-guardian-name="${escapeHtml(fam.guardian_name || "")}" data-next-active="${fam.is_active === false ? "true" : "false"}" class="px-2.5 py-1 ${fam.is_active === false ? "text-emerald-700 border-emerald-200 hover:bg-emerald-50" : "text-amber-700 border-amber-200 hover:bg-amber-50"} border text-[11px] font-bold rounded-lg transition">${fam.is_active === false ? "Reactivate Family" : "Deactivate Family"}</button>
           </div>
 
           <!-- Subtle Danger Zone -->
@@ -5110,6 +5145,9 @@
           break;
         case "set-student-active":
           setStudentActive(el.dataset.studentId || "", el.dataset.nextActive === "true");
+          break;
+        case "set-family-active":
+          setFamilyActive(el.dataset.familyId || "", el.dataset.guardianName || "", el.dataset.nextActive === "true");
           break;
         case "delete-family":
           deleteFamily(el.dataset.familyId || "", el.dataset.guardianName || "");

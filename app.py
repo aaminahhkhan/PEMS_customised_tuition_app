@@ -4572,6 +4572,9 @@ def parent_login():
         _record_login_failure("parent")
         return jsonify({"error": generic_auth_err}), 401
 
+    if family.get("is_active") is False:
+        return jsonify({"error": "This account is inactive. Please contact the academy office."}), 403
+
     _clear_login_failures("parent")
 
     payload, err_resp = _build_parent_portal_payload(family, headers)
@@ -4635,6 +4638,9 @@ def parent_session():
     if not rows:
         session.pop("parent_family_id", None)
         return jsonify({"error": "Family account not found."}), 404
+    if rows[0].get("is_active") is False:
+        session.pop("parent_family_id", None)
+        return jsonify({"error": "This account is inactive. Please contact the academy office."}), 403
 
     payload, err_resp = _build_parent_portal_payload(rows[0], headers)
     if err_resp:
@@ -4894,6 +4900,16 @@ def update_family(family_id):
             payload["password"] = new_fam_pw
         if "parent_pin" in data:
             payload["parent_pin"] = parse_text(data["parent_pin"], "Parent PIN", required=False, max_len=12) or "1234"
+        if "is_active" in data:
+            if not isinstance(data["is_active"], bool):
+                return jsonify({"error": "Active status must be true or false."}), 400
+            payload["is_active"] = data["is_active"]
+            if not data["is_active"]:
+                payload["deactivated_at"] = pkt_now().isoformat()
+                payload["deactivation_reason"] = parse_text(data.get("reason", ""), "Reason", required=False, max_len=200)
+            else:
+                payload["deactivated_at"] = None
+                payload["deactivation_reason"] = None
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
 
@@ -4919,6 +4935,15 @@ def update_family(family_id):
             f"{SUPABASE_URL}/rest/v1/families?id=eq.{family_id}",
             headers=get_headers(),
             json=payload,
+        )
+    if not r.ok and "is_active" in payload and "is_active" in (r.text or ""):
+        return jsonify({"error": "Run migrations/deactivation.sql in Supabase first to enable family deactivation."}), 409
+    if r.ok and "is_active" in payload:
+        # Cascade: deactivating a family archives all its students; reactivating restores them.
+        _sb_patch(
+            f"{SUPABASE_URL}/rest/v1/students?family_id=eq.{family_id}",
+            headers=get_headers(),
+            json={"is_active": payload["is_active"]},
         )
     if r.ok:
         if password_value:
