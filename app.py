@@ -4936,7 +4936,7 @@ def update_family(family_id):
             headers=get_headers(),
             json=payload,
         )
-    if not r.ok and "is_active" in payload and "is_active" in (r.text or ""):
+    if not r.ok and "is_active" in payload and any(c in (r.text or "") for c in ("is_active", "deactivated_at", "deactivation_reason")):
         return jsonify({"error": "Run migrations/deactivation.sql in Supabase first to enable family deactivation."}), 409
     if r.ok and "is_active" in payload:
         # Cascade: deactivating a family archives all its students; reactivating restores them.

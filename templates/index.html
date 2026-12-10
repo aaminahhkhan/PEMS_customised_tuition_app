@@ -2271,7 +2271,7 @@
     }
 
     async function setStudentActive(studentId, isActive) {
-      if (!isActive && !confirm("Archive this student? They will be removed from attendance and fees (can be reactivated later).")) return;
+      if (!isActive && !confirm("Deactivate this student? They will be removed from attendance and fees (can be reactivated later).")) return;
       try {
         const response = await fetch(`/api/students/${studentId}`, {
           method: "PATCH",
@@ -3342,6 +3342,7 @@
                   .map(h => `<option value="${escapeHtml(h)}" ${h === (k.hall_name || "Hall 1") ? "selected" : ""}>${escapeHtml(h)}</option>`).join("");
                 return `
                 <div class="border ${k.is_active === false ? "border-rose-200 bg-rose-50/30" : "border-slate-200 bg-white"} rounded-xl p-2.5 space-y-2">
+                  ${k.is_active === false ? '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">Inactive</span>' : ""}
                   <div class="flex items-center gap-1.5">
                     <input type="text" id="dst-name-${k.id}" value="${escapeHtml(k.name)}" class="flex-1 min-w-0 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-500">
                     <button type="button" id="dst-save-btn-${k.id}" data-action="save-drawer-student" data-student-id="${escapeHtml(k.id)}" data-family-id="${escapeHtml(fam.id)}" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shrink-0 transition">Save</button>
@@ -3368,7 +3369,7 @@
                       <button type="button" data-action="open-admin-student-calendar" data-student-id="${escapeHtml(k.id)}" data-student-name="${escapeHtml(k.name)}" data-class-level="${escapeHtml(k.class_level || "")}" data-hall-name="${escapeHtml(k.hall_name || "Hall 1")}" class="font-semibold text-emerald-700 hover:underline"><i class="fa-regular fa-calendar-check mr-0.5"></i>Attendance</button>
                       <button type="button" data-action="edit-student-modal" data-student-id="${escapeHtml(k.id)}" class="font-semibold text-slate-500 hover:text-blue-700 hover:underline">More</button>
                     </div>
-                    <button type="button" data-action="set-student-active" data-student-id="${escapeHtml(k.id)}" data-next-active="${k.is_active === false ? "true" : "false"}" class="font-semibold ${k.is_active === false ? "text-emerald-700" : "text-amber-700"} hover:underline">${k.is_active === false ? "Reactivate" : "Archive"}</button>
+                    <button type="button" data-action="set-student-active" data-student-id="${escapeHtml(k.id)}" data-next-active="${k.is_active === false ? "true" : "false"}" class="px-2.5 py-1 border text-[11px] font-bold rounded-lg transition ${k.is_active === false ? "text-emerald-700 border-emerald-200 hover:bg-emerald-50" : "text-amber-700 border-amber-200 hover:bg-amber-50"}"><i class="fa-solid ${k.is_active === false ? "fa-user-check" : "fa-user-slash"} mr-1"></i>${k.is_active === false ? "Reactivate Student" : "Deactivate Student"}</button>
                   </div>
                 </div>`;
               }).join("") : '<p class="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg text-center">No students linked yet.</p>'}
