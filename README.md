@@ -22,7 +22,7 @@ Built with **Flask**, **Supabase (PostgreSQL)**, and **vanilla JS + Tailwind CSS
 ## Screenshots *(sample demo data)*
 
 ### Admin Dashboard
-![Admin Dashboard](docs/screenshots/admin_dashboard.png)
+[![Admin Dashboard demo screenshot](docs/screenshots/admin_dashboard.png)](https://aaminahhkhan.github.io/pems_demo/)
 
 ### Parent Mobile App & Teacher Portal
 <table>
@@ -31,8 +31,8 @@ Built with **Flask**, **Supabase (PostgreSQL)**, and **vanilla JS + Tailwind CSS
     <td align="center"><b>Teacher Multi-Hall Portal</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/parent_portal.png" alt="Parent Mobile App" width="320"></td>
-    <td><img src="docs/screenshots/teacher_portal.png" alt="Teacher Portal" width="340"></td>
+    <td><a href="https://aaminahhkhan.github.io/pems_demo/parent.html"><img src="docs/screenshots/parent_portal.png" alt="Parent Mobile App demo screenshot" width="320"></a></td>
+    <td><a href="https://aaminahhkhan.github.io/pems_demo/teacher.html"><img src="docs/screenshots/teacher_portal.png" alt="Teacher Portal demo screenshot" width="320"></a></td>
   </tr>
 </table>
 
