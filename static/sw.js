@@ -1,5 +1,5 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
-const STATIC_ASSET_VERSION = "20261208-parent-1";
+const STATIC_ASSET_VERSION = "20261215-parent-1";
 const STATIC_CACHE_NAME = "pems-static-v9";
 const PARENT_CACHE_NAME = "pems-parent-v9";
 const TEACHER_CACHE_NAME = "pems-teacher-v9";
@@ -221,16 +221,29 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: "/static/icon-192.png",
-      badge: "/static/favicon.png",
-      tag: payload.tag || "pems-update",
-      renotify: true,
-      data: { url: payload.url || "/parent" }
+  // Always show the phone (tray) notification first. Then tell any open
+  // parent portal tab so its in-app bell refreshes without a reload.
+  const showInTray = self.registration.showNotification(payload.title, {
+    body: payload.body,
+    icon: "/static/icon-192.png",
+    badge: "/static/favicon.png",
+    tag: payload.tag || "pems-update",
+    renotify: true,
+    data: { url: payload.url || "/parent" }
+  });
+  const tellOpenParentTabs = self.clients.matchAll({ type: "window", includeUncontrolled: true })
+    .then((clients) => {
+      for (const client of clients) {
+        try {
+          const path = new URL(client.url).pathname;
+          if (path === "/parent" || path === "/portal") {
+            client.postMessage({ type: "PUSH_RECEIVED", tag: payload.tag || "" });
+          }
+        } catch (_) {}
+      }
     })
-  );
+    .catch(() => {});
+  event.waitUntil(Promise.all([showInTray, tellOpenParentTabs]));
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -21,6 +21,12 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="/static/pems-theme.css?v={{ asset_version }}">
   <style>
+    /* Chips in the test and package sheets: theme colours, not overridden by the theme's !important bg-white */
+    .tf-chip { background: var(--pems-ivory, #fff); border: 1px solid #d7cdb8; color: #334155; }
+    .peer:checked ~ .tf-chip { background: var(--pems-ink, #4338ca); border-color: var(--pems-ink, #4338ca); color: #fff; }
+    .peer:focus-visible ~ .tf-chip { box-shadow: 0 0 0 3px var(--pems-lavender-border, #c7d2fe); }
+  </style>
+  <style>
     body { background-color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
     .tab-btn.active { border-bottom: 3px solid #2563eb; color: #1d4ed8; font-weight: 600; }
     .mob-nav-btn.active { color: #2563eb; font-weight: 800; }
@@ -99,7 +105,7 @@
 
         <div class="space-y-0.5">
           <p class="px-2.5 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Academy</p>
-          <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-receipt w-4 text-center"></i> <span>Fees</span></button>
+          <button onclick="switchTab('fees')" id="tab-btn-fees" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-receipt w-4 text-center"></i> <span>Fees</span><span id="fees-request-badge" class="hidden ml-auto rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white" title="Parent requests waiting"></span></button>
           <button onclick="switchTab('announcements')" id="tab-btn-announcements" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-bullhorn w-4 text-center"></i> <span>Notices</span></button>
           <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn w-full py-2 px-2.5 flex items-center gap-2.5"><i class="fa-solid fa-gear w-4 text-center"></i> <span>Settings</span></button>
         </div>
@@ -361,6 +367,28 @@
 
     <!-- ==================== TAB 3: FEE LEDGER & DEFAULTERS ==================== -->
     <section id="tab-fees" class="tab-content hidden">
+      <section id="parent-request-queue" class="mb-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900"><i class="fa-solid fa-inbox mr-1.5 text-indigo-700"></i>Parent requests</h3>
+            <p class="text-xs text-slate-500">Package and subject requests sent from the parent portal.</p>
+          </div>
+          <span id="parent-request-count" class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">Loading…</span>
+        </div>
+        <div id="parent-enrollment-requests" class="mt-3"></div>
+      </section>
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2">
+        <div class="flex flex-wrap gap-1" role="group" aria-label="Billing view">
+          <button type="button" data-billing-view="tuition" aria-pressed="true" class="rounded-lg px-3 py-2 text-sm font-bold bg-indigo-700 text-white" onclick="showBillingView('tuition')">Tuition</button>
+          <button type="button" data-billing-view="tests" aria-pressed="false" class="rounded-lg px-3 py-2 text-sm font-bold text-indigo-700" onclick="showBillingView('tests')">Tests</button>
+          <button type="button" data-billing-view="payments" aria-pressed="false" class="rounded-lg px-3 py-2 text-sm font-bold text-indigo-700" onclick="showBillingView('payments')">Online payments</button>
+        </div>
+        <label id="billing-month-control" class="flex items-center gap-2 px-1 text-xs font-semibold">
+          <span>Billing month</span>
+          <input type="month" id="fee-month-picker" onchange="loadFees()" class="rounded-lg border border-slate-300 px-2 py-1 text-xs">
+        </label>
+      </div>
+      <div id="billing-tuition">
       <!-- Defaulters Banner (auto-hidden when 0 overdue) -->
       <div id="defaulters-alert-box" class="hidden mb-4 sm:mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800">
         <div class="flex items-center justify-between">
@@ -400,8 +428,7 @@
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 sm:p-6">
         <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
           <div class="flex items-center gap-2 min-w-0">
-            <h3 class="text-sm sm:text-base font-bold text-slate-900 truncate">Fees (<span id="ledger-month-title"></span>)</h3>
-            <input type="month" id="fee-month-picker" onchange="loadFees()" title="View Previous or Current Month" class="border border-slate-300 bg-white rounded-lg px-2 py-1 text-[11px] sm:text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900 truncate">Monthly tuition <span class="font-normal text-slate-600" id="ledger-month-title"></span></h3>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" onclick="sendFeePushReminder('', true)" title="Push Fee Reminder to All Unpaid" class="px-2.5 sm:px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-bold rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
@@ -430,11 +457,10 @@
           <table class="w-full text-left text-sm">
             <thead>
               <tr class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold border-y border-slate-200">
-                <th class="py-3 px-4">Guardian / Family</th>
-                <th class="py-3 px-4">Enrolled Siblings</th>
-                <th class="py-3 px-4">Custom Due Date</th>
-                <th class="py-3 px-4">Cash in Hand</th>
-                <th class="py-3 px-4">Online Fee</th>
+                <th class="py-3 px-4">Family</th>
+                <th class="py-3 px-4">Students</th>
+                <th class="py-3 px-4">Due</th>
+                <th class="py-3 px-4">Tuition</th>
                 <th class="py-3 px-4">Status</th>
                 <th class="py-3 px-4 text-right">Action</th>
               </tr>
@@ -445,6 +471,42 @@
           </table>
         </div>
       </div>
+
+      </div>
+
+      <!-- Test sessions & test fees -->
+      <div id="billing-tests" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Test sessions</h3>
+            <p class="text-xs text-slate-500">Create a test, set package prices, and choose when parents can see it.</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="openNewTestSession()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl"><i class="fa-solid fa-plus mr-1"></i>New test session</button>
+            <button type="button" onclick="openAddTestFee()" class="px-3.5 py-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl">Add a one-off fee</button>
+          </div>
+        </div>
+        <div id="test-sessions-list" class="space-y-3"></div>
+        <div class="flex flex-wrap items-end justify-between gap-2 border-t border-slate-100 pt-3">
+          <div><h3 class="text-sm font-bold text-slate-900">Test fees</h3><p id="test-fees-caption" class="text-xs text-slate-500"></p></div>
+          <details class="text-xs" ontoggle="if (this.open) loadTestReminderPreview()">
+            <summary class="cursor-pointer font-bold text-indigo-700">Fees due for a reminder</summary>
+            <ul id="test-reminder-preview" class="mt-2 space-y-1"></ul>
+          </details>
+        </div>
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full text-left text-xs">
+            <thead><tr class="bg-slate-50 text-slate-500 uppercase font-semibold border-y border-slate-200">
+              <th class="py-2 px-3">Student / Family</th><th class="py-2 px-3">Test</th><th class="py-2 px-3">Amount</th><th class="py-2 px-3">Due</th><th class="py-2 px-3">Status</th><th class="py-2 px-3 text-right">Actions</th>
+            </tr></thead>
+            <tbody id="test-fees-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+      <section id="billing-payments" class="hidden rounded-xl border border-slate-200 bg-white p-4">
+        <h3 class="text-base font-bold text-slate-900">Online payments</h3>
+        <div id="combined-payments-list" class="mt-2 space-y-2"></div>
+      </section>
     </section>
 
     <!-- ==================== TAB 4: CLASS ANNOUNCEMENTS ==================== -->
@@ -606,6 +668,9 @@
           </button>
           <button type="button" id="set-nav-permissions" onclick="switchSettingsPanel('permissions')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
             <i class="fa-solid fa-user-shield w-4 text-center"></i> <span>Permissions</span>
+          </button>
+          <button type="button" id="set-nav-feeplan" onclick="switchSettingsPanel('feeplan')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
+            <i class="fa-solid fa-sack-dollar w-4 text-center text-indigo-600"></i> <span>Fee Plan &amp; Test Prices</span>
           </button>
           <button type="button" id="set-nav-whatsapp" onclick="switchSettingsPanel('whatsapp')" class="settings-nav-btn shrink-0 md:w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2">
             <i class="fa-brands fa-whatsapp w-4 text-center text-emerald-600"></i> <span>WhatsApp API</span>
@@ -812,6 +877,30 @@
           </div>
 
           <!-- PANEL 5: OPTIONAL META WHATSAPP CLOUD API -->
+          <div id="set-panel-feeplan" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <div class="pb-3 border-b border-slate-100">
+              <h3 class="text-sm font-extrabold text-slate-900">Fee Plan &amp; Test Prices</h3>
+              <p class="text-xs text-slate-500">Subject rates and caps apply when you choose subject pricing for a new family.</p>
+            </div>
+            <details class="rounded-xl border border-slate-200 p-3 mb-4" ontoggle="if (this.open) loadParentEnrollmentOptions()">
+              <summary class="cursor-pointer text-sm font-bold">Parent options (Class 9 to 2nd Year)</summary>
+              <form id="parent-enrollment-options" class="mt-3 space-y-3 text-sm" onsubmit="saveParentEnrollmentOptions(event)">
+                <label class="flex cursor-pointer items-start gap-3"><input type="checkbox" name="show_packages" class="peer sr-only">
+                  <span class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4"></span>
+                  <span><span class="block font-semibold">Packages tab for parents</span><span class="block text-xs text-slate-500">Parents see the Packages tab for tests you mark “Visible to parents”.</span></span></label>
+                <label class="flex cursor-pointer items-start gap-3"><input type="checkbox" name="subject_changes" class="peer sr-only">
+                  <span class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4"></span>
+                  <span><span class="block font-semibold">Subject change requests</span><span class="block text-xs text-slate-500">Class 9 and 10 parents can ask to change next month’s subjects.</span></span></label>
+                <label class="flex cursor-pointer items-start gap-3"><input type="checkbox" name="test_applications" class="peer sr-only">
+                  <span class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4"></span>
+                  <span><span class="block font-semibold">Per-subject test applications (old way)</span><span class="block text-xs text-slate-500">Only for tests created with per-subject prices.</span></span></label>
+                <button type="submit" disabled class="rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white">Save parent options</button>
+                <p role="status" class="text-xs"></p>
+              </form>
+            </details>
+            <div id="fee-plan-editor" class="space-y-4"><p class="text-xs text-slate-400">Loading…</p></div>
+          </div>
+
           <div id="set-panel-whatsapp" class="settings-panel hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
@@ -977,6 +1066,13 @@
               <div>
                 <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Family Fee (Rs.)</label>
                 <input type="number" id="new-custom-fee" required min="0" step="1" placeholder="e.g. 8000" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold outline-none">
+                <label for="new-enrollment-mode" class="block mt-2">Enrollment pricing</label>
+                <select id="new-enrollment-mode" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs" onchange="updateNewFamilyPricing()">
+                  <option value="LEGACY">Manual monthly fee</option>
+                  <option value="SUBJECT">Use class subject rates</option>
+                  <option value="TEST_ONLY">Test-only enrollment</option>
+                </select>
+                <p class="mt-1 text-[11px] text-slate-500">For subject pricing, enter each student's subjects using the names in Settings.</p>
               </div>
               <div>
                 <label class="block text-[10px] text-slate-600 font-semibold mb-0.5">Custom Due Day</label>
@@ -1270,6 +1366,12 @@
         <input type="number" id="edit-student-fee" min="0" step="1" placeholder="Individual Fee (usually 0 for family)" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none">
         <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl">Save Student Changes</button>
       </form>
+
+      <div id="edit-student-feeplan" class="mt-4 border border-indigo-200 bg-indigo-50/40 rounded-xl p-3 space-y-2">
+        <p class="text-xs font-bold text-indigo-800">Test subject preferences</p>
+        <div id="efp-subjects" class="grid grid-cols-2 gap-1"></div>
+        <button type="button" onclick="applyStudentFeePlan()" class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg">Save test subjects</button>
+      </div>
     </div>
   </div>
 
@@ -1458,7 +1560,7 @@
         const card = el("div", "background:#fff;border-radius:18px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.3);overflow:hidden;font-family:inherit;");
         card.setAttribute("role", "dialog");
         card.setAttribute("aria-modal", "true");
-        const tone = { info: ["#2563eb", "#eff6ff", "ℹ"], error: ["#e11d48", "#fff1f2", "!"], warn: ["#d97706", "#fffbeb", "?"], success: ["#059669", "#ecfdf5", "✓"] }[job.tone] || ["#2563eb", "#eff6ff", "ℹ"];
+        const tone = { info: ["var(--pems-ink, #2563eb)", "var(--pems-lavender-soft, #eff6ff)", "ℹ"], error: ["#e11d48", "#fff1f2", "!"], warn: ["#d97706", "#fffbeb", "?"], success: ["#059669", "#ecfdf5", "✓"] }[job.tone] || ["#2563eb", "#eff6ff", "ℹ"];
         const body = el("div", "padding:20px 20px 8px;display:flex;gap:12px;align-items:flex-start;");
         body.appendChild(el("div", `flex:none;width:36px;height:36px;border-radius:50%;background:${tone[1]};color:${tone[0]};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;`, tone[2]));
         const textWrap = el("div", "flex:1;min-width:0;");
@@ -1489,7 +1591,7 @@
           cancel.onclick = () => close(cancelValue);
           actions.appendChild(cancel);
         }
-        const ok = el("button", `padding:8px 18px;border-radius:10px;border:0;background:${job.danger ? "#e11d48" : "#2563eb"};color:#fff;font-weight:700;font-size:13px;cursor:pointer;`, job.okText || "OK");
+        const ok = el("button", `padding:8px 18px;border-radius:10px;border:0;background:${job.danger ? "#e11d48" : "var(--pems-ink, #2563eb)"};color:#fff;font-weight:700;font-size:13px;cursor:pointer;`, job.okText || "OK");
         ok.type = "button";
         ok.onclick = () => close(okValue());
         actions.appendChild(ok);
@@ -1516,6 +1618,66 @@
       window.appAlert = (message, title) => enqueue({ kind: "alert", message: String(message ?? ""), title: title || "Notice", tone: guessTone(message) });
       window.appConfirm = (message, opts = {}) => enqueue({ kind: "confirm", message: String(message ?? ""), title: opts.title || "Please confirm", tone: "warn", danger: opts.danger !== false && /delete|remove|permanent/i.test(message), okText: opts.okText || "Yes, continue", cancelText: opts.cancelText });
       window.appPrompt = (message, defaultValue = "", opts = {}) => enqueue({ kind: "prompt", message: String(message ?? ""), defaultValue, title: opts.title || "Enter a value", tone: "info", okText: opts.okText || "OK" });
+      window.appForm = (title, fields, opts = {}) => new Promise((resolve) => {
+        const prevFocus = document.activeElement;
+        const overlay = el("div", "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(2px);");
+        const card = el("form", "background:var(--pems-ivory, #fff);border-radius:18px;max-width:440px;accent-color:var(--pems-ink, #2563eb);width:100%;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:20px;");
+        card.appendChild(el("div", "font-weight:800;font-size:15px;color:var(--pems-text, #0f172a);margin-bottom:12px;", title));
+        const getters = {};
+        const inputCss = "width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;outline:none;background:#fff;";
+        fields.forEach((f) => {
+          const wrap = el("div", "margin-bottom:10px;");
+          if (f.type !== "checkbox") wrap.appendChild(el("label", "display:block;font-size:11px;font-weight:700;color:#475569;margin-bottom:3px;", f.label));
+          if (f.type === "select") {
+            const sel = el("select", inputCss);
+            (f.options || []).forEach((o) => { const op = el("option", "", o.label); op.value = o.value; if (String(o.value) === String(f.value)) op.selected = true; sel.appendChild(op); });
+            wrap.appendChild(sel); getters[f.key] = () => sel.value;
+          } else if (f.type === "checkbox") {
+            const row = el("label", "display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;cursor:pointer;");
+            const cb = el("input"); cb.type = "checkbox"; cb.checked = !!f.value; row.appendChild(cb);
+            row.appendChild(el("span", "", f.label)); wrap.appendChild(row); getters[f.key] = () => cb.checked;
+          } else if (f.type === "checks") {
+            const grid = el("div", "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;max-height:160px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;");
+            const boxes = [];
+            (f.options || []).forEach((o) => {
+              const row = el("label", "display:flex;gap:6px;align-items:center;font-size:12px;color:#334155;cursor:pointer;");
+              const cb = el("input"); cb.type = "checkbox"; cb.value = o.value; cb.checked = (f.value || []).includes(o.value);
+              row.appendChild(cb); row.appendChild(el("span", "", o.label)); grid.appendChild(row); boxes.push(cb);
+            });
+            wrap.appendChild(grid); getters[f.key] = () => boxes.filter((b) => b.checked).map((b) => b.value);
+          } else {
+            const inp = el("input", inputCss); inp.type = f.type || "text"; inp.value = f.value ?? "";
+            if (f.placeholder) inp.placeholder = f.placeholder;
+            if (f.min != null) inp.min = f.min;
+            wrap.appendChild(inp); getters[f.key] = () => inp.value;
+          }
+          if (f.hint) wrap.appendChild(el("div", "font-size:10px;color:#64748b;margin-top:2px;", f.hint));
+          card.appendChild(wrap);
+        });
+        const errBox = el("div", "color:#e11d48;font-size:12px;font-weight:600;min-height:16px;margin-bottom:6px;");
+        card.appendChild(errBox);
+        const actions = el("div", "display:flex;justify-content:flex-end;gap:8px;");
+        const cancel = el("button", "padding:8px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;font-size:13px;cursor:pointer;", "Cancel");
+        cancel.type = "button";
+        const ok = el("button", "padding:8px 18px;border-radius:10px;border:0;background:var(--pems-ink, #2563eb);color:#fff;font-weight:700;font-size:13px;cursor:pointer;", opts.okText || "Save");
+        ok.type = "submit";
+        actions.appendChild(cancel); actions.appendChild(ok); card.appendChild(actions);
+        function close(v) { overlay.remove(); document.removeEventListener("keydown", onKey, true); try { prevFocus && prevFocus.focus && prevFocus.focus(); } catch (e) {} resolve(v); }
+        function onKey(ev) { if (ev.key === "Escape") { ev.stopPropagation(); close(null); } }
+        document.addEventListener("keydown", onKey, true);
+        cancel.onclick = () => close(null);
+        card.addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const out = {};
+          for (const f of fields) {
+            out[f.key] = getters[f.key]();
+            if (f.required && (out[f.key] === "" || (Array.isArray(out[f.key]) && !out[f.key].length))) { errBox.textContent = `${f.label} is required.`; return; }
+          }
+          close(out);
+        });
+        overlay.appendChild(card); document.body.appendChild(overlay);
+        const first = card.querySelector("input,select"); if (first) first.focus();
+      });
       window.alert = (message) => { appAlert(message); };
     })();
     let currentAttendanceList = [];
@@ -2211,7 +2373,13 @@
       if (extraWrap) extraWrap.innerHTML = "";
       const pwEl = document.getElementById("new-family-password");
       if (pwEl) pwEl.value = "";
+      updateNewFamilyPricing();
       openModal("modal-new-family");
+    }
+
+    function updateNewFamilyPricing() {
+      const automatic = document.getElementById("new-enrollment-mode").value !== "LEGACY";
+      document.getElementById("new-custom-fee").disabled = automatic;
     }
 
     async function submitNewFamily(event) {
@@ -2237,7 +2405,7 @@
           hall_name: row.querySelector(".sib-hall")?.value || currentHallsList[0] || "Hall 1",
           school_name: "",
           subjects_mode: "ALL",
-          selected_subjects: [],
+          selected_subjects: (row.querySelector(".sib-subjects")?.value || "").split(",").map(s => s.trim()).filter(Boolean),
           custom_monthly_fee: 0
         });
       });
@@ -2246,7 +2414,8 @@
         guardian_name: document.getElementById("new-guardian-name").value.trim(),
         guardian_phone: document.getElementById("new-guardian-phone").value.trim(),
         address: document.getElementById("new-guardian-address").value.trim(),
-        custom_monthly_fee: document.getElementById("new-custom-fee").value,
+        enrollment_mode: document.getElementById("new-enrollment-mode").value,
+        custom_monthly_fee: document.getElementById("new-custom-fee").disabled ? 0 : document.getElementById("new-custom-fee").value,
         custom_due_day: document.getElementById("new-due-day").value,
         password: customPw,
         students: studentsArr,
@@ -2367,6 +2536,7 @@
       document.getElementById("edit-student-active").value = String(student.is_active !== false);
       document.getElementById("edit-student-subject-mode").value = student.subjects_mode || "ALL";
       document.getElementById("edit-student-subjects").value = (student.selected_subjects || []).join(", ");
+      loadStudentFeePlan(student.id);
       document.getElementById("edit-student-fee").value = student.custom_monthly_fee || 0;
       openModal("modal-edit-student");
     }
@@ -2754,7 +2924,24 @@
     }
 
     // 4. FEE LEDGER
+    let billingView = "tuition";
+    function showBillingView(view) {
+      billingView = view;
+      document.getElementById("billing-month-control").classList.toggle("hidden", view === "payments");
+      document.querySelectorAll("[data-billing-view]").forEach(button => {
+        const active = button.dataset.billingView === view;
+        button.setAttribute("aria-pressed", String(active));
+        button.classList.toggle("bg-indigo-700", active);
+        button.classList.toggle("text-white", active);
+        button.classList.toggle("text-indigo-700", !active);
+        document.getElementById("billing-" + button.dataset.billingView).classList.toggle("hidden", !active);
+      });
+      if (view === "tests") loadTestFees();
+      if (view === "payments") loadCombinedPayments();
+    }
+
     async function loadFees() {
+      loadParentRequests();
       try {
         const picker = document.getElementById("fee-month-picker");
         if (picker && !picker.value) {
@@ -2765,7 +2952,7 @@
         const res = await fetch(`/api/fees${monthParam}`);
         if (!res.ok) throw new Error(`Fee ledger request failed (${res.status})`);
         const data = await res.json();
-        currentFeesList = data.fees || [];
+        currentFeesList = (data.fees || []).filter(fee => !fee.test_only_family);
         studentInvoiceSchemaReady = data.student_invoice_schema_ready === true;
         document.getElementById("ledger-month-title").innerText = data.month_year;
         document.getElementById("surcharge-tag").innerText = data.online_extra_fee;
@@ -2791,10 +2978,12 @@
 
         const feeTbody = document.getElementById("fees-tbody");
         renderFeesTable();
+        if (billingView === "tests") loadTestFees();
+        if (billingView === "payments") loadCombinedPayments();
       } catch (e) {
         console.error("Error loading fees", e);
         const message = escapeHtml(e.message || "Could not load fee ledger.");
-        document.getElementById("fees-tbody").innerHTML = `<tr><td colspan="7" class="py-6 text-center text-rose-500">${message}</td></tr>`;
+        document.getElementById("fees-tbody").innerHTML = `<tr><td colspan="6" class="py-6 text-center text-rose-500">${message}</td></tr>`;
         document.getElementById("defaulters-tbody").innerHTML = `<tr><td colspan="7" class="py-4 text-center text-rose-500">${message}</td></tr>`;
       }
     }
@@ -2850,8 +3039,11 @@
             <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(f.guardian_name)}<br><span class="text-xs text-slate-400 font-normal">${escapeHtml(f.guardian_phone || "")}</span></td>
             <td class="py-3 px-4 text-xs">${(f.kids || []).map(escapeHtml).join("<br>")}</td>
             <td class="py-3 px-4 font-semibold">${formatOrdinalDay(f.due_day)}</td>
-            <td class="py-3 px-4 font-bold">Rs. ${f.base_fee}</td>
-            <td class="py-3 px-4 font-bold text-indigo-700">Rs. ${f.online_fee}</td>
+            <td class="py-3 px-4">
+              <strong class="whitespace-nowrap">Rs. ${Number(f.base_fee).toLocaleString("en-PK")}</strong>
+              ${Number(f.online_fee) !== Number(f.base_fee)
+                ? `<span class="block whitespace-nowrap text-xs text-slate-600">Online Rs. ${Number(f.online_fee).toLocaleString("en-PK")}</span>` : ""}
+            </td>
             <td class="py-3 px-4"><span class="px-2 py-1 rounded text-xs font-bold ${statusClass}">${escapeHtml(f.status.replaceAll("_", " "))}</span>${f.payment_method ? `<div class="text-[10px] text-slate-400 mt-1">${escapeHtml(f.payment_method)}</div>` : ""}</td>
             <td class="py-3 px-4">
               <div class="flex flex-col items-end gap-2">
@@ -2864,12 +3056,15 @@
                     <span>${f.status === "PAID" ? "Paid ✓" : "Mark Paid"}</span>
                   </label>
                 </div>
+<details class="text-right text-xs">
+                  <summary class="cursor-pointer font-semibold text-slate-600">More actions</summary>
                 <div class="flex items-center justify-end gap-1.5 text-[11px]">
                   ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" data-action="send-fee-push" data-family-id="${escapeHtml(f.family_id)}" title="Send Phone Push Notification" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-solid fa-bell"></i><span>Notify</span></button>` : ""}
                   <button type="button" data-action="test-parent-push" data-family-id="${escapeHtml(f.family_id)}" data-family-name="${escapeHtml(f.guardian_name || "this family")}" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 rounded-md font-semibold disabled:opacity-50">Test Alert</button>
                   ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" title="Send Fee Reminder on WhatsApp" class="px-2 py-1 text-emerald-700 hover:bg-emerald-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp"></i><span>WhatsApp</span></a>` : ""}
                   <button type="button" data-action="edit-family-modal" data-family-id="${escapeHtml(f.family_id)}" title="Edit Family" class="px-2 py-1 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-md font-semibold transition inline-flex items-center gap-1"><i class="fa-solid fa-pen"></i><span>Edit</span></button>
                 </div>
+                </details>
               </div>
             </td>
           </tr>`;
@@ -2877,7 +3072,7 @@
 
       const mobFeesEl = document.getElementById("fees-mobile-cards");
       if (!matching.length) {
-        feeTbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400">No matching families found.</td></tr>`;
+        feeTbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-400">No matching families found.</td></tr>`;
         if (mobFeesEl) mobFeesEl.innerHTML = `<p class="py-6 text-center text-slate-400 text-xs">No matching families found.</p>`;
         return;
       }
@@ -2913,25 +3108,28 @@
                 <span>${f.status === "PAID" ? "Paid ✓" : "Mark Paid"}</span>
               </label>
             </div>
+<details class="text-right text-xs">
+                  <summary class="cursor-pointer font-semibold text-slate-600">More actions</summary>
             <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-100 text-xs">
               ${f.status !== "PAID" && (Number(f.base_fee) || 0) > 0 ? `<button type="button" data-action="send-fee-push" data-family-id="${escapeHtml(f.family_id)}" class="px-2.5 py-1 text-indigo-700 bg-indigo-50 rounded-lg font-bold"><i class="fa-solid fa-bell mr-1"></i>Notify</button>` : ""}
               <button type="button" data-action="test-parent-push" data-family-id="${escapeHtml(f.family_id)}" data-family-name="${escapeHtml(f.guardian_name || "this family")}" class="px-2 py-1 text-indigo-700 hover:bg-indigo-50 rounded-md font-semibold disabled:opacity-50">Test Alert</button>
               ${f.status !== "PAID" && parsePhoneNumbers(f.guardian_phone).length ? `<a href="${buildFeeReminderWhatsAppUrl(f)}" target="_blank" rel="noopener" class="px-2.5 py-1 text-emerald-700 bg-emerald-50 rounded-lg font-bold"><i class="fa-brands fa-whatsapp mr-1"></i>WhatsApp</a>` : ""}
               <button type="button" data-action="edit-family-modal" data-family-id="${escapeHtml(f.family_id)}" class="px-2.5 py-1 text-slate-600 bg-slate-100 rounded-lg font-bold"><i class="fa-solid fa-pen mr-1"></i>Edit</button>
             </div>
+                </details>
           </div>`;
       };
 
       let html = "";
       let mobHtml = "";
       if (unpaidList.length) {
-        html += `<tr class="bg-amber-50/80"><td colspan="7" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-amber-900"><i class="fa-regular fa-clock mr-1.5"></i>Pending / Unpaid (${unpaidList.length})</td></tr>`;
+        html += `<tr class="bg-amber-50/80"><td colspan="6" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-amber-900"><i class="fa-regular fa-clock mr-1.5"></i>Unpaid (${unpaidList.length})</td></tr>`;
         html += unpaidList.map(f => buildRow(f, false)).join("");
-        mobHtml += `<div class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-extrabold uppercase tracking-wider"><i class="fa-regular fa-clock mr-1.5"></i>Pending / Unpaid (${unpaidList.length})</div>`;
+        mobHtml += `<div class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-extrabold uppercase tracking-wider"><i class="fa-regular fa-clock mr-1.5"></i>Unpaid (${unpaidList.length})</div>`;
         mobHtml += unpaidList.map(f => buildMobileFeeCard(f, false)).join("");
       }
       if (paidList.length) {
-        html += `<tr class="bg-emerald-100/80"><td colspan="7" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-emerald-900"><i class="fa-solid fa-circle-check mr-1.5"></i>Paid Families (${paidList.length})</td></tr>`;
+        html += `<tr class="bg-emerald-100/80"><td colspan="6" class="py-2 px-4 text-xs font-extrabold uppercase tracking-wider text-emerald-900"><i class="fa-solid fa-circle-check mr-1.5"></i>Paid Families (${paidList.length})</td></tr>`;
         html += paidList.map(f => buildRow(f, true)).join("");
         mobHtml += `<div class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-extrabold uppercase tracking-wider mt-4"><i class="fa-solid fa-circle-check mr-1.5"></i>Paid Families (${paidList.length})</div>`;
         mobHtml += paidList.map(f => buildMobileFeeCard(f, true)).join("");
@@ -4604,12 +4802,1117 @@
       } catch (e) { alert(e.message); }
     }
 
+
+    const parentRequestTypes = {
+      SUBJECTS: "Change subjects",
+      TEST_WITH_TUITION: "Tests with tuition",
+      TEST_ONLY: "Tests only",
+    };
+
+    function showParentEnrollmentOptions(form, data) {
+      form.elements.subject_changes.checked = data.options.subject_changes;
+      form.elements.test_applications.checked = data.options.test_applications;
+      form.elements.show_packages.checked = data.options.show_packages;
+      renderParentRequests(data.requests);
+    }
+
+    async function loadParentEnrollmentOptions() {
+      const form = document.getElementById("parent-enrollment-options");
+      const status = form.querySelector("[role=status]");
+      form.querySelector("button").disabled = true;
+      status.textContent = "";
+      try {
+        const res = await fetch("/api/fee-plan/parent-options", { cache: "no-store" });
+        if (!res.ok) throw new Error("Could not load parent options.");
+        showParentEnrollmentOptions(form, await res.json());
+        form.querySelector("button").disabled = false;
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    async function saveParentEnrollmentOptions(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const status = form.querySelector("[role=status]");
+      const submit = form.querySelector("button");
+      submit.disabled = true;
+      try {
+        const res = await fetch("/api/fee-plan/parent-options", {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subject_changes: form.elements.subject_changes.checked,
+            test_applications: form.elements.test_applications.checked,
+            show_packages: form.elements.show_packages.checked }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save parent options.");
+        showParentEnrollmentOptions(form, data);
+        status.textContent = "Parent options saved.";
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        submit.disabled = false;
+      }
+    }
+
+    // ---------- Fee plan settings editor ----------
+    let feePlanState = null;
+    let feePlanView = "tuition";
+    let feePlanClass = "Class 9";
+    const FP_CAP_COUNTS = ["7", "8"];
+    const FP_CLASS_ORDER = ["Class 9", "Class 10", "1st Year", "2nd Year"];
+    const FP_PACKAGES = { "7": "7 subjects without Tarjuma", "8": "All 8 subjects" };
+
+    async function loadFeePlanEditor() {
+      const box = document.getElementById("fee-plan-editor");
+      if (!box) return;
+      if (window.location.protocol === "file:") {
+        box.textContent = "Open the PEMS dashboard through the running app to load and edit fee settings.";
+        return;
+      }
+      try {
+        const res = await fetch("/api/fee-plan/settings", { cache: "no-store" });
+        if (!res.ok) throw new Error("Could not load the fee plan.");
+        const data = await res.json();
+        const selected = data.scheduled_plans?.find(version => version.effective_from === data.next_month)?.plan || data.plan;
+        feePlanState = {
+          effective_from: data.next_month,
+          next_month: data.next_month,
+          today: data.today,
+          choice_groups: (selected.choice_groups || []).map(group => group.join(", ")).join("\n"),
+          classes: Array.from(new Set([...FP_CLASS_ORDER, ...Object.keys(selected.classes)]))
+            .filter(name => Object.hasOwn(selected.classes, name)).map(name => [name, selected.classes[name]])
+            .map(([name, cfg]) => ({
+            name, religion: cfg.religion || "",
+            rows: Object.entries(cfg.rates || {}).map(([subject, rate]) => ({ subject, rate })),
+            caps: Object.assign({}, cfg.caps || {})
+          })),
+          prices: (data.test_prices || []).map(p => ({
+            effective_from: p.effective_from,
+            editable: p.effective_from > data.today,
+            member_cap: p.member?.cap || "", walkin_cap: p.walkin?.cap || "",
+            rows: Array.from(new Set([...Object.keys(p.member?.rates || {}), ...Object.keys(p.walkin?.rates || {})]))
+              .map(subject => ({ subject, member: (p.member?.rates || {})[subject] ?? "", walkin: (p.walkin?.rates || {})[subject] ?? "" }))
+          }))
+        };
+        renderFeePlanEditor();
+      } catch (e) {
+        box.innerHTML = `<p class="text-xs text-rose-600">${escapeHtml(e.message || "Could not load.")}</p>`;
+      }
+    }
+
+    function addFutureTestPrices() {
+      const st = feePlanState;
+      const latest = st.prices.at(-1) || { rows: [], member_cap: "", walkin_cap: "" };
+      const start = new Date(Math.max(Date.parse(st.today), Date.parse(latest.effective_from) || 0));
+      start.setUTCDate(start.getUTCDate() + 1);
+      st.prices.push({ ...latest, editable: true, rows: latest.rows.map(row => ({ ...row })), effective_from: start.toISOString().slice(0, 10) });
+    }
+
+    function renderFeePlanEditor() {
+      const box = document.getElementById("fee-plan-editor");
+      const st = feePlanState;
+      const inp = "min-w-0 border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-400";
+      const pill = selected => "px-4 py-2.5 rounded-lg border text-sm font-semibold " +
+        (selected ? "bg-indigo-700 text-white border-indigo-700" : "bg-white text-slate-700 border-slate-300 hover:border-indigo-500");
+      const selectedClass = st.classes.find(c => c.name === feePlanClass) || st.classes[0];
+      const classHtml = st.classes.map((c, ci) => {
+        if (c !== selectedClass) return "";
+        const configured = c.rows.some(r => Number(r.rate) > 0);
+        return `<section class="border border-slate-200 rounded-xl p-4 space-y-4">
+          <div>
+            <h4 class="text-base font-bold text-slate-900">${escapeHtml(c.name)} monthly tuition</h4>
+            <p class="mt-1 text-sm text-slate-600">${configured ? "Six subjects or fewer are charged at the sum of their subject prices." : "No tuition prices set. Add subjects and enter their monthly prices to enable subject pricing for this class."}</p>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            ${FP_CAP_COUNTS.map(k => `<label class="block rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-sm font-semibold">
+              ${FP_PACKAGES[k]}
+              <span class="mt-2 flex items-center gap-2"><span>Rs.</span><input class="${inp} w-full" type="number" min="0"
+                data-fp="cap" data-ci="${ci}" data-key="${k}" value="${escapeHtml(c.caps[k] ?? "")}" placeholder="No cap"></span>
+            </label>`).join("")}
+          </div>
+          <div class="space-y-2">
+            <h5 class="text-sm font-bold">Individual subject prices</h5>
+            <div class="grid grid-cols-[1fr_90px_28px] gap-1.5 items-center text-[10px] font-bold text-slate-500 uppercase"><span>Subject</span><span>Monthly Rs.</span><span></span></div>
+            ${c.rows.map((r, ri) => `<div class="grid grid-cols-[1fr_90px_28px] gap-1.5 items-center">
+              <input class="${inp}" data-fp="subject" data-ci="${ci}" data-ri="${ri}" value="${escapeHtml(r.subject)}">
+              <input class="${inp}" type="number" min="0" aria-label="Monthly price for ${escapeHtml(r.subject || "new subject")}" data-fp="rate" data-ci="${ci}" data-ri="${ri}" value="${escapeHtml(r.rate)}">
+              <button type="button" data-fp-act="del-subject" data-ci="${ci}" data-ri="${ri}" class="text-rose-500 hover:text-rose-700" aria-label="Remove subject" title="Remove subject"><i class="fa-solid fa-trash text-xs"></i></button>
+            </div>`).join("")}
+            <button type="button" data-fp-act="add-subject" data-ci="${ci}" class="text-[11px] font-bold text-indigo-700 hover:underline">+ Add subject</button>
+          </div>
+          <details class="border-t border-slate-200 pt-3">
+            <summary class="cursor-pointer text-sm font-semibold">Class subject rule</summary>
+            <label class="mt-3 block text-sm">Islamiat or Pak Studies for this class
+              <input class="${inp} mt-1 block w-full sm:w-auto" data-fp="religion" data-ci="${ci}" value="${escapeHtml(c.religion)}">
+            </label>
+          </details>
+        </section>`;
+      }).join("");
+      const todayIndex = st.prices.findLastIndex(p => p.effective_from && p.effective_from <= st.today);
+      if (feePlanView === "tests" && !st.prices.some(p => p.editable)) addFutureTestPrices();
+      const priceHtml = st.prices.map((p, pi) => {
+        const locked = !p.editable;
+        const heading = pi === todayIndex ? "Prices in effect today" : locked ? "Past prices" : "Edit test prices";
+        if (locked) return `<details class="rounded-xl border border-slate-200 p-4">
+          <summary class="cursor-pointer text-sm font-semibold">${heading} · ${escapeHtml(p.effective_from)}</summary>
+          <table class="mt-3 w-full text-left text-sm">
+            <thead><tr><th>Subject</th><th>Tuition student</th><th>Test-only student</th></tr></thead>
+            <tbody>${p.rows.map(r => `<tr class="border-t border-slate-100"><td class="py-2">${escapeHtml(r.subject)}</td>
+              <td>${r.member === "" ? "—" : "Rs. " + escapeHtml(r.member)}</td><td>${r.walkin === "" ? "—" : "Rs. " + escapeHtml(r.walkin)}</td></tr>`).join("")}</tbody>
+          </table>
+        </details>`;
+        return `<details class="border border-slate-200 rounded-xl p-4" open>
+          <summary class="cursor-pointer text-sm font-bold">${heading}${p.effective_from ? " · " + escapeHtml(p.effective_from) : ""}</summary>
+          <fieldset class="mt-3 space-y-2">
+          <div class="flex flex-wrap items-end gap-3">
+            <label class="text-[11px] text-slate-600">Starts on<br><input type="date" class="${inp}" data-fp="p-date" data-pi="${pi}" value="${escapeHtml(p.effective_from)}"></label>
+            <label class="text-[11px] text-slate-600">Max per tuition student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-mcap" data-pi="${pi}" value="${escapeHtml(p.member_cap)}"></label>
+            <label class="text-[11px] text-slate-600">Max per test-only student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-wcap" data-pi="${pi}" value="${escapeHtml(p.walkin_cap)}"></label>
+            ${st.prices.filter(price => price.editable).length > 1 ? `<button type="button" data-fp-act="del-price" data-pi="${pi}" class="text-xs font-bold text-rose-600 hover:underline ml-auto">Remove list</button>` : ""}
+          </div>
+          <div class="grid grid-cols-[1fr_80px_80px_28px] gap-1.5 text-[10px] font-bold text-slate-500 uppercase"><span>Subject</span><span>Tuition</span><span>Test-only</span><span></span></div>
+          ${p.rows.map((r, ri) => `<div class="grid grid-cols-[1fr_80px_80px_28px] gap-1.5 items-center">
+            <input class="${inp}" data-fp="p-subject" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.subject)}">
+            <input class="${inp}" type="number" min="0" aria-label="Tuition student price for ${escapeHtml(r.subject || "new subject")}" data-fp="p-member" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.member)}">
+            <input class="${inp}" type="number" min="0" aria-label="Test-only price for ${escapeHtml(r.subject || "new subject")}" data-fp="p-walkin" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.walkin)}">
+            <button type="button" data-fp-act="del-price-row" data-pi="${pi}" data-ri="${ri}" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash text-xs"></i></button>
+          </div>`).join("")}
+          <button type="button" data-fp-act="add-price-row" data-pi="${pi}" class="text-[11px] font-bold text-indigo-700 hover:underline">+ Add subject</button>
+          </fieldset>
+        </details>`;
+      }).reverse().join("");
+      box.innerHTML = `
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Fee type">
+          <button type="button" class="${pill(feePlanView === "tuition")}" aria-pressed="${feePlanView === "tuition"}" data-fp-act="tuition">Monthly tuition</button>
+          <button type="button" class="${pill(feePlanView === "tests")}" aria-pressed="${feePlanView === "tests"}" data-fp-act="tests">Test prices</button>
+        </div>
+        ${feePlanView === "tuition" ? `
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Class">
+            ${st.classes.map((c, ci) => `<button type="button" class="${pill(c === selectedClass)}" aria-pressed="${c === selectedClass}" data-fp-act="class" data-ci="${ci}">${escapeHtml(c.name)}</button>`).join("")}
+          </div>
+          ${classHtml}
+          <label class="block text-sm font-semibold">Start month for new enrollments
+            <input type="month" class="${inp} mt-1 block" data-fp="effective" min="${escapeHtml(st.next_month)}" value="${escapeHtml(st.effective_from)}">
+          </label>
+          <details class="rounded-xl border border-slate-200 p-3">
+            <summary class="cursor-pointer text-sm font-semibold">Subjects students choose between</summary>
+            <label class="mt-2 block text-sm">Enter one group per line, such as Computer, Biology
+              <textarea class="${inp} mt-1 block w-full" data-fp="choices">${escapeHtml(st.choice_groups)}</textarea>
+            </label>
+          </details>` : `
+          <div>
+            <h4 class="text-base font-bold">Prices per test session</h4>
+            <p class="mt-1 text-sm text-slate-600">Edit the prices below and choose the first test date they should apply to.</p>
+          </div>
+          <div class="space-y-3">${priceHtml}</div>
+          <button type="button" data-fp-act="add-price" class="${pill(false)}">+ Schedule another price change</button>`}
+        <button type="button" data-fp-act="save" class="${pill(true)}">${feePlanView === "tuition" ? "Save monthly tuition" : "Save test prices"}</button>`;
+    }
+
+    document.addEventListener("input", (ev) => {
+      const t = ev.target; const k = t?.dataset?.fp;
+      if (!k || !feePlanState) return;
+      const ci = Number(t.dataset.ci), ri = Number(t.dataset.ri), pi = Number(t.dataset.pi);
+      if (k === "effective") feePlanState.effective_from = t.value;
+      else if (k === "choices") feePlanState.choice_groups = t.value;
+      else if (k === "religion") feePlanState.classes[ci].religion = t.value;
+      else if (k === "subject") feePlanState.classes[ci].rows[ri].subject = t.value;
+      else if (k === "rate") feePlanState.classes[ci].rows[ri].rate = t.value;
+      else if (k === "cap") feePlanState.classes[ci].caps[t.dataset.key] = t.value;
+      else if (k === "p-date") feePlanState.prices[pi].effective_from = t.value;
+      else if (k === "p-mcap") feePlanState.prices[pi].member_cap = t.value;
+      else if (k === "p-wcap") feePlanState.prices[pi].walkin_cap = t.value;
+      else if (k === "p-subject") feePlanState.prices[pi].rows[ri].subject = t.value;
+      else if (k === "p-member") feePlanState.prices[pi].rows[ri].member = t.value;
+      else if (k === "p-walkin") feePlanState.prices[pi].rows[ri].walkin = t.value;
+    });
+
+    document.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-fp-act]");
+      if (!b || !feePlanState) return;
+      const act = b.dataset.fpAct, ci = Number(b.dataset.ci), ri = Number(b.dataset.ri), pi = Number(b.dataset.pi);
+      if (act === "tuition" || act === "tests") feePlanView = act;
+      else if (act === "class") feePlanClass = feePlanState.classes[ci].name;
+      else if (act === "add-subject") feePlanState.classes[ci].rows.push({ subject: "", rate: "" });
+      else if (act === "del-subject") feePlanState.classes[ci].rows.splice(ri, 1);
+      else if (act === "add-price-row") feePlanState.prices[pi].rows.push({ subject: "", member: "", walkin: "" });
+      else if (act === "del-price-row") feePlanState.prices[pi].rows.splice(ri, 1);
+      else if (act === "del-price") feePlanState.prices.splice(pi, 1);
+      else if (act === "add-price") addFutureTestPrices();
+      else if (act === "save") { saveFeePlan(); return; }
+      renderFeePlanEditor();
+    });
+
+    async function saveFeePlan() {
+      const st = feePlanState;
+      const plan = { choice_groups: st.choice_groups.split("\n").map(group => group.split(",").map(s => s.trim()).filter(Boolean)), classes: {} };
+      st.classes.forEach(c => {
+        const rates = {};
+        c.rows.forEach(r => { if (r.subject.trim() && r.rate !== "") rates[r.subject.trim()] = Number(r.rate); });
+        plan.classes[c.name] = { religion: c.religion, rates, caps: c.caps };
+      });
+      const test_prices = st.prices.map(p => {
+        const member = {}, walkin = {};
+        p.rows.forEach(r => {
+          if (!r.subject.trim()) return;
+          if (r.member !== "") member[r.subject.trim()] = Number(r.member);
+          if (r.walkin !== "") walkin[r.subject.trim()] = Number(r.walkin);
+        });
+        return { effective_from: p.effective_from, member: { cap: Number(p.member_cap) || 0, rates: member }, walkin: { cap: Number(p.walkin_cap) || 0, rates: walkin } };
+      });
+      try {
+        const savingTuition = feePlanView === "tuition";
+        const payload = savingTuition ? { plan, effective_from: st.effective_from } : { test_prices };
+        const res = await fetch("/api/fee-plan/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save.");
+        await alert(savingTuition ? `Monthly tuition saved from ${st.effective_from}.` : "Test prices saved.");
+      } catch (e) { alert(e.message || "Could not save the fee plan."); }
+    }
+
+    // ---------- Per-student fee plan (edit student modal) ----------
+    let efpState = null;
+
+    async function loadStudentFeePlan(studentId) {
+      efpState = null;
+      const box = document.getElementById("efp-subjects");
+      box.textContent = "Loading…";
+      efpState = null;
+      try {
+        const res = await fetch(`/api/fee-plan/student/${encodeURIComponent(studentId)}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load test subjects.");
+        efpState = { studentId, offered: data.offered, groups: data.choice_groups, subjects: new Set(data.test_subjects) };
+        efpRender();
+      } catch (e) {
+        box.textContent = e.message || "Could not load test subjects.";
+      }
+    }
+
+    function efpRender() {
+      const box = document.getElementById("efp-subjects");
+      box.innerHTML = efpState.offered.map(s => `<label class="flex items-center gap-1.5 text-xs"><input type="checkbox" data-efp-subject="${escapeHtml(s)}" ${efpState.subjects.has(s) ? "checked" : ""}> ${escapeHtml(s)}</label>`).join("");
+    }
+
+    document.addEventListener("change", (ev) => {
+      const name = ev.target.dataset?.efpSubject;
+      if (!efpState || !name) return;
+      if (ev.target.checked) {
+        efpState.groups.filter(group => group.includes(name)).flat().forEach(subject => efpState.subjects.delete(subject));
+        efpState.subjects.add(name);
+      } else {
+        efpState.subjects.delete(name);
+      }
+      efpRender();
+    });
+
+    async function applyStudentFeePlan() {
+      if (!efpState) return;
+      try {
+        const res = await fetch(`/api/fee-plan/student/${encodeURIComponent(efpState.studentId)}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ test_subjects: Array.from(efpState.subjects) })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save test subjects.");
+        await alert("Test subject preferences saved.");
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    // ---------- Test sessions & test fees ----------
+    const TF_STATUS_STYLE = { PENDING: "bg-amber-50 text-amber-800", PAID: "bg-emerald-50 text-emerald-700", WAIVED: "bg-slate-100 text-slate-500" };
+
+    function tfMonthLabel(key) {
+      const [y, m] = key.split("-").map(Number);
+      return new Date(y, m - 1, 1).toLocaleString(undefined, { month: "long", year: "numeric" });
+    }
+    function tfThisAndNext() {
+      const now = new Date();
+      const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      const n = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      return [cur, `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}`];
+    }
+
+    async function loadTestReminderPreview() {
+      const list = document.getElementById("test-reminder-preview");
+      try {
+        const response = await fetch("/api/test-fees/reminder-preview", { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load reminder preview.");
+        const rows = await response.json();
+        list.innerHTML = rows.map(row => `<li>${escapeHtml(row.student_name)} · ${escapeHtml(row.title)} · Rs. ${Number(row.amount)} · due ${escapeHtml(row.due_date)}</li>`).join("")
+          || "<li>No test fees due.</li>";
+      } catch (error) {
+        list.textContent = error.message;
+      }
+    }
+
+    async function loadCombinedPayments() {
+      const list = document.getElementById("combined-payments-list");
+      try {
+        const res = await fetch("/api/fees/combined-payments", { cache: "no-store" });
+        if (!res.ok) throw new Error("Could not load online payments.");
+        const rows = await res.json();
+        list.innerHTML = rows.length ? rows.map(row => `<article class="rounded-lg border border-slate-200 p-3">
+          <p class="flex justify-between gap-2 text-sm font-bold"><span>${escapeHtml(row.family_name)}</span><span>Rs. ${Number(row.total).toLocaleString("en-PK")}</span></p>
+          <p class="text-xs">${row.tuition ? "Tuition Rs. " + Number(row.tuition) + " + " : ""}Test fees Rs. ${Number(row.test_fees)}</p>
+          <p class="mt-1 text-xs">${escapeHtml(row.payment_method)} · Transaction ID ${escapeHtml(row.transaction_ref)}</p>
+          ${row.status === "APPROVED" ? '<p class="mt-2 text-xs font-bold text-emerald-700">Approved · Fees marked paid</p>' : `<div class="mt-2 flex gap-2">
+            <button type="button" class="rounded bg-indigo-700 px-3 py-2 text-xs font-bold text-white" data-combined-id="${escapeHtml(row.id)}" data-combined-action="approve">Approve payment</button>
+            <button type="button" class="rounded border px-3 py-2 text-xs font-bold" data-combined-id="${escapeHtml(row.id)}" data-combined-action="reject">Reject</button>
+          </div>`}
+        </article>`).join("") : '<p class="text-sm text-slate-600">No online payments to review.</p>';
+      } catch (error) {
+        list.textContent = error.message;
+      }
+    }
+
+    document.getElementById("combined-payments-list").addEventListener("click", async event => {
+      const button = event.target.closest("[data-combined-id]");
+      if (!button) return;
+      const action = button.dataset.combinedAction;
+      const label = action === "approve" ? "Approve this online transfer after verifying the amount and transaction ID?" : "Reject this payment proof?";
+      if (!await appConfirm(label, { okText: action === "approve" ? "Approve" : "Reject" })) return;
+      button.disabled = true;
+      try {
+        const res = await fetch(`/api/fees/combined-payments/${encodeURIComponent(button.dataset.combinedId)}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not review payment.");
+        await loadFees();
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    async function tfSavePackages(id, body) {
+      const res = await fetch(`/api/test-sessions/${encodeURIComponent(id)}/packages`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not save the packages.");
+      return data;
+    }
+
+    async function tfPatch(id, body) {
+      const res = await fetch(`/api/test-fees/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not update.");
+      return data;
+    }
+
+    document.addEventListener("click", async (ev) => {
+      const b = ev.target.closest("[data-tf-act]");
+      if (!b) return;
+      const id = b.dataset.id, act = b.dataset.tfAct;
+      try {
+        if (act === "paid") {
+          const f = await appForm("Mark test fee paid", [{ key: "payment_method", label: "Payment method", type: "select", value: "CASH", options: [{ value: "CASH", label: "Cash" }, { value: "JAZZCASH", label: "JazzCash" }, { value: "EASYPAISA", label: "EasyPaisa" }] }], { okText: "Mark paid" });
+          if (!f) return;
+          await tfPatch(id, { status: "PAID", payment_method: f.payment_method });
+        } else if (act === "unpaid") { await tfPatch(id, { status: "PENDING" });
+        } else if (act === "waive") {
+          if (!await appConfirm("Waive this test fee? It will disappear from the parent's view.", { okText: "Waive" })) return;
+          await tfPatch(id, { status: "WAIVED" });
+        } else if (act === "edit") {
+          const cur = (window.__testFeesCache || []).find(x => x.id === id); if (!cur) return;
+          const [m1, m2] = tfThisAndNext();
+          const months = Array.from(new Set([cur.billing_month, m1, m2]));
+          const f = await appForm("Edit test fee", [
+            { key: "amount", label: "Amount (Rs.)", type: "number", value: cur.amount, required: true, min: 1 },
+            { key: "due_date", label: "Due date", type: "date", value: cur.due_date, required: true },
+            { key: "billing_month", label: "Shows in month", type: "select", value: cur.billing_month, options: months.map(m => ({ value: m, label: tfMonthLabel(m) })) }
+          ]);
+          if (!f) return;
+          await tfPatch(id, { amount: Number(f.amount), due_date: f.due_date, billing_month: f.billing_month });
+        } else if (act === "delete") {
+          if (!await appConfirm("Delete this test fee?", { okText: "Delete" })) return;
+          const res = await fetch(`/api/test-fees/${encodeURIComponent(id)}`, { method: "DELETE" });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Could not delete.");
+        } else if (act === "del-session") {
+          if (!await appConfirm("Delete this test session? Unpaid fees created for it are removed; paid ones are kept.", { okText: "Delete" })) return;
+          await fetch(`/api/test-sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+        } else if (act === "enrol") {
+          await enrolStudentsInSession(id); return;
+        } else if (act === "pkg-toggle") {
+          await tfSavePackages(id, { show_to_parents: b.checked });
+        } else if (act === "pkg-edit") {
+          await editSessionPackages(id);
+        }
+        loadTestFees();
+      } catch (e) { alert(e.message || "Something went wrong."); }
+    });
+
+    async function fetchActiveStudentOptions() {
+      const res = await fetch("/api/students", { cache: "no-store" });
+      const rows = res.ok ? await res.json() : [];
+      return rows.filter(s => s.is_active !== false).map(s => ({
+        value: s.id,
+        label: `${s.name} — ${s.class_level}${s.families?.guardian_name ? " (" + s.families.guardian_name + ")" : ""}`
+      }));
+    }
+
+    // ---------- Themed sheet used by the test-session, package and parent-request screens ----------
+    function pemsSheet({ title, subtitle = "", body, okText = "Save", wide = false, danger = false, onMount, onSubmit }) {
+      return new Promise(resolve => {
+        const prevFocus = document.activeElement;
+        const overlay = document.createElement("div");
+        overlay.className = "fixed inset-0 z-[9000] flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4";
+        overlay.innerHTML = `<form class="pems-sheet flex max-h-[94vh] w-full ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"} flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 bg-white shadow-2xl" novalidate>
+          <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div class="min-w-0"><h3 class="text-base font-extrabold text-slate-900">${escapeHtml(title)}</h3>
+              ${subtitle ? `<p class="mt-0.5 text-xs text-slate-500">${subtitle}</p>` : ""}</div>
+            <button type="button" data-sheet-cancel aria-label="Close" class="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4">${body}</div>
+          <div class="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-3">
+            <p data-sheet-error role="alert" class="mr-auto text-xs font-semibold text-rose-600"></p>
+            <button type="button" data-sheet-cancel class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" class="rounded-xl ${danger ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-700 hover:bg-indigo-800"} px-4 py-2 text-sm font-bold text-white disabled:opacity-60">${escapeHtml(okText)}</button>
+          </div>
+        </form>`;
+        const form = overlay.querySelector("form");
+        const error = form.querySelector("[data-sheet-error]");
+        const close = value => {
+          overlay.remove();
+          document.removeEventListener("keydown", onKey, true);
+          try { prevFocus?.focus?.(); } catch (_) {}
+          resolve(value);
+        };
+        const onKey = event => { if (event.key === "Escape") { event.stopPropagation(); close(null); } };
+        document.addEventListener("keydown", onKey, true);
+        form.querySelectorAll("[data-sheet-cancel]").forEach(button => button.onclick = () => close(null));
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          error.textContent = "";
+          const submit = form.querySelector("button[type=submit]");
+          submit.disabled = true;
+          try {
+            const value = onSubmit ? await onSubmit(form) : true;
+            if (value !== undefined) close(value);
+          } catch (err) {
+            error.textContent = err.message || "Something went wrong.";
+          } finally {
+            submit.disabled = false;
+          }
+        });
+        document.body.appendChild(overlay);
+        onMount?.(form);
+        form.querySelector("input:not([type=hidden]),select,textarea")?.focus();
+      });
+    }
+
+    const tfMoney = amount => `Rs. ${Number(amount || 0).toLocaleString("en-PK")}`;
+    const tfSection = (step, title, hint = "") => `<div><h4 class="text-xs font-extrabold uppercase tracking-wide text-slate-500">${step ? `<span class="mr-1 text-indigo-700">${step}</span>` : ""}${escapeHtml(title)}</h4>
+      ${hint ? `<p class="mt-0.5 text-xs text-slate-500">${hint}</p>` : ""}</div>`;
+    const tfInput = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100";
+    function tfChips(name, options, checked) {
+      return `<div class="flex flex-wrap gap-1.5" data-chips="${escapeHtml(name)}">${options.map(option => `<label class="cursor-pointer">
+        <input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(option)}" class="peer sr-only" ${checked.includes(option) ? "checked" : ""}>
+        <span class="tf-chip inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition">${escapeHtml(option)}</span>
+      </label>`).join("")}</div>`;
+    }
+    function tfSwitch(name, label, checked, hint = "", attrs = "") {
+      return `<label class="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" name="${escapeHtml(name)}" class="peer sr-only" ${checked ? "checked" : ""} ${attrs}>
+        <span class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-300"></span>
+        <span class="min-w-0"><span class="block text-sm font-semibold text-slate-800">${escapeHtml(label)}</span>${hint ? `<span class="block text-xs text-slate-500">${hint}</span>` : ""}</span>
+      </label>`;
+    }
+    const tfChecked = (form, name) => Array.from(form.querySelectorAll(`input[name="${name}"]:checked`), box => box.value);
+
+    function tfPackageRow({ key, name, price, offered, hint, editableName = false, subjects = null, subjectOptions = [], removable = false }) {
+      return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3" data-pkg-row="${escapeHtml(key)}">
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex cursor-pointer items-center" title="Offer this package">
+            <input type="checkbox" data-pkg-offer class="peer sr-only" ${offered ? "checked" : ""}>
+            <span class="relative h-5 w-9 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4"></span>
+          </label>
+          <div class="min-w-0 flex-1">
+            ${editableName ? `<input data-pkg-name value="${escapeHtml(name)}" placeholder="Package name, e.g. Science test package" class="${tfInput} py-1.5 font-semibold">`
+              : `<p class="text-sm font-bold text-slate-900">${escapeHtml(name)}</p>`}
+            ${hint ? `<p class="mt-0.5 text-xs text-slate-500">${hint}</p>` : ""}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-bold text-slate-500">Rs.</span>
+            <input data-pkg-price type="number" min="1" step="1" value="${price ?? ""}" class="${tfInput} w-28 py-1.5 text-right font-bold" aria-label="${escapeHtml(name || "Package")} price">
+          </div>
+          ${removable ? `<button type="button" data-pkg-remove class="rounded-lg px-2 py-1 text-rose-600 hover:bg-rose-50" aria-label="Remove package"><i class="fa-solid fa-trash"></i></button>` : ""}
+        </div>
+        ${subjects ? `<div class="mt-2 pl-12">${tfChips(`pkg-subjects-${key}`, subjectOptions, subjects)}</div>` : ""}
+      </div>`;
+    }
+
+    function tfReadPackageRow(form, key) {
+      const row = form.querySelector(`[data-pkg-row="${key}"]`);
+      if (!row) return null;
+      return { offered: row.querySelector("[data-pkg-offer]").checked, price: row.querySelector("[data-pkg-price]").value.trim(),
+        name: row.querySelector("[data-pkg-name]")?.value.trim(), subjects: tfChecked(row, `pkg-subjects-${key}`) };
+    }
+
+    function tfValidPrice(value, label) {
+      if (value === "" || !(Number(value) > 0)) throw new Error(`Enter a price for ${label}.`);
+      return Number(value);
+    }
+
+    const TF_TEMPLATES = [[1000, 1800], [1350, 2200], [1500, 2200], [2000, 2200]];
+    const TF_SCIENCE = ["Maths", "Physics", "Chemistry", "Computer", "Biology"];
+
+    async function tfParentPackagesSwitchHtml() {
+      try {
+        const res = await fetch("/api/fee-plan/parent-options", { cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data.options.show_packages) return "";
+      } catch (_) {}
+      return `<div class="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-global-off>
+        <i class="fa-solid fa-circle-info"></i><span class="flex-1">The Packages tab is switched off for all parents. Parents will not see this test until it is on.</span>
+        <button type="button" data-global-on class="rounded-lg bg-amber-600 px-2.5 py-1 font-bold text-white">Switch on</button></div>`;
+    }
+    function tfWireGlobalSwitch(form) {
+      form.querySelector("[data-global-on]")?.addEventListener("click", async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        const res = await fetch("/api/fee-plan/parent-options", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ show_packages: true }) });
+        if (res.ok) form.querySelector("[data-global-off]").outerHTML = '<p class="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Packages tab is on for parents.</p>';
+        else button.disabled = false;
+      });
+    }
+
+    async function openNewTestSession() {
+      try {
+        const setRes = await fetch("/api/fee-plan/settings", { cache: "no-store" });
+        const settings = await setRes.json();
+        if (!setRes.ok) throw new Error(settings.error || "Could not load test settings.");
+        const classNames = settings.classes || [];
+        const subjects = Array.from(new Set(settings.test_prices.flatMap(prices =>
+          [...Object.keys(prices.member.rates), ...Object.keys(prices.walkin.rates)]))).sort();
+        const packageClasses = ["Class 9", "Class 10", "1st Year", "2nd Year"].filter(c => classNames.includes(c));
+        const [m1, m2] = tfThisAndNext();
+        const globalNote = await tfParentPackagesSwitchHtml();
+        const body = `
+          <section class="space-y-3">${tfSection("1", "Test details")}
+            <div class="grid gap-3 sm:grid-cols-3">
+              <label class="sm:col-span-3 text-xs font-semibold text-slate-600">Title<input name="title" required maxlength="120" placeholder="e.g. January Mock Test" class="${tfInput} mt-1"></label>
+              <label class="sm:col-span-2 text-xs font-semibold text-slate-600">Test date<input name="date" type="date" required min="${new Date().toISOString().slice(0, 10)}" class="${tfInput} mt-1"></label>
+              <label class="text-xs font-semibold text-slate-600">Time<input name="time" maxlength="20" placeholder="4:00 PM" class="${tfInput} mt-1"></label>
+            </div>
+          </section>
+          <section class="space-y-2">${tfSection("2", "Classes")}${tfChips("classes", classNames, packageClasses)}</section>
+          <section class="space-y-2">${tfSection("3", "Subjects in this test")}${tfChips("subjects", subjects, subjects)}</section>
+          <section class="space-y-3" data-pk-section>${tfSection("4", "Packages parents can choose", "Turn a package off to hide it. The prices are what parents see.")}
+            <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="font-semibold text-slate-500">Quick prices:</span>
+              ${TF_TEMPLATES.map(([a, b]) => `<button type="button" data-template="${a}/${b}" class="rounded-full border border-indigo-200 bg-white px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">${a.toLocaleString("en-PK")} / ${b.toLocaleString("en-PK")}</button>`).join("")}</div>
+            ${tfPackageRow({ key: "TUITION_TEST", name: "Tuition + Test", price: 1350, offered: true, hint: "For tuition students. Added to their fees as a separate test line." })}
+            ${tfPackageRow({ key: "TEST_ONLY", name: "Test only", price: 2200, offered: true, hint: "For students who only sit the tests." })}
+            ${tfPackageRow({ key: "SCIENCE", name: "Science test package", price: 1500, offered: false, hint: "Each student is charged for Computer or Biology, whichever they take.", subjects: TF_SCIENCE.filter(s => subjects.includes(s)), subjectOptions: subjects })}
+            <div class="rounded-xl border border-slate-200 p-3 space-y-2" data-pk-visible>
+              ${tfSwitch("show_to_parents", "Show to parents now", false, "Leave off to set up first. You can switch it on later from the test card.")}
+              ${tfSwitch("allow_pick", "Parents can untick subjects they don't need", false, "The price then adds up from each subject's share of the package (see “Subject split” on the test card).")}
+              ${globalNote}
+            </div>
+          </section>
+          <details class="rounded-xl border border-slate-200 p-3">
+            <summary class="cursor-pointer text-sm font-bold text-slate-700">More options</summary>
+            <div class="mt-3 space-y-3">
+              <label class="block text-xs font-semibold text-slate-600">How the price applies
+                <select name="package_mode" class="${tfInput} mt-1">
+                  <option value="PACKAGES" selected>Packages: parents choose</option>
+                  <option value="TOPUP">Top-up: one amount added to every tuition student</option>
+                  <option value="NONE">Per-subject test prices (old way)</option>
+                </select></label>
+              <div data-auto-enroll class="hidden">${tfSwitch("compulsory", "Automatically add the fee for every tuition student", false)}</div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <label class="text-xs font-semibold text-slate-600">Show fees in
+                  <select name="billing" class="${tfInput} mt-1"><option value="this">This month (${tfMonthLabel(m1)})</option><option value="next">Next month (${tfMonthLabel(m2)})</option></select></label>
+                <label class="text-xs font-semibold text-slate-600">Fee due date<input name="due_date" type="date" class="${tfInput} mt-1"><span class="mt-0.5 block font-normal text-slate-500">Empty = each family's usual due day.</span></label>
+              </div>
+            </div>
+          </details>`;
+        const result = await pemsSheet({
+          title: "New test session", subtitle: "Set up the test and its packages. Existing tuition fees are not changed.",
+          body, okText: "Create test", wide: true,
+          onMount(form) {
+            tfWireGlobalSwitch(form);
+            form.querySelectorAll("[data-template]").forEach(button => button.addEventListener("click", () => {
+              const [a, b] = button.dataset.template.split("/");
+              form.querySelector('[data-pkg-row="TUITION_TEST"] [data-pkg-price]').value = a;
+              form.querySelector('[data-pkg-row="TEST_ONLY"] [data-pkg-price]').value = b;
+            }));
+            const mode = form.elements.package_mode;
+            const syncMode = () => {
+              const value = mode.value;
+              form.querySelector("[data-pk-section]").classList.toggle("hidden", value === "NONE");
+              form.querySelector("[data-auto-enroll]").classList.toggle("hidden", value !== "NONE");
+              for (const key of ["TEST_ONLY", "SCIENCE"]) form.querySelector(`[data-pkg-row="${key}"]`).classList.toggle("hidden", value === "TOPUP");
+              form.querySelector("[data-pk-visible]").classList.toggle("hidden", value === "TOPUP");
+              form.querySelector("[data-template]").parentElement.classList.toggle("hidden", value === "TOPUP");
+              form.querySelector('[data-pkg-row="TUITION_TEST"] p').textContent = value === "TOPUP" ? "Top-up amount" : "Tuition + Test";
+            };
+            mode.addEventListener("change", syncMode);
+          },
+          async onSubmit(form) {
+            const el = form.elements;
+            const title = el.title.value.trim();
+            if (!title) throw new Error("Enter a title for the test.");
+            if (!el.date.value) throw new Error("Choose the test date.");
+            const classes = tfChecked(form, "classes"), chosen = tfChecked(form, "subjects");
+            if (!classes.length) throw new Error("Choose at least one class.");
+            if (!chosen.length) throw new Error("Choose at least one subject.");
+            const payload = { title, date: el.date.value, time: el.time.value.trim(), classes, subjects: chosen,
+              billing: el.billing.value, due_date: el.due_date.value, package_mode: el.package_mode.value,
+              compulsory: el.package_mode.value === "NONE" && el.compulsory.checked };
+            if (payload.package_mode !== "NONE") {
+              const tuition = tfReadPackageRow(form, "TUITION_TEST"), testOnly = tfReadPackageRow(form, "TEST_ONLY"), science = tfReadPackageRow(form, "SCIENCE");
+              payload.price_tuition_test = tfValidPrice(tuition.price, payload.package_mode === "TOPUP" ? "the top-up" : "Tuition + Test");
+              if (payload.package_mode === "PACKAGES") {
+                payload.price_test_only = tfValidPrice(testOnly.price, "Test only");
+                payload.show_tuition_test = tuition.offered;
+                payload.show_test_only = testOnly.offered;
+                payload.show_to_parents = el.show_to_parents.checked;
+                payload.allow_pick = el.allow_pick.checked;
+                payload.bundles = [];
+                if (science.offered) {
+                  const scienceSubjects = science.subjects.filter(s => chosen.includes(s));
+                  if (!scienceSubjects.length) throw new Error("Pick the Science package subjects from the subjects in this test.");
+                  payload.bundles.push({ name: "Science test package", subjects: scienceSubjects, price: tfValidPrice(science.price, "the Science package") });
+                }
+                if (!tuition.offered && !testOnly.offered && !payload.bundles.length) throw new Error("Offer at least one package.");
+              }
+            }
+            payload.generate_fees = payload.package_mode === "TOPUP" || payload.compulsory;
+            const res = await fetch("/api/test-sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Could not create the test.");
+            return { payload, data };
+          },
+        });
+        if (!result) return;
+        const { payload, data } = result;
+        await alert(data.warning ? `Test saved. Fee generation needs attention. ${data.warning}` :
+          payload.package_mode === "PACKAGES" ? (payload.show_to_parents ? "Test created. Parents of the chosen classes can now pick a package." :
+            "Test created. It is hidden from parents until you switch on “Visible to parents” on its card.") :
+          payload.generate_fees ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.` :
+          "Test created. Use “Add students” to enroll specific students.");
+        loadTestFees();
+      } catch (e) { alert(e.message || "Could not create the test."); }
+    }
+
+    function tfSplitEditor(s) {
+      const pk = s.packages, parts = s.package_breakdown || {};
+      const rows = [["TUITION_TEST", "Tuition + Test"], ["TEST_ONLY", "Test only"], ...(pk.bundles || []).map(b => [b.id, b.name])]
+        .filter(([key]) => parts[key]);
+      if (!rows.length) return "";
+      return `<details class="rounded-xl border border-slate-200 p-3" data-split-editor>
+        <summary class="cursor-pointer text-sm font-bold text-slate-700">Subject split <span class="font-normal text-slate-500">(automatic, adjust if you like)</span></summary>
+        <p class="mt-1 text-xs text-slate-500">Each package price is divided by the test price list. Change a share to set your own split; the shares must add up to the package price. If you change a package price, the split goes back to automatic.</p>
+        <div class="mt-2 space-y-3">${rows.map(([key, name]) => `<div data-split="${escapeHtml(key)}" data-price="${escapeHtml(parts[key].price)}">
+          <p class="flex justify-between text-xs font-bold text-slate-800"><span>${escapeHtml(name)} · ${tfMoney(parts[key].price)}</span>
+            <span data-split-sum class="text-emerald-700"></span></p>
+          <div class="mt-1 grid gap-1.5 sm:grid-cols-2">${parts[key].lines.map(line => `<label class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 text-xs">
+            <span>${escapeHtml(line.subject)}</span><input type="number" min="0" step="1" data-split-line="${escapeHtml(line.subject)}" data-auto="${line.share}" value="${line.share}" class="${tfInput} w-24 py-1 text-right"></label>`).join("")}</div>
+          ${parts[key].custom ? `<button type="button" data-split-reset class="mt-1 text-[11px] font-bold text-indigo-700">Back to automatic split</button>` : ""}
+        </div>`).join("")}</div></details>`;
+    }
+
+    function tfWireSplitEditor(form) {
+      const sync = block => {
+        const sum = Array.from(block.querySelectorAll("[data-split-line]")).reduce((a, i) => a + (Number(i.value) || 0), 0);
+        const price = Number(block.dataset.price);
+        const out = block.querySelector("[data-split-sum]");
+        out.textContent = sum === price ? "Adds up ✓" : `Adds up to ${tfMoney(sum)}, needs ${tfMoney(price)}`;
+        out.className = sum === price ? "text-emerald-700" : "text-rose-600";
+      };
+      form.querySelectorAll("[data-split]").forEach(block => {
+        sync(block);
+        block.addEventListener("input", () => sync(block));
+        block.querySelector("[data-split-reset]")?.addEventListener("click", () => {
+          block.dataset.reset = "1";
+          block.querySelectorAll("[data-split-line]").forEach(i => { i.value = i.dataset.auto; });
+          sync(block);
+        });
+      });
+    }
+
+    function tfReadSplits(form, prices) {
+      const out = {};
+      form.querySelectorAll("[data-split]").forEach(block => {
+        const key = block.dataset.split;
+        if (!(key in prices) || Number(prices[key]) !== Number(block.dataset.price)) return; // price changed: back to automatic
+        const inputs = Array.from(block.querySelectorAll("[data-split-line]"));
+        const edited = inputs.some(i => String(i.value) !== String(i.defaultValue));
+        const wasCustom = !!block.querySelector("[data-split-reset]");
+        if (block.dataset.reset === "1" || (!edited && !wasCustom)) return;
+        const amounts = Object.fromEntries(inputs.map(i => [i.dataset.splitLine, Number(i.value) || 0]));
+        const sum = Object.values(amounts).reduce((a, b) => a + b, 0);
+        if (sum !== Number(prices[key])) throw new Error(`The subject split must add up to ${tfMoney(prices[key])}.`);
+        out[key] = amounts;
+      });
+      return out;
+    }
+
+    async function editSessionPackages(id) {
+      const s = (window.__testSessionsCache || []).find(x => x.id === id);
+      if (!s?.packages) return;
+      const pk = s.packages;
+      const subjects = s.subjects || [];
+      let added = 0;
+      const bundleRow = (b, key) => tfPackageRow({ key, name: b.name, price: b.price, offered: b.show !== false, editableName: true,
+        subjects: b.subjects, subjectOptions: subjects, removable: true });
+      const body = `
+        <div class="space-y-3 rounded-xl border border-slate-200 p-3">${tfSwitch("show_to_parents", "Visible to parents", pk.show_to_parents === true,
+          "When off, parents do not see this test in the Packages tab.")}
+          ${tfSwitch("allow_pick", "Parents can untick subjects they don't need", pk.allow_pick === true,
+          "The price then adds up from the subject split below.")}</div>
+        <section class="space-y-2">${tfSection("", "Main packages")}
+          ${tfPackageRow({ key: "TUITION_TEST", name: "Tuition + Test", price: pk.tuition_test_price, offered: pk.show_tuition_test !== false, hint: "For tuition students." })}
+          ${tfPackageRow({ key: "TEST_ONLY", name: "Test only", price: pk.test_only_price, offered: pk.show_test_only !== false, hint: "For students who only sit the tests." })}
+        </section>
+        <section class="space-y-2">${tfSection("", "Subject packages", "e.g. Science test package. Students are only charged for the Computer or Biology they take.")}
+          <div class="space-y-2" data-bundles>${(pk.bundles || []).map(b => bundleRow(b, b.id)).join("")}</div>
+          <button type="button" data-add-bundle class="w-full rounded-xl border-2 border-dashed border-slate-300 py-2 text-sm font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-700"><i class="fa-solid fa-plus mr-1"></i>Add a subject package</button>
+        </section>
+        ${tfSplitEditor(s)}
+        <p class="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600"><i class="fa-solid fa-lock mr-1"></i>Fees already added and requests already approved keep their old amounts.</p>`;
+      const saved = await pemsSheet({
+        title: "Edit packages", subtitle: `${escapeHtml(s.title)} · ${escapeHtml(s.date)}`, body, okText: "Save packages", wide: true,
+        onMount(form) {
+          form.querySelector("[data-add-bundle]").addEventListener("click", () => {
+            added += 1;
+            form.querySelector("[data-bundles]").insertAdjacentHTML("beforeend", bundleRow({ name: "", price: "", show: true,
+              subjects: TF_SCIENCE.filter(x => subjects.includes(x)) }, `new${added}`));
+            form.querySelector(`[data-pkg-row="new${added}"] [data-pkg-name]`).focus();
+          });
+          form.addEventListener("click", event => event.target.closest("[data-pkg-remove]")?.closest("[data-pkg-row]")?.remove());
+          tfWireSplitEditor(form);
+        },
+        async onSubmit(form) {
+          const tuition = tfReadPackageRow(form, "TUITION_TEST"), testOnly = tfReadPackageRow(form, "TEST_ONLY");
+          const bundles = Array.from(form.querySelectorAll("[data-bundles] [data-pkg-row]"), row => {
+            const key = row.dataset.pkgRow, b = tfReadPackageRow(form, key);
+            if (!b.name) throw new Error("Give every subject package a name.");
+            if (!b.subjects.length) throw new Error(`${b.name}: choose its subjects.`);
+            return { ...(key.startsWith("new") ? {} : { id: key }), name: b.name, subjects: b.subjects,
+              price: tfValidPrice(b.price, b.name), show: b.offered };
+          });
+          const splits = tfReadSplits(form, { TUITION_TEST: tuition.price, TEST_ONLY: testOnly.price,
+            ...Object.fromEntries(bundles.filter(b => b.id).map(b => [b.id, b.price])) });
+          return tfSavePackages(id, { show_to_parents: form.elements.show_to_parents.checked, allow_pick: form.elements.allow_pick.checked, splits,
+            price_tuition_test: tfValidPrice(tuition.price, "Tuition + Test"), show_tuition_test: tuition.offered,
+            price_test_only: tfValidPrice(testOnly.price, "Test only"), show_test_only: testOnly.offered, bundles });
+        },
+      });
+      if (saved) await alert("Packages saved. Fees already added and requests already approved keep their old amounts.");
+    }
+
+    function tfSessionCard(s, counts) {
+      const d = new Date(s.date + "T00:00:00");
+      const pk = s.packages;
+      const packages = pk?.mode === "PACKAGES";
+      const parts = s.package_breakdown || {};
+      const tiles = packages ? [["TUITION_TEST", "Tuition + Test", pk.tuition_test_price, pk.show_tuition_test !== false],
+        ["TEST_ONLY", "Test only", pk.test_only_price, pk.show_test_only !== false],
+        ...(pk.bundles || []).map(b => [b.id, b.name, b.price, b.show !== false])] : [];
+      const c = counts[s.id] || { PENDING: 0, APPROVED: 0, DECLINED: 0 };
+      const past = s.date < new Date().toISOString().slice(0, 10);
+      return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-wrap items-start gap-3">
+          <div class="w-14 shrink-0 rounded-xl bg-indigo-50 py-1.5 text-center">
+            <div class="text-[10px] font-bold uppercase text-indigo-700">${escapeHtml(isNaN(d) ? "" : d.toLocaleString("en-GB", { month: "short" }))}</div>
+            <div class="text-xl font-black leading-tight text-slate-900">${escapeHtml(isNaN(d) ? "" : d.getDate())}</div>
+          </div>
+          <div class="min-w-0 flex-1">
+            <h4 class="text-sm font-extrabold text-slate-900">${escapeHtml(s.title)}${past ? ' <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Done</span>' : ""}</h4>
+            <p class="mt-0.5 text-xs text-slate-500">${escapeHtml(isNaN(d) ? s.date : d.toLocaleString("en-GB", { weekday: "long" }))}${s.time ? " · " + escapeHtml(s.time) : ""} · ${escapeHtml((s.classes || []).join(", "))}</p>
+            <p class="mt-1 text-xs text-slate-600">${escapeHtml((s.subjects || []).join(" · "))}</p>
+            ${packages && pk.allow_pick ? '<p class="mt-1 text-[11px] font-semibold text-indigo-700"><i class="fa-solid fa-list-check mr-1"></i>Parents can untick subjects; price adds up from the split</p>' : ""}
+          </div>
+          ${packages ? `<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+            <input type="checkbox" data-tf-act="pkg-toggle" data-id="${escapeHtml(s.id)}" class="peer sr-only" ${pk.show_to_parents ? "checked" : ""}>
+            <span class="relative h-5 w-9 rounded-full bg-slate-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-emerald-600 peer-checked:after:translate-x-4"></span>
+            <span class="text-xs font-bold ${pk.show_to_parents ? "text-emerald-700" : "text-slate-600"}">${pk.show_to_parents ? "Visible to parents" : "Hidden from parents"}</span>
+          </label>` : `<span class="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">${pk?.mode === "TOPUP" ? "Top-up " + tfMoney(pk.tuition_test_price) : s.compulsory ? "Automatic enrollment" : "Optional enrollment"}</span>`}
+        </div>
+        ${tiles.length ? `<div class="mt-3 grid gap-2 sm:grid-cols-3">${tiles.map(([key, name, price, shown]) => {
+          const split = parts[key];
+          return `<div class="rounded-xl border ${shown ? "border-slate-200 bg-slate-50" : "border-dashed border-slate-300 bg-white opacity-70"} p-3">
+            <div class="flex items-start justify-between gap-2"><p class="text-xs font-bold text-slate-700">${escapeHtml(name)}</p>
+              <span class="text-[10px] font-bold ${shown ? "text-emerald-700" : "text-slate-500"}">${shown ? "Offered" : "Hidden"}</span></div>
+            <p class="mt-1 text-lg font-black text-slate-900">${tfMoney(price)}</p>
+            ${split ? `<details class="mt-1 text-[11px] text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-700">Subject split</summary>
+              <ul class="mt-1 space-y-0.5">${split.lines.map(l => `<li class="flex justify-between gap-2"><span>${escapeHtml(l.subject)}</span><span class="font-semibold">${tfMoney(l.share)}</span></li>`).join("")}</ul>
+              <p class="mt-1 text-[10px] text-slate-500">${split.custom ? "Your own split." : `In proportion to the test price list (${tfMoney(split.list_total)}).`}</p></details>` : ""}
+          </div>`;
+        }).join("")}</div>` : ""}
+        <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <p class="mr-auto text-xs text-slate-600">
+            ${c.PENDING ? `<span class="mr-2 rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">${c.PENDING} waiting</span>` : ""}
+            ${c.APPROVED ? `<span class="mr-2">${c.APPROVED} approved</span>` : ""}
+            <span>${s.fee_count} ${s.fee_count === 1 ? "fee" : "fees"} added</span></p>
+          ${packages ? `<button type="button" data-tf-act="pkg-edit" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-pen mr-1"></i>Edit packages</button>` : ""}
+          <button type="button" data-tf-act="enrol" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-user-plus mr-1"></i>Add students</button>
+          <button type="button" data-tf-act="del-session" data-id="${escapeHtml(s.id)}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50" aria-label="Delete test"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </article>`;
+    }
+
+    async function loadTestFees() {
+      const tbody = document.getElementById("test-fees-tbody");
+      const list = document.getElementById("test-sessions-list");
+      if (!tbody) return;
+      const month = document.getElementById("fee-month-picker")?.value || "";
+      const caption = document.getElementById("test-fees-caption");
+      if (caption) caption.textContent = month ? `Billed in ${tfMonthLabel(month)}` : "";
+      try {
+        const [feesRes, sessRes, reqRes] = await Promise.all([
+          fetch(`/api/test-fees${month ? `?month=${encodeURIComponent(month)}` : ""}`, { cache: "no-store" }),
+          fetch("/api/test-sessions", { cache: "no-store" }),
+          fetch("/api/fee-plan/parent-options", { cache: "no-store" }),
+        ]);
+        const fees = feesRes.ok ? await feesRes.json() : [];
+        const sessions = sessRes.ok ? await sessRes.json() : [];
+        const requests = reqRes.ok ? (await reqRes.json()).requests || [] : [];
+        const counts = {};
+        for (const row of requests) {
+          if (!row.session_id) continue;
+          const c = counts[row.session_id] ||= { PENDING: 0, APPROVED: 0, DECLINED: 0 };
+          c[row.status || "PENDING"] += 1;
+        }
+        window.__testSessionsCache = sessions;
+        const today = new Date().toISOString().slice(0, 10);
+        const upcoming = sessions.filter(s => s.date >= today);
+        const shown = upcoming.length ? upcoming : sessions.slice(-3);
+        list.innerHTML = shown.length ? shown.map(s => tfSessionCard(s, counts)).join("")
+          : `<div class="rounded-2xl border-2 border-dashed border-slate-300 px-4 py-8 text-center">
+              <i class="fa-solid fa-clipboard-list text-2xl text-slate-400"></i>
+              <p class="mt-2 text-sm font-bold text-slate-700">No tests yet</p>
+              <p class="text-xs text-slate-500">Create a test to offer packages to parents.</p>
+              <button type="button" onclick="openNewTestSession()" class="mt-3 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white"><i class="fa-solid fa-plus mr-1"></i>New test session</button>
+            </div>`;
+        tbody.innerHTML = fees.length ? fees.map(f => `<tr class="align-top">
+            <td class="py-2.5 px-3"><b class="text-slate-900">${escapeHtml(f.student_name)}</b><br><span class="text-slate-500">${escapeHtml(f.family_name || "")}</span></td>
+            <td class="py-2.5 px-3">${escapeHtml(f.title)}<br><span class="text-slate-500">${escapeHtml((f.subjects || []).join(", "))}</span></td>
+            <td class="py-2.5 px-3 font-bold whitespace-nowrap">${tfMoney(f.amount)}</td>
+            <td class="py-2.5 px-3 whitespace-nowrap">${escapeHtml(f.due_date || "")}</td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${TF_STATUS_STYLE[f.status] || ""}">${escapeHtml(f.status)}</span></td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              ${f.status === "PAID" ? `<button type="button" data-tf-act="unpaid" data-id="${escapeHtml(f.id)}" class="rounded-md px-2 py-1 font-bold text-amber-700 hover:bg-amber-50">Mark unpaid</button>` : `<button type="button" data-tf-act="paid" data-id="${escapeHtml(f.id)}" class="rounded-md px-2 py-1 font-bold text-emerald-700 hover:bg-emerald-50">Mark paid</button>`}
+              <button type="button" data-tf-act="edit" data-id="${escapeHtml(f.id)}" class="rounded-md px-2 py-1 font-bold text-indigo-700 hover:bg-indigo-50">Edit</button>
+              ${f.status !== "WAIVED" ? `<button type="button" data-tf-act="waive" data-id="${escapeHtml(f.id)}" class="rounded-md px-2 py-1 font-bold text-slate-500 hover:bg-slate-100">Waive</button>` : ""}
+              <button type="button" data-tf-act="delete" data-id="${escapeHtml(f.id)}" class="rounded-md px-2 py-1 font-bold text-rose-600 hover:bg-rose-50">Delete</button>
+            </td></tr>`).join("")
+          : `<tr><td colspan="6" class="py-6 text-center text-slate-500">No test fees billed in ${escapeHtml(month ? tfMonthLabel(month) : "this month")}. Fees for a later month show when you pick that month above.</td></tr>`;
+        window.__testFeesCache = fees;
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-rose-500">Could not load test fees.</td></tr>`;
+      }
+    }
+
+    // ---------- Parent requests (top of the Fees tab) ----------
+    function tfRequestPrice(row) {
+      const s = (window.__testSessionsCache || []).find(x => x.id === row.session_id);
+      const pk = s?.packages;
+      if (row.picked_fee != null) return row.picked_fee;
+      if (!pk || !row.package) return null;
+      return row.package === "TUITION_TEST" ? pk.tuition_test_price : row.package === "TEST_ONLY" ? pk.test_only_price
+        : (pk.bundles || []).find(b => b.id === row.package)?.price ?? null;
+    }
+
+    function renderParentRequests(rows) {
+      const list = document.getElementById("parent-enrollment-requests");
+      const pending = rows.filter(row => !row.status || row.status === "PENDING")
+        .sort((a, b) => String(a.sent_at || "").localeCompare(String(b.sent_at || "")));
+      const reviewed = rows.filter(row => row.status === "APPROVED" || row.status === "DECLINED")
+        .sort((a, b) => String(b.reviewed_at || b.approved_at || "").localeCompare(String(a.reviewed_at || a.approved_at || "")));
+      const count = document.getElementById("parent-request-count");
+      count.textContent = pending.length ? `${pending.length} waiting` : "All done";
+      count.className = `rounded-full px-2.5 py-1 text-xs font-bold ${pending.length ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`;
+      const badge = document.getElementById("fees-request-badge");
+      if (badge) { badge.textContent = pending.length; badge.classList.toggle("hidden", !pending.length); }
+      const initials = name => String(name || "?").split(/\s+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
+      const item = row => {
+        const price = row.status === "APPROVED" ? (row.test_fee ?? row.family_monthly_fee ?? row.monthly_fee) : tfRequestPrice(row);
+        const what = row.package_label || parentRequestTypes[row.kind];
+        const sent = row.sent_at ? new Date(row.sent_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+        const reviewedAt = row.reviewed_at || row.approved_at;
+        const reviewedOn = reviewedAt ? new Date(reviewedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+        return `<li class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">${escapeHtml(initials(row.student_name))}</div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-bold text-slate-900">${escapeHtml(row.student_name)} <span class="font-normal text-slate-500">· ${escapeHtml(row.class_level)}</span></p>
+            <p class="mt-0.5 text-xs text-slate-600"><span class="rounded-full bg-indigo-50 px-2 py-0.5 font-bold text-indigo-700">${escapeHtml(what)}${price != null ? " · " + tfMoney(price) : ""}</span>
+              ${row.session_title ? ` for ${escapeHtml(row.session_title)}` : ` from ${escapeHtml(row.month)}`}${sent ? ` · sent ${escapeHtml(sent)}` : ""}</p>
+            ${row.kind === "SUBJECTS" ? `<p class="mt-0.5 text-[11px] text-slate-500">${escapeHtml(row.subjects.join(", "))}</p>` : ""}
+          </div>
+          ${row.status === "APPROVED" ? `<span class="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Approved${reviewedOn ? " " + escapeHtml(reviewedOn) : ""}${row.fee_billing_month ? " · billed " + escapeHtml(tfMonthLabel(row.fee_billing_month)) : ""}</span>`
+            : row.status === "DECLINED" ? `<span class="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-800" title="${escapeHtml(row.decline_note || "")}">Declined${reviewedOn ? " " + escapeHtml(reviewedOn) : ""}</span>`
+            : `<div class="flex gap-2">
+              <button type="button" data-review-key="${escapeHtml(row.student_id)}|${escapeHtml(row.session_id || "")}|${escapeHtml(row.month)}" data-action="approve" class="rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800">${row.kind === "SUBJECTS" ? "Approve for next month" : "Approve"}</button>
+              ${row.kind !== "SUBJECTS" ? `<button type="button" data-review-key="${escapeHtml(row.student_id)}|${escapeHtml(row.session_id)}|${escapeHtml(row.month)}" data-action="decline" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Decline</button>` : ""}
+            </div>`}
+        </li>`;
+      };
+      window.__parentRequests = rows;
+      const filter = window.__reqFilter || "PENDING";
+      const groups = { PENDING: pending, APPROVED: reviewed.filter(r => r.status === "APPROVED"),
+        DECLINED: reviewed.filter(r => r.status === "DECLINED"), ALL: [...pending, ...reviewed] };
+      const tabs = [["PENDING", "Waiting"], ["APPROVED", "Approved"], ["DECLINED", "Declined"], ["ALL", "All"]];
+      const empty = { PENDING: "No requests waiting. New package requests from parents appear here.",
+        APPROVED: "No approved requests yet.", DECLINED: "No declined requests.", ALL: "No parent requests yet." }[filter];
+      list.innerHTML = `<div class="mb-3 flex flex-wrap gap-1" role="group" aria-label="Filter requests">${tabs.map(([key, label]) =>
+          `<button type="button" data-req-filter="${key}" aria-pressed="${filter === key}" class="rounded-lg px-3 py-1.5 text-xs font-bold ${filter === key ? "bg-indigo-700 text-white" : "text-indigo-700 hover:bg-indigo-50"}">${label} <span class="opacity-75">${groups[key].length}</span></button>`).join("")}</div>` +
+        (groups[filter].length ? `<ul class="space-y-2">${groups[filter].map(item).join("")}</ul>`
+          : `<p class="rounded-xl bg-slate-50 px-3 py-3 text-xs text-slate-600"><i class="fa-solid fa-inbox mr-1"></i>${empty}</p>`);
+    }
+
+    document.getElementById("parent-enrollment-requests").addEventListener("click", event => {
+      const tab = event.target.closest("[data-req-filter]");
+      if (!tab) return;
+      window.__reqFilter = tab.dataset.reqFilter;
+      renderParentRequests(window.__parentRequests || []);
+    });
+
+    async function loadParentRequests() {
+      try {
+        const [response, sessions] = await Promise.all([fetch("/api/fee-plan/parent-options", { cache: "no-store" }),
+          window.__testSessionsCache ? null : fetch("/api/test-sessions", { cache: "no-store" })]);
+        if (!response.ok) throw new Error("Could not load parent requests.");
+        if (sessions?.ok) window.__testSessionsCache = await sessions.json();
+        renderParentRequests((await response.json()).requests);
+      } catch (error) {
+        document.getElementById("parent-enrollment-requests").textContent = error.message;
+      }
+    }
+
+    async function reviewPackageRequest(row, action) {
+      const session = (window.__testSessionsCache || []).find(x => x.id === row.session_id);
+      const price = tfRequestPrice(row);
+      const [m1] = tfThisAndNext();
+      const testMonth = (session?.date || "").slice(0, 7);
+      const summary = `<div class="rounded-xl bg-slate-50 p-3 text-sm">
+          <p class="font-bold text-slate-900">${escapeHtml(row.student_name)} · ${escapeHtml(row.class_level)}</p>
+          <p class="mt-0.5 text-slate-700">${escapeHtml(row.package_label || parentRequestTypes[row.kind])}${price != null ? ` · <b>${tfMoney(price)}</b>` : ""}</p>
+          <p class="text-xs text-slate-500">${escapeHtml(row.session_title || "")}${session ? " · " + escapeHtml(session.date) : ""} · ${escapeHtml(row.subjects.join(", "))}</p></div>`;
+      if (action === "decline") {
+        return pemsSheet({ title: "Decline request", body: `${summary}
+          <label class="block text-xs font-semibold text-slate-600">Message to the parent (optional)
+            <textarea name="note" rows="2" maxlength="200" placeholder="e.g. Please call the office to discuss." class="${tfInput} mt-1"></textarea></label>
+          <p class="text-xs text-slate-500">The parent gets a bell and phone notification. No fee is added.</p>`,
+          okText: "Decline", danger: true,
+          async onSubmit(form) {
+            const res = await fetch("/api/fee-plan/test-application/review", { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ student_id: row.student_id, session_id: row.session_id, action: "decline", note: form.elements.note.value.trim() }) });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Could not decline the request.");
+            return data;
+          } });
+      }
+      const monthOptions = Array.from(new Set([m1, testMonth].filter(Boolean)));
+      return pemsSheet({ title: "Approve request", subtitle: "A separate test fee line is added. Tuition is not changed.", body: `${summary}
+        <fieldset class="space-y-2"><legend class="text-xs font-semibold text-slate-600">Add the fee to</legend>
+          ${monthOptions.map((m, i) => `<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50">
+            <input type="radio" name="billing_month" value="${m}" ${i === 0 ? "checked" : ""}> ${escapeHtml(tfMonthLabel(m))}${m === m1 ? " (this month, parent sees it now)" : " (the test's month)"}</label>`).join("")}
+        </fieldset>
+        <label class="block text-xs font-semibold text-slate-600">Due date<input name="due_date" type="date" value="${escapeHtml(session?.date || "")}" min="${new Date().toISOString().slice(0, 10)}" class="${tfInput} mt-1"></label>
+        ${row.package === "TEST_ONLY" || (!row.package && row.kind === "TEST_ONLY") ? `<details class="rounded-xl border border-slate-200 p-3"><summary class="cursor-pointer text-xs font-bold text-slate-700">Remove a tuition share (optional)</summary>
+          <label class="mt-2 block text-xs text-slate-600">Amount to remove from this family's monthly tuition for the test month (Rs.). Leave empty to keep tuition as it is.
+            <input name="tuition_share" type="number" min="0" class="${tfInput} mt-1"></label></details>` : ""}
+        <p class="text-xs text-slate-500">The parent gets a bell and phone notification with the amount.</p>`,
+        okText: price != null ? `Approve ${tfMoney(price)}` : "Approve",
+        async onSubmit(form) {
+          const payload = { student_id: row.student_id, session_id: row.session_id, action: "approve",
+            billing_month: form.querySelector("input[name=billing_month]:checked")?.value, due_date: form.elements.due_date.value };
+          const share = form.elements.tuition_share?.value;
+          if (share) payload.tuition_share = share;
+          const res = await fetch("/api/fee-plan/test-application/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Could not approve the request.");
+          return data;
+        } });
+    }
+
+    document.getElementById("parent-enrollment-requests").addEventListener("click", async event => {
+      const button = event.target.closest("[data-review-key]");
+      if (!button) return;
+      const [studentId, sessionId, month] = button.dataset.reviewKey.split("|");
+      const action = button.dataset.action;
+      const row = (window.__parentRequests || []).find(r => r.student_id === studentId && (r.session_id || "") === sessionId && (sessionId || r.month === month));
+      if (!row) return;
+      try {
+        if (sessionId) {
+          if (!await reviewPackageRequest(row, action)) return;
+        } else {
+          if (!await appConfirm("Approve these subjects and tuition from next month?", { okText: "Approve" })) return;
+          const payload = { student_id: studentId, month, action };
+          const send = async () => {
+            const response = await fetch("/api/fee-plan/parent-options/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+            return [response, await response.json()];
+          };
+          let [response, data] = await send();
+          if (data.needs_family_total) {
+            const agreed = await appForm("Set next month's family tuition", [
+              { key: "total", label: "Total tuition for all children (Rs.)", type: "number", required: true },
+            ], { okText: "Approve family total" });
+            if (!agreed) return;
+            payload.family_monthly_fee = agreed.total;
+            [response, data] = await send();
+          }
+          if (!response.ok) throw new Error(data.error || "Could not review this request.");
+        }
+        await loadParentRequests();
+        if (sessionId) loadTestFees();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+
+    async function enrolStudentsInSession(sessionId) {
+      try {
+        const options = await fetchActiveStudentOptions();
+        const [m1, m2] = tfThisAndNext();
+        const f = await appForm("Add students to this test", [
+          { key: "student_ids", label: "Students (test-only students pay the test-only price)", type: "checks", options, required: true },
+          { key: "billing", label: "Show fee in", type: "select", value: "this", options: [{ value: "this", label: `This month (${tfMonthLabel(m1)})` }, { value: "next", label: `Next month (${tfMonthLabel(m2)})` }] },
+          { key: "due_date", label: "Fee due date (optional)", type: "date" }
+        ], { okText: "Add fees" });
+        if (!f) return;
+        const res = await fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}/fees`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not add fees.");
+        await alert(`${data.fees_created} test fee(s) added.`);
+        loadTestFees();
+      } catch (e) { alert(e.message || "Could not add fees."); }
+    }
+
+    async function openAddTestFee() {
+      try {
+        const options = await fetchActiveStudentOptions();
+        const [m1, m2] = tfThisAndNext();
+        const f = await appForm("Add test or additional fee", [
+          { key: "student_id", label: "Student", type: "select", value: options[0]?.value, options },
+          { key: "title", label: "Title", required: true, placeholder: "e.g. Mock Test Series" },
+          { key: "amount", label: "Amount (Rs.)", type: "number", required: true, min: 1 },
+          { key: "billing_month", label: "Show fee in", type: "select", value: m1, options: [{ value: m1, label: `This month (${tfMonthLabel(m1)})` }, { value: m2, label: `Next month (${tfMonthLabel(m2)})` }] },
+          { key: "due_date", label: "Due date", type: "date", required: true }
+        ], { okText: "Add fee" });
+        if (!f) return;
+        const res = await fetch("/api/test-fees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, amount: Number(f.amount) }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not add the fee.");
+        loadTestFees();
+      } catch (e) { alert(e.message || "Could not add the fee."); }
+    }
+
     // SAAS SETTINGS SIDEBAR
     function switchSettingsPanel(panelKey) {
       document.querySelectorAll(".settings-panel").forEach(el => el.classList.add("hidden"));
       document.querySelectorAll(".settings-nav-btn").forEach(el => el.classList.remove("active"));
       document.getElementById("set-panel-" + panelKey)?.classList.remove("hidden");
       document.getElementById("set-nav-" + panelKey)?.classList.add("active");
+      if (panelKey === "feeplan") loadFeePlanEditor();
     }
 
     // FLEXIBLE PAYMENT METHODS
@@ -4935,6 +6238,7 @@
           <button type="button" onclick="this.closest('.extra-sib-row').remove()" class="text-rose-500 hover:text-rose-700 text-xs font-bold">Remove</button>
         </div>
         <input type="text" required placeholder="Sibling Full Name" class="sib-name w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none">
+        <input class="sib-subjects border rounded-lg px-2 py-1 text-xs" placeholder="Subjects, comma separated">
         <div class="grid grid-cols-2 gap-2">
           <select class="sib-class w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs outline-none">${clsOpts}</select>
           <select class="sib-hall w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs outline-none">${hallOpts}</select>

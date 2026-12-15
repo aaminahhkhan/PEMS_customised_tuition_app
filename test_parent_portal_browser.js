@@ -53,7 +53,9 @@ const server = http.createServer((req, res) => {
   }
   if (p === "/api/parent/push/unsubscribe") return reply(res, 200, { success: true });
   if (p === "/api/parent/notifications") return setTimeout(() => reply(res, 200, {
-    notifications: [{ title: "Test alert", body: "Fixture", created_at: "2026-12-08T05:00:00Z" }]
+    notifications: [
+      ...(cfg.newAlert ? [{ title: "New test alert", body: "Fixture", created_at: "2026-12-09T05:00:00Z" }] : []),
+      { title: "Test alert", body: "Fixture", created_at: "2026-12-08T05:00:00Z" }]
   }), cfg.inboxDelay);
   if (p.endsWith("/details")) return reply(res, cfg.detailsStatus, cfg.detailsStatus === 200 ? {
     scores: [{ marks_obtained: 9, quizzes: { title: p.includes("/two/") ? "Child 2 score" : "Child 1 score", total_marks: 10 } }],
@@ -105,7 +107,10 @@ async function run() {
         if (marker) localStorage.setItem("pems_parent_logged_in", "1");
         let current = sessionStorage.getItem("pems-fixture-permission") || permission;
         Object.defineProperty(Notification, "permission", { get: () => current });
+        window.pemsSetPermission = (value) => { current = value; sessionStorage.setItem("pems-fixture-permission", value); };
+        window.pemsPermissionRequests = 0;
         Notification.requestPermission = async () => {
+          window.pemsPermissionRequests++;
           current = "granted";
           sessionStorage.setItem("pems-fixture-permission", current);
           return current;
@@ -122,7 +127,8 @@ async function run() {
           } };
           Object.defineProperty(navigator, "serviceWorker", { value: {
             register: async () => registration, ready: Promise.resolve(registration),
-            getRegistration: async () => registration, addEventListener() {}
+            getRegistration: async () => registration,
+            addEventListener(type, fn) { (window.pemsSwListeners ||= {})[type] = fn; }
           } });
         }
       }, { marker, permission, serviceWorkers, failBrowserSubscribe });
@@ -199,7 +205,7 @@ async function run() {
     assert.equal(await f.page.locator("#modal-push-nudge").count(), 0);
     assert.equal(cfg.hits["/api/parent/push/subscribe"] || 0, 0);
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
     await hidden(f.page, "#push-optin-banner");
     assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
     assert.equal(cfg.hits["/api/parent/push/test-self"] || 0, 0);
@@ -221,7 +227,7 @@ async function run() {
     assert.equal(cfg.hits["/api/parent/push/subscribe"] || 0, 0);
     await f.page.evaluate(() => { window.pemsTestFailBrowserSubscribe = false; });
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
     assert.equal(cfg.hits["/api/parent/push/subscribe"], 1);
     await contains(f.page, "#pwa-install-btn", "How to install");
     await f.page.locator("#pwa-install-btn").click();
@@ -236,7 +242,7 @@ async function run() {
     await hidden(f.page, "#modal-push-nudge");
     cfg.pushStatus = 200;
     await f.page.locator("#push-banner-btn").click();
-    await contains(f.page, "#parent-notification-feedback", "Notifications enabled.");
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
     assert.deepEqual(f.errors, []);
     await f.context.close();
     console.log("PASS: existing permission with server failure gets Retry instead of a permission popup");
@@ -322,6 +328,61 @@ async function run() {
     await f.context.close();
     console.log("PASS: sign-out can succeed even if Render replies after the old 6.5-second limit");
 
+    // Full parent cycle: not allowed -> allowed -> turned off again -> allowed again.
+    reset();
+    f = await fixture({ marker: true, permission: "default" });
+    await visible(f.page, "#push-banner-btn");
+    await contains(f.page, "#push-banner-title", "Turn on notifications");
+    await hidden(f.page, "#push-status-on");
+    await f.page.waitForTimeout(400);
+    assert.equal(await f.page.evaluate(() => window.pemsPermissionRequests), 0, "no popup without a tap");
+    await f.page.locator("#push-banner-btn").click();
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
+    await hidden(f.page, "#push-optin-banner");
+    assert.equal(await f.page.evaluate(() => window.pemsPermissionRequests), 1);
+    // Bell shows the phone status too.
+    await f.page.getByRole("button", { name: "Notifications History" }).click();
+    await contains(f.page, "#notif-modal-push-status", "This phone gets PEMS alerts");
+    await f.page.evaluate(() => closeModal("modal-parent-notifications"));
+    // Parent turns notifications off in settings (reset to ask), then comes back to the app.
+    await f.page.evaluate(() => {
+      window.pemsSetPermission("default");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await visible(f.page, "#push-optin-banner");
+    await contains(f.page, "#push-banner-title", "Turn on notifications");
+    await hidden(f.page, "#push-status-on");
+    await f.page.locator("#push-banner-btn").click();
+    assert.equal(await f.page.evaluate(() => window.pemsPermissionRequests), 2, "popup opens again after turning off");
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
+    await hidden(f.page, "#push-optin-banner");
+    // Parent blocks notifications in settings: banner explains how to allow, green line goes away.
+    await f.page.evaluate(() => {
+      window.pemsSetPermission("denied");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await contains(f.page, "#push-banner-title", "Notifications are blocked");
+    await hidden(f.page, "#push-status-on");
+    await hidden(f.page, "#push-banner-btn");
+    // Parent allows again in settings and returns: quietly back on, no extra popup.
+    await f.page.evaluate(() => {
+      window.pemsSetPermission("granted");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await contains(f.page, "#push-status-on", "Notifications are on for this phone");
+    await hidden(f.page, "#push-optin-banner");
+    assert.equal(await f.page.evaluate(() => window.pemsPermissionRequests), 2);
+    // An alert arriving while the portal is open refreshes the bell without a reload.
+    const inboxBefore = cfg.hits["/api/parent/notifications"] || 0;
+    cfg.newAlert = true;  // server now has a newer alert than the one already seen
+    await f.page.evaluate(() => window.pemsSwListeners.message({ data: { type: "PUSH_RECEIVED", tag: "fixture" } }));
+    await f.page.waitForFunction(() => !document.querySelector("#parent-notif-badge").classList.contains("hidden"));
+    assert.equal(await f.page.locator("#parent-notif-badge").textContent(), "1");
+    assert.ok((cfg.hits["/api/parent/notifications"] || 0) > inboxBefore, "bell reloaded after a push");
+    assert.deepEqual(f.errors, []);
+    await f.context.close();
+    console.log("PASS: banner until allowed, green status once saved, banner + popup return after turning off, bell refreshes on push");
+
     reset();
     f = await fixture({ serviceWorkers: "allow" });
     const cdp = await f.context.newCDPSession(f.page);
@@ -343,6 +404,20 @@ async function run() {
     });
     assert.deepEqual(f.errors, []);
     console.log("PASS: a synthetic push reaches the real Chromium service worker and creates a browser notification");
+
+    await f.page.evaluate(() => {
+      window.pemsTold = new Promise(resolve => {
+        navigator.serviceWorker.addEventListener("message", e => {
+          if (e.data?.type === "PUSH_RECEIVED") resolve(e.data.tag);
+        });
+        setTimeout(() => resolve("timeout"), 6000);
+      });
+    });
+    await cdp.send("ServiceWorker.deliverPushMessage", {
+      origin, registrationId, data: JSON.stringify({ title: "Second fixture", body: "Portal open", tag: "pems-open-tab", url: "/parent" })
+    });
+    assert.equal(await f.page.evaluate(() => window.pemsTold), "pems-open-tab");
+    console.log("PASS: real service worker shows the tray alert and tells the open portal tab to refresh its bell");
   } finally {
     for (const c of contexts) await c.close().catch(() => {});
     await browser.close();

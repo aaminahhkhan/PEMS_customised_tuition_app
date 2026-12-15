@@ -1220,6 +1220,52 @@ class AcademyApiTests(unittest.TestCase):
                 self.assertEqual(r6["sent"], 0)
                 self.assertEqual(mock_push.call_count, 2)
 
+    def test_auto_due_date_reminders_handle_unsubscribed_and_student_fee_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_subs = str(Path(tmp_dir) / "push_subscriptions.json")
+            temp_log = str(Path(tmp_dir) / "fee_reminder_log.json")
+            temp_hist = str(Path(tmp_dir) / "notifications_history.json")
+            fams = [
+                {
+                    "id": "fam-nosub",
+                    "guardian_name": "Unsubscribed Parent",
+                    "custom_monthly_fee": 0,
+                    "custom_due_day": 15,
+                    "students": [{"id": "s1", "custom_monthly_fee": 3500, "is_active": True}],
+                },
+            ]
+
+            def fake_get(url, headers=None, params=None, timeout=None):
+                if url.endswith("/families"):
+                    return response(fams)
+                if url.endswith("/fee_invoices"):
+                    return response([])
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            with patch.object(app, "PUSH_SUBS_FILE", temp_subs), \
+                 patch.object(app, "FEE_REMINDER_LOG_FILE", temp_log), \
+                 patch.object(app, "NOTIF_HISTORY_FILE", temp_hist), \
+                 patch.object(app, "VAPID_PUBLIC_KEY", "pub-test"), \
+                 patch.object(app, "VAPID_PRIVATE_KEY", "priv-test"), \
+                 patch.object(app, "SUPABASE_URL", "https://example.supabase.co"), \
+                 patch.object(app, "SUPABASE_KEY", "test-key"), \
+                 patch.object(app.requests, "get", side_effect=fake_get), \
+                 patch.object(app, "webpush"):
+                app.save_push_subscriptions([])
+
+                # Dec 10 (5 days before 15th): records in-app reminder once and logs it
+                r1 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 10))
+                self.assertEqual(r1["checked"], 1)
+                self.assertEqual(r1["in_app_only"], 1)
+                self.assertEqual(len(app.load_notif_history()), 1)
+                self.assertIn("3,500", app.load_notif_history()[0]["body"])
+
+                # Same day repeat (e.g. /health ping 30m later): skipped, does NOT duplicate history
+                r2 = app.run_due_date_auto_reminders(today=app.date(2026, 12, 10))
+                self.assertEqual(r2["skipped_already_sent"], 1)
+                self.assertEqual(r2["in_app_only"], 0)
+                self.assertEqual(len(app.load_notif_history()), 1)
+
     def test_parent_dashboard_filters_announcements_by_family_classes(self):
         family = {
             "id": "family-1",
@@ -2271,7 +2317,8 @@ class AcademyApiTests(unittest.TestCase):
                 with self.client.session_transaction() as sess:
                     sess.clear()
                     sess["parent_family_id"] = "fam-h20"
-                legacy_parent = self.client.get("/api/parent/notifications")
+                with patch.object(app.requests, "get", return_value=response([])):
+                    legacy_parent = self.client.get("/api/parent/notifications")
                 self.assertEqual(legacy_parent.status_code, 200)
         finally:
             app.app.config["ENFORCE_AUTH_IN_TESTS"] = False

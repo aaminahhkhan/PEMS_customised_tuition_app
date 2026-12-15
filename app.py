@@ -1,4 +1,6 @@
 import os
+from copy import deepcopy
+from functools import wraps
 import re
 import gzip
 import math
@@ -12,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 import requests
 from requests.adapters import HTTPAdapter
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory, g
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_from_directory, g, abort, has_request_context
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -45,7 +47,7 @@ if os.path.exists(_env_path):
                 os.environ.setdefault(_key.strip(), _value.strip())
 
 app = Flask(__name__)
-STATIC_ASSET_VERSION = "20261208-parent-1"
+STATIC_ASSET_VERSION = "20261215-parent-1"
 _env_secret_key = os.environ.get("SECRET_KEY", "").strip()
 if not _env_secret_key and os.environ.get("RENDER"):
     logging.warning(
@@ -393,7 +395,7 @@ def get_cached_academy_settings(headers, timeout=15):
     r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers, timeout=timeout)
     if not r_set.ok:
         return None, False
-    settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+    settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 100}
     _cache_set("academy_settings", settings, ttl_seconds=120)
     return settings, True
 
@@ -1117,7 +1119,7 @@ def teacher_can_manage_quiz_class(class_level):
 
 def _default_payment_methods(settings_row=None):
     s = settings_row or {}
-    extra = float(s.get("online_extra_fee", 200) or 0)
+    extra = float(s.get("online_extra_fee", 100) or 0)
     jc_title = (s.get("jazzcash_title") or "PEMS ACADEMY").strip()
     jc_num = (s.get("jazzcash_number") or "03001234567").strip()
     ep_title = (s.get("easypaisa_title") or "PEMS ACADEMY").strip()
@@ -1308,6 +1310,8 @@ def is_fee_overdue(family, invoice, today=None):
 
 
 def family_billing_mode(family):
+    if family.get("approved_shared_tuition"):
+        return "FAMILY"
     students = [student for student in family.get("students", []) if student.get("is_active", True)]
     family_fee = float(family.get("custom_monthly_fee") or 0)
     student_fees = [float(student.get("custom_monthly_fee") or 0) for student in students]
@@ -1380,7 +1384,7 @@ def summarize_family_fee(family, family_invoice, student_invoices):
     }
 
 
-def _family_fee_summary_for_month(family_id, month_year):
+def _load_monthly_billing_family(family_id):
     family_response = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=get_headers(),
@@ -1390,10 +1394,17 @@ def _family_fee_summary_for_month(family_id, month_year):
         },
     )
     if not family_response.ok:
-        return None, None, "Could not load family fee details.", 502
+        return None, "Could not load family fee details.", 502
     if not family_response.json():
-        return None, None, "Family not found.", 404
-    family = family_response.json()[0]
+        return None, "Family not found.", 404
+    return family_response.json()[0], None, None
+
+
+def _family_fee_summary_for_month(family_id, month_year):
+    family, error, status = _load_monthly_billing_family(family_id)
+    if error:
+        return None, None, error, status
+    family = _family_with_approved_tuition(family, month_year)
     invoice_response = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices",
         headers=get_headers(),
@@ -1539,7 +1550,7 @@ def parse_bounded_float(value, field_name, *, min_val=0.0, max_val=10_000.0, all
 _fee_invoice_save_lock = threading.RLock()
 
 
-def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=False):
+def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=False, *, combined_payment_id=None):
     payload = dict(payload or {})
     try:
         if "base_fee" in payload:
@@ -1550,6 +1561,10 @@ def save_fee_invoice(family_id, month_year, student_id, payload, allow_create=Fa
         return None, str(err), 400
 
     with _fee_invoice_save_lock:
+        pending = _pending_combined_payment(family_id)
+        if (pending and pending["tuition"] and pending["month"] == month_year
+                and pending["id"] != combined_payment_id):
+            return None, "Review the combined payment before changing this month's tuition.", 409
         existing, error, status_code = find_fee_invoice(family_id, month_year, student_id)
         if error:
             return None, error, status_code
@@ -1969,7 +1984,7 @@ def get_stats():
         "present_today": present_today,
         "absent_today": absent_today,
         "defaulters_count": 0,
-        "online_extra_fee": (settings or {}).get("online_extra_fee", 200),
+        "online_extra_fee": (settings or {}).get("online_extra_fee", 100),
         "today_date": today_str
     })
 
@@ -2055,6 +2070,31 @@ def handle_families():
                 "custom_monthly_fee": student_fee,
             })
 
+        enrollment_mode = data.get("enrollment_mode", "LEGACY")
+        if enrollment_mode not in ("LEGACY", "SUBJECT", "TEST_ONLY"):
+            return jsonify({"error": "Invalid enrollment pricing mode."}), 400
+        if enrollment_mode != "LEGACY":
+            if not students_to_create:
+                return jsonify({"error": "Add at least one student."}), 400
+            plan = load_fee_plan()
+            for student in students_to_create:
+                subjects = student["selected_subjects"]
+                if enrollment_mode == "SUBJECT":
+                    result = fee_plan.compute_monthly_fee(plan, student["class_level"], subjects)
+                    if not result["ok"]:
+                        return jsonify({"error": f"{student['name']}: {result['error']}"}), 400
+                    subjects = [line["subject"] for line in result["lines"]]
+                    student["custom_monthly_fee"] = result["fee"]
+                else:
+                    if subjects:
+                        try:
+                            subjects = _validate_test_subjects(student["class_level"], subjects, plan)
+                        except ValueError as err:
+                            return jsonify({"error": f"{student['name']}: {err}"}), 400
+                    student["custom_monthly_fee"] = 0
+                student.update(subjects_mode="SPECIFIC", selected_subjects=subjects)
+            family_fee = round(sum(st["custom_monthly_fee"] for st in students_to_create), 2)
+
         if custom_pw and len(custom_pw) < 4:
             return jsonify({"error": "Parent password must be at least 4 characters."}), 400
         if custom_pw in WEAK_BANNED_PASSWORDS:
@@ -2124,6 +2164,16 @@ def handle_families():
                 return jsonify({"error": "Family was created, but a student could not be saved."}), 502
             if isinstance(student_response.json(), list) and student_response.json():
                 created_students.append(_admin_password_view(student_response.json()[0]))
+
+        if enrollment_mode != "LEGACY":
+            with _fee_store_lock:
+                pricing = load_student_pricing()
+                for student in created_students:
+                    pricing[student["id"]] = {
+                        "type": "TEST_ONLY" if enrollment_mode == "TEST_ONLY" else "TUITION",
+                        "fee_mode": "SUBJECT" if enrollment_mode == "SUBJECT" else "LEGACY",
+                    }
+                _fee_store_set("student_pricing", pricing)
 
         if created_students:
             new_fam["students"] = created_students
@@ -3214,7 +3264,7 @@ def get_fees():
         r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?select=*", headers=headers)
         if not r_set.ok:
             return jsonify({"error": "Could not load fee settings."}), 502
-        settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 200}
+        settings = r_set.json()[0] if r_set.json() else {"online_extra_fee": 100}
         families, families_error = fetch_all("families", {"select": "*,students(id,name,class_level,custom_monthly_fee,is_active)"})
         invoices, invoices_error = fetch_all("fee_invoices", {"month_year": f"eq.{current_month_name}", "select": "*"})
     else:
@@ -3227,8 +3277,8 @@ def get_fees():
             invoices, invoices_error = f_inv.result()
         if not set_ok:
             return jsonify({"error": "Could not load fee settings."}), 502
-        settings = settings or {"online_extra_fee": 200}
-    surcharge = settings.get("online_extra_fee", 200)
+        settings = settings or {"online_extra_fee": 100}
+    surcharge = settings.get("online_extra_fee", 100)
 
     if families_error:
         return jsonify({"error": "Could not load fee families."}), 502
@@ -3264,7 +3314,10 @@ def get_fees():
     defaulters = []
     all_fees = []
 
+    enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
+    pricing = load_student_pricing()
     for f in families:
+        f = _family_with_approved_tuition(f, current_month_name, enrollment_requests)
         f_id = f["id"]
         due_day = f.get("custom_due_day", 10)
         family_invoice = family_invoices.get(f_id)
@@ -3287,9 +3340,13 @@ def get_fees():
         is_overdue = is_fee_overdue(f, family_invoice)
         days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
+        active = [student for student in f.get("students", []) if student.get("is_active", True)]
+        test_only_family = bool(active) and all(pricing.get(student["id"], {}).get("type") == "TEST_ONLY"
+                                                for student in active)
         fee_item = {
             "family_id": f_id,
             "guardian_name": f["guardian_name"],
+            "test_only_family": test_only_family,
             "guardian_phone": f["guardian_phone"],
             "kids": kids,
             "base_fee": base_fee,
@@ -3356,12 +3413,12 @@ def set_fee_paid():
         return jsonify({"error": "Could not load the family fee details."}), 502
     if not family_response.json():
         return jsonify({"error": "Family not found."}), 404
-    family = family_response.json()[0]
-    students = [student for student in family.get("students", []) if student.get("is_active", True)]
-    billing_mode = family_billing_mode(family)
     month_year = resolve_fee_month_name(data.get("month") or data.get("month_year"))
     if not month_year:
         return jsonify({"error": "Invalid month format."}), 400
+    family = _family_with_approved_tuition(family_response.json()[0], month_year)
+    students = [student for student in family.get("students", []) if student.get("is_active", True)]
+    billing_mode = family_billing_mode(family)
     family_invoice, error, status_code = find_fee_invoice(family_id, month_year)
     if error:
         return jsonify({"error": error}), status_code
@@ -3402,7 +3459,7 @@ def set_fee_paid():
             return jsonify({"error": "Could not load the online payment surcharge."}), 502
         settings = settings_response.json()[0] if settings_response.json() else {}
         try:
-            surcharge = parse_money(settings.get("online_extra_fee", 200))
+            surcharge = parse_money(settings.get("online_extra_fee", 100))
         except ValueError as err:
             return jsonify({"error": f"Stored surcharge is invalid: {err}"}), 502
 
@@ -3499,7 +3556,7 @@ def approve_online():
         return jsonify(previous_result)
     try:
         amount = parse_money(data.get("amount"), allow_zero=False)
-        surcharge = parse_money(data.get("online_surcharge", 200))
+        surcharge = parse_money(data.get("online_surcharge", 100))
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
     payment_method = data.get("payment_method", "JAZZCASH") # or EASYPAISA
@@ -3933,7 +3990,9 @@ def save_quiz_scores(quiz_id):
         json=payload,
     )
     if r.ok:
-        if not app.config.get("TESTING") and webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY:
+        # Runs even when phone push is unavailable: send_push_to_family records the
+        # in-app inbox entry first, then skips the phone part if push is not configured.
+        if not app.config.get("TESTING"):
             def _notify_quiz_scores(q_id, score_rows):
                 try:
                     hdrs = get_headers()
@@ -4026,7 +4085,7 @@ def handle_settings():
         if has_legacy_fields or saved_methods is not None:
             if has_legacy_fields:
                 try:
-                    online_extra_fee = float(data.get("online_extra_fee", 200))
+                    online_extra_fee = float(data.get("online_extra_fee", 100))
                 except (TypeError, ValueError):
                     return jsonify({"error": "Online payment extra fee must be a valid amount."}), 400
                 if not math.isfinite(online_extra_fee) or online_extra_fee < 0:
@@ -4404,7 +4463,7 @@ def _build_parent_portal_payload(family, headers):
         or any(c.strip() in family_classes for c in str(a.get("target_class") or "").split(","))
     ][:10]
 
-    surcharge = settings.get("online_extra_fee", 200)
+    surcharge = settings.get("online_extra_fee", 100)
     billing_available = r_inv is not None and r_inv.ok
     inv_rows = r_inv.json() if billing_available else []
     billing_available = billing_available and isinstance(inv_rows, list)
@@ -4416,7 +4475,9 @@ def _build_parent_portal_payload(family, headers):
         for invoice in inv_rows
         if invoice.get("student_id")
     }
-    summary = summarize_family_fee(family, family_invoice, student_invoices)
+    enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
+    billed_family = _family_with_approved_tuition(family, current_month_name, enrollment_requests)
+    summary = summarize_family_fee(billed_family, family_invoice, student_invoices)
     student_payment_map = {
         payment["student_id"]: payment for payment in summary["student_payments"]
     }
@@ -4430,11 +4491,45 @@ def _build_parent_portal_payload(family, headers):
     is_overdue = is_fee_overdue(family, family_invoice)
     days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
+    pricing = load_student_pricing()
+    test_only_ids = {student["id"] for student in family["students"]
+                     if pricing.get(student["id"], {}).get("type") == "TEST_ONLY"}
+    test_only_portal = bool(family["students"]) and len(test_only_ids) == len(family["students"])
+    options = _parent_enrollment_options()
+    next_month = fee_plan.next_month_key(pkt_today())
+    next_plan = load_fee_plan(next_month)
+    statement_month = fee_plan.month_key(pkt_today())
+    test_fees = _parent_test_fees(f_id)
+    package_session_classes = {}
+    for row in load_test_sessions():
+        if _session_open_to_parents(row, options):
+            for grade in row.get("classes", []):
+                package_session_classes.setdefault(grade, []).append(row["title"])
+    available_test_classes = set(package_session_classes)
     clean_family = _sanitize_family_for_parent(family)
+    for student in clean_family["students"]:
+        student["test_only"] = student["id"] in test_only_ids
+        if student.get("class_level") in PACKAGE_CLASSES:
+            student["test_applications_available"] = student.get("class_level") in available_test_classes
+            student["test_session_titles"] = package_session_classes.get(student.get("class_level"), [])
+            student["package_requests"] = _student_package_requests(student["id"], enrollment_requests)
+        if student.get("class_level") in ("Class 9", "Class 10"):
+            approved = {k: v for k, v in _approved_subject_changes(enrollment_requests, f_id, next_month).items()
+                        if not v.get("removal")}.get(student["id"])
+            student["next_month_subjects"] = approved["subjects"] if approved else _next_month_student_subjects(student, next_plan)
+            student["next_month_approved_fee"] = approved["monthly_fee"] if approved and "family_monthly_fee" not in approved else None
+            student["next_month_family_fee"] = approved.get("family_monthly_fee") if approved else None
+            student["subject_change_payment_ready"] = (billing_available and not student["test_only"]
+                                                      and _student_tuition_paid(summary, student["id"]))
+            student["enrollment_request"] = enrollment_requests.get(f'{student["id"]}:{next_month}')
+
     enriched_settings = dict(settings or {})
     # Never render sample destinations or a payment action when billing could not be verified.
     # Keep the cash option; online methods need an actual configured destination.
-    methods = load_payment_methods(enriched_settings, lookup_timeout=3) if billing_available else []
+    combined = (_combined_payment_quote(summary, test_fees, test_only_portal, enriched_settings.get("online_extra_fee", 100))
+                if billing_available else None)
+    combined_pending = _pending_combined_payment(f_id) if test_fees else None
+    methods = load_payment_methods(enriched_settings, lookup_timeout=3) if billing_available and (not test_only_portal or combined) else []
     enriched_settings["payment_methods"] = [
         m for m in methods if m.get("code") == "CASH" or (
             str(m.get("account_number") or "").strip()
@@ -4462,7 +4557,15 @@ def _build_parent_portal_payload(family, headers):
         },
         "settings": enriched_settings,
         "announcements": announcements,
-        "announcements_available": raw_announcements is not None
+        "announcements_available": raw_announcements is not None,
+        "test_fees": test_fees,
+        "combined_payment": combined,
+        "combined_payment_pending": bool(combined_pending),
+        "statement_month": statement_month,
+        "next_subject_month": next_month,
+        "enrollment_options": options,
+        "test_schedule": _parent_test_schedule(family, pricing),
+        "test_only_portal": test_only_portal,
     }, None
 
 
@@ -4667,6 +4770,8 @@ def parent_submit_payment():
         return err_resp
     if not family_id:
         return jsonify({"error": "Family id is required."}), 400
+    if _pending_combined_payment(family_id):
+        return jsonify({"error": "A combined payment is already awaiting verification."}), 409
     request_id, request_id_error = _parse_payment_request_id(data)
     if request_id_error:
         return jsonify({"error": request_id_error}), 400
@@ -4696,11 +4801,17 @@ def parent_submit_payment():
     if not r_fam.ok or not r_fam.json():
         return jsonify({"error": "Family not found"}), 404
     fam = r_fam.json()[0]
+    active_students = [student for student in fam.get("students", []) if student.get("is_active", True)]
+    pricing = load_student_pricing()
+    if active_students and all(pricing.get(student["id"], {}).get("type") == "TEST_ONLY"
+                               for student in active_students):
+        return jsonify({"error": "This family is enrolled for tests only."}), 409
+
 
     r_set = _sb_get(f"{SUPABASE_URL}/rest/v1/academy_settings?id=eq.1", headers=headers)
     settings = r_set.json()[0] if r_set.ok and r_set.json() else {}
     try:
-        surcharge = parse_money(settings.get("online_extra_fee", 200))
+        surcharge = parse_money(settings.get("online_extra_fee", 100))
     except ValueError as err:
         return jsonify({"error": f"Stored surcharge is invalid: {err}"}), 502
     method_id = (data.get("payment_method_id") or "").strip()
@@ -4738,7 +4849,8 @@ def parent_submit_payment():
         for invoice in invoices
         if invoice.get("student_id")
     }
-    summary = summarize_family_fee(fam, family_invoice, student_invoices)
+    billed_family = _family_with_approved_tuition(fam, current_month_name)
+    summary = summarize_family_fee(billed_family, family_invoice, student_invoices)
     if summary["status"] == "PAID":
         return jsonify({"error": "This month's fee is already marked paid."}), 409
     base_fee = (
@@ -5164,7 +5276,9 @@ def sunday_schedule():
                 body = f"PEMS Academy: Special Sunday class is scheduled on {nice_date}{note_part}."
                 for fid in fam_ids:
                     append_notif_history(fid, title, body, kind="announcement")
-                    send_push_to_family(fid, title, body, tag=f"sunday-{schedule_date}")
+                    # History is already recorded above as an announcement; without
+                    # record_history=False the inbox showed this notice twice.
+                    send_push_to_family(fid, title, body, tag=f"sunday-{schedule_date}", record_history=False)
                 notified_families = len(fam_ids)
         except Exception:
             logging.exception("Failed sending Sunday schedule notifications")
@@ -5388,9 +5502,22 @@ def supabase_kv_get(key, *, timeout=8):
                 _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if val is None else val, ttl_seconds=60)
                 return val
             _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL, ttl_seconds=60)
+        else:
+            _note_kv_read_failure(key)
     except Exception:
-        pass
+        _note_kv_read_failure(key)
     return None
+
+
+def _note_kv_read_failure(key):
+    """Remember, for this request only, that reading `key` from Supabase failed.
+    A save of the same key in this request is then refused instead of overwriting
+    the stored data with an empty default."""
+    if has_request_context():
+        failed = getattr(g, "kv_read_failures", None)
+        if failed is None:
+            failed = g.kv_read_failures = set()
+        failed.add(key)
 
 
 def supabase_kv_set(key, value):
@@ -5467,15 +5594,26 @@ _notif_history_lock = threading.Lock()
 def append_notif_history(family_id, title, body, kind="fee"):
     if not family_id:
         return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    day_prefix = now_iso[:10]
     with _notif_history_lock:
         items = load_notif_history()
+        for existing in items:
+            if (
+                existing.get("family_id") == family_id
+                and existing.get("kind") == kind
+                and existing.get("title") == title
+                and existing.get("body") == body
+                and str(existing.get("created_at") or "")[:10] == day_prefix
+            ):
+                return
         items.insert(0, {
             "id": secrets.token_hex(8),
             "family_id": family_id,
             "kind": kind,
             "title": title,
             "body": body,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": now_iso,
         })
         trimmed = items[:250]
         # Persist to Supabase so in-app parent fee reminders survive Render sleeps/restarts
@@ -6121,6 +6259,26 @@ def admin_test_parent_push():
     return jsonify({key: result[key] for key in ("sent", "failed", "no_subscription", "errors")})
 
 
+def _paid_this_month(invoice_rows, family_rows):
+    """Who has already paid this month, for fee reminders.
+
+    A family counts as paid when it has a PAID family invoice, or when every active
+    child has a PAID invoice of their own (families billed child by child)."""
+    paid_student_ids = {
+        inv["student_id"] for inv in invoice_rows
+        if inv.get("student_id") and inv.get("status") == "PAID"
+    }
+    paid_family_ids = {
+        inv["family_id"] for inv in invoice_rows
+        if not inv.get("student_id") and inv.get("status") == "PAID"
+    }
+    for family in family_rows:
+        active = [st for st in (family.get("students") or []) if st.get("is_active", True)]
+        if active and all(st.get("id") in paid_student_ids for st in active):
+            paid_family_ids.add(family.get("id"))
+    return paid_family_ids, paid_student_ids
+
+
 @app.route("/api/fees/send-reminder", methods=["POST"])
 def send_fee_push_reminder():
     data = request.json or {}
@@ -6134,7 +6292,7 @@ def send_fee_push_reminder():
     r_fam = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=headers,
-        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
+        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day,students(id,custom_monthly_fee,is_active)"},
     )
     r_inv = _sb_get(
         f"{SUPABASE_URL}/rest/v1/fee_invoices",
@@ -6150,11 +6308,9 @@ def send_fee_push_reminder():
     if not r_fam.ok or not r_inv.ok:
         return jsonify({"error": "Could not load fee status for reminders."}), 502
 
-    paid_family_ids = {
-        inv["family_id"] for inv in r_inv.json()
-        if not inv.get("student_id") and inv.get("status") == "PAID"
-    }
-    targets = r_fam.json()
+    paid_family_ids, paid_student_ids = _paid_this_month(r_inv.json(), r_fam.json())
+    enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
+    targets = [_family_with_approved_tuition(row, current_month, enrollment_requests) for row in r_fam.json()]
     if family_id:
         targets = [f for f in targets if f["id"] == family_id]
     else:
@@ -6279,13 +6435,17 @@ def run_due_date_auto_reminders(today=None):
     current_month = today.strftime("%B %Y")
 
     if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and SUPABASE_URL and SUPABASE_KEY):
+        logging.warning(
+            "Auto fee reminders skipped: missing config (webpush=%s, vapid_pub=%s, vapid_priv=%s, supabase=%s)",
+            bool(webpush), bool(VAPID_PUBLIC_KEY), bool(VAPID_PRIVATE_KEY), bool(SUPABASE_URL and SUPABASE_KEY),
+        )
         return {"checked": 0, "sent": 0, "skipped_already_sent": 0}
 
     headers = get_headers()
     r_fam = _sb_get(
         f"{SUPABASE_URL}/rest/v1/families",
         headers=headers,
-        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day"},
+        params={"select": "id,guardian_name,custom_monthly_fee,custom_due_day,students(id,custom_monthly_fee,is_active)"},
         timeout=15,
     )
     r_inv = _sb_get(
@@ -6302,22 +6462,35 @@ def run_due_date_auto_reminders(today=None):
             timeout=15,
         )
     if not r_fam.ok or not r_inv.ok:
+        logging.warning(
+            "Auto fee reminders could not load fee status (families=%s, invoices=%s)",
+            getattr(r_fam, "status_code", None), getattr(r_inv, "status_code", None),
+        )
         return {"error": "Could not load fee status."}
 
-    paid_family_ids = {
-        inv["family_id"] for inv in r_inv.json()
-        if not inv.get("student_id") and inv.get("status") == "PAID"
-    }
+    paid_family_ids, paid_student_ids = _paid_this_month(r_inv.json(), r_fam.json())
 
     log_data = load_reminder_log()
     all_subs = load_push_subscriptions()
     sent_today = 0
+    in_app_only = 0
+    failed_today = 0
     skipped = 0
     checked = 0
+    log_dirty = False
 
-    for fam in r_fam.json():
+    enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
+    for family in r_fam.json():
+        fam = _family_with_approved_tuition(family, current_month, enrollment_requests)
         fid = fam.get("id")
         fee_amt = float(fam.get("custom_monthly_fee") or 0)
+        if fee_amt <= 0:
+            # Billed child by child: remind only for the children who have not paid yet.
+            fee_amt = sum(
+                float(st.get("custom_monthly_fee") or 0)
+                for st in (fam.get("students") or [])
+                if st.get("is_active", True) and st.get("id") not in paid_student_ids
+            )
         due_day = int(fam.get("custom_due_day") or 5)
         if fee_amt <= 0 or fid in paid_family_ids:
             continue
@@ -6342,14 +6515,31 @@ def run_due_date_auto_reminders(today=None):
         title = "PEMS Academy — Fee Reminder"
         body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due on the {format_ordinal_day(due_day)}. Please submit it."
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}", preloaded_subs=all_subs)
-        if res["sent"] > 0:
+        if res["sent"] > 0 or res.get("no_subscription"):
             log_data[fid] = today_iso
+            log_dirty = True
+        if res["sent"] > 0:
             sent_today += 1
+        elif res.get("no_subscription"):
+            in_app_only += 1
+        else:
+            failed_today += 1
 
-    if sent_today > 0:
+    if log_dirty:
         save_reminder_log(log_data)
 
-    return {"date": today_iso, "checked": checked, "sent": sent_today, "skipped_already_sent": skipped}
+    logging.info(
+        "Auto fee reminders (%s): checked=%d sent=%d in_app_only=%d failed=%d skipped=%d",
+        today_iso, checked, sent_today, in_app_only, failed_today, skipped,
+    )
+    return {
+        "date": today_iso,
+        "checked": checked,
+        "sent": sent_today,
+        "in_app_only": in_app_only,
+        "failed": failed_today,
+        "skipped_already_sent": skipped,
+    }
 
 
 @app.route("/api/fees/run-auto-reminders", methods=["POST"])
@@ -6889,6 +7079,1430 @@ def _start_auto_reminder_worker():
 # Start background reminder worker under gunicorn/production servers too
 if os.environ.get("RENDER") or "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower():
     _start_auto_reminder_worker()
+
+
+
+# ----------------- SUBJECT FEE PLAN + TEST SESSIONS / TEST FEES -----------------
+# All data lives in the KV store (no schema migration needed). Existing fees are
+# never touched: a student only follows the plan after the admin switches them.
+import fee_plan
+
+FEE_STORE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fee_plan_store.json")
+_fee_store_lock = threading.RLock()
+
+
+def _fee_store_get(key, default):
+    remote = supabase_kv_get(key)
+    if remote is not None:
+        return deepcopy(remote)
+    try:
+        with open(FEE_STORE_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and key in data:
+            return data[key]
+    except (OSError, ValueError):
+        pass
+    return default
+
+
+def _fee_store_set(key, value):
+    if has_request_context() and key in (getattr(g, "kv_read_failures", None) or ()):
+        logging.warning("Refused to save %s: reading it from Supabase failed in this request", key)
+        abort(503, description="Could not load the saved pricing or test data. Nothing was changed; please try again.")
+    with _fee_store_lock:
+        if _supabase_kv_enabled():
+            if not supabase_kv_set(key, value):
+                abort(503, description="Could not save pricing or test data.")
+            return
+        temporary = FEE_STORE_FILE + ".tmp"
+        try:
+            try:
+                with open(FEE_STORE_FILE, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except FileNotFoundError:
+                data = {}
+            data[key] = value
+            with open(temporary, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=1)
+            os.replace(temporary, FEE_STORE_FILE)
+        except (OSError, ValueError, TypeError):
+            logging.exception("Could not save local pricing or test data")
+            abort(503, description="Could not save pricing or test data.")
+
+
+def _lock_test_updates(handler):
+    @wraps(handler)
+    def locked(*args, **kwargs):
+        if request.method == "GET":
+            return handler(*args, **kwargs)
+        with _fee_store_lock:
+            return handler(*args, **kwargs)
+    return locked
+
+
+def load_fee_plan_versions():
+    versions = _fee_store_get("fee_plan_versions", None)
+    if isinstance(versions, list) and versions:
+        return versions
+    plan = _fee_store_get("fee_plan", None)
+    if not isinstance(plan, dict) or not isinstance(plan.get("classes"), dict):
+        plan = fee_plan.default_plan()
+    return [{"effective_from": "0001-01", "plan": plan}]
+
+
+def load_fee_plan(month=None):
+    month = month or fee_plan.month_key(pkt_today())
+    return next(
+        version["plan"] for version in reversed(load_fee_plan_versions())
+        if version["effective_from"] <= month
+    )
+
+
+def load_test_prices():
+    prices = _fee_store_get("test_price_lists", None)
+    if not isinstance(prices, list) or not prices:
+        prices = fee_plan.default_test_prices()
+    return prices
+
+
+def load_student_pricing():
+    data = _fee_store_get("student_pricing", {})
+    return data if isinstance(data, dict) else {}
+
+
+def load_test_sessions():
+    data = _fee_store_get("test_sessions", [])
+    return data if isinstance(data, list) else []
+
+
+def load_test_fees():
+    data = _fee_store_get("test_fees", [])
+    return data if isinstance(data, list) else []
+
+
+def _parse_iso_date(value, field, required=True):
+    text = str(value or "").strip()
+    if not text:
+        if required:
+            raise ValueError(f"{field} is required.")
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise ValueError(f"{field} must be a date (YYYY-MM-DD).")
+
+
+def _parse_month_key(value, field="Billing month"):
+    text = str(value or "").strip()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", text):
+        raise ValueError(f"{field} must look like 2027-01.")
+    return text
+
+
+@app.route("/api/fee-plan/settings", methods=["GET", "POST"])
+def fee_plan_settings():
+    next_month = fee_plan.next_month_key(pkt_today())
+    if request.method == "POST":
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
+        try:
+            plan = fee_plan.clean_plan(data["plan"]) if "plan" in data else None
+            prices = fee_plan.clean_test_prices(data["test_prices"]) if "test_prices" in data else None
+            if plan is not None:
+                effective = _parse_month_key(data.get("effective_from") or next_month)
+                if effective < next_month:
+                    raise ValueError("Monthly price changes must start next month or later.")
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        with _fee_store_lock:
+            if prices is not None:
+                today = pkt_today().isoformat()
+                historical = [entry for entry in load_test_prices() if entry["effective_from"] <= today]
+                if [entry for entry in prices if entry["effective_from"] <= today] != historical:
+                    return jsonify({"error": "Keep active test prices and add a list with a future start date."}), 400
+            if plan is not None:
+                versions = [v for v in load_fee_plan_versions() if v["effective_from"] != effective]
+                versions.append({"effective_from": effective, "plan": plan})
+                _fee_store_set("fee_plan_versions", sorted(versions, key=lambda v: v["effective_from"]))
+            if prices is not None:
+                _fee_store_set("test_price_lists", prices)
+    return jsonify({
+        "plan": load_fee_plan(),
+        "scheduled_plans": [v for v in load_fee_plan_versions() if v["effective_from"] >= next_month],
+        "next_month": next_month,
+        "today": pkt_today().isoformat(),
+        "test_prices": load_test_prices(),
+        "classes": load_classes(),
+    })
+
+
+@app.route("/api/fee-plan/preview", methods=["POST"])
+def fee_plan_preview():
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    class_level = str(data.get("class_level") or "").strip()
+    subjects = data.get("subjects") if isinstance(data.get("subjects"), list) else []
+    return jsonify(fee_plan.compute_monthly_fee(load_fee_plan(), class_level, subjects))
+
+
+def _fetch_student_with_family(student_id):
+    resp = _sb_get(
+        f"{SUPABASE_URL}/rest/v1/students",
+        headers=get_headers(),
+        params={"id": f"eq.{student_id}", "select": "id,name,class_level,family_id,custom_monthly_fee,is_active,subjects_mode,selected_subjects"},
+    )
+    if not resp.ok or not resp.json():
+        return None
+    return resp.json()[0]
+
+
+def _student_tuition_paid(summary, student_id):
+    return summary["status"] == "PAID" or (
+        summary.get("billing_mode") == "STUDENT" and
+        any(row["student_id"] == student_id and row["status"] == "PAID"
+            for row in summary.get("student_payments", []))
+    )
+
+
+def _approved_subject_changes(requests, family_id, month):
+    approved = sorted((row for row in requests.values() if row.get("status") == "APPROVED"
+                       and row["family_id"] == family_id and row["kind"] == "SUBJECTS"
+                       and row["month"] <= month and row.get("until", "9999-12") >= month),
+                      key=lambda row: row["month"])
+    return {row["student_id"]: row for row in approved}
+
+
+def _family_with_approved_tuition(family, month_year, requests=None):
+    if requests is None:
+        requests = _fee_store_get("parent_enrollment_requests", {})
+    if not requests:
+        return family
+    month = datetime.strptime(month_year, "%B %Y").strftime("%Y-%m")
+    approved = _approved_subject_changes(requests, family.get("id"), month)
+    if not approved:
+        return family
+    students = family.get("students", [])
+    active = [student for student in students if student.get("is_active", True)]
+    base = float(family.get("custom_monthly_fee") or 0)
+    def student_with_fee(student):
+        change = approved.get(student["id"])
+        if not change or not student.get("is_active", True):
+            return student
+        return {**student, "custom_monthly_fee": change["monthly_fee"]}
+    adjusted = [student_with_fee(student) for student in students]
+    if all(before is after for before, after in zip(students, adjusted)):
+        return family
+    overrides = [approved[student["id"]] for student in active
+                 if student["id"] in approved and "family_monthly_fee" in approved[student["id"]]]
+    if overrides:
+        latest = max(overrides, key=lambda row: (row["month"], row["approved_at"]))
+        return {**family, "students": adjusted, "custom_monthly_fee": latest["family_monthly_fee"],
+                "approved_shared_tuition": True}
+    original_total = sum(float(student.get("custom_monthly_fee") or 0) for student in active)
+    new_total = sum(float(student.get("custom_monthly_fee") or 0) for student in adjusted if student.get("is_active", True))
+    return {**family, "students": adjusted,
+            "custom_monthly_fee": new_total if len(active) == 1 else round(base + new_total - original_total, 2)}
+
+
+def _parent_enrollment_options():
+    options = _fee_store_get("parent_enrollment_options", {})
+    return {key: options.get(key) is True for key in ("subject_changes", "test_applications", "show_packages")}
+
+
+def _next_month_student_subjects(student, plan):
+    selected = student.get("selected_subjects") if student.get("subjects_mode") == "SPECIFIC" else None
+    return selected if selected is not None else fee_plan.offered_subjects(plan, student.get("class_level"))
+
+
+@app.route("/api/fee-plan/parent-options", methods=["GET", "PUT"])
+def parent_enrollment_settings():
+    if request.method == "PUT":
+        data, error = require_json_object()
+        if error:
+            return error
+        current = _parent_enrollment_options()
+        if any(key in data and not isinstance(data[key], bool) for key in current) or not any(key in data for key in current):
+            return jsonify({"error": "Send the parent option settings as on/off values."}), 400
+        _fee_store_set("parent_enrollment_options", {key: data.get(key, current[key]) for key in current})
+    return jsonify({"options": _parent_enrollment_options(),
+                    "requests": [row for row in _fee_store_get("parent_enrollment_requests", {}).values()
+                             if not row.get("removal")]})
+
+
+@app.route("/api/fee-plan/parent-options/approve", methods=["POST"])
+@_lock_test_updates
+def approve_subject_request():
+    data, error = require_json_object()
+    if error:
+        return error
+    month = fee_plan.next_month_key(pkt_today())
+    student_id = data.get("student_id")
+    if not isinstance(student_id, str) or data.get("month") != month:
+        return jsonify({"error": "Approve a request for next month only."}), 400
+    key = f"{student_id}:{month}"
+    requests = _fee_store_get("parent_enrollment_requests", {})
+    record = requests.get(key)
+    if not record or record["kind"] != "SUBJECTS":
+        return jsonify({"error": "Subject request not found."}), 404
+    if record.get("status") == "APPROVED":
+        return jsonify({"request": record})
+    student = _fetch_student_with_family(student_id)
+    if (not student or student.get("is_active") is False or student.get("family_id") != record["family_id"]
+            or student.get("class_level") != record["class_level"] or student["class_level"] not in ("Class 9", "Class 10")):
+        return jsonify({"error": "Student enrollment changed. Check the request before approving."}), 409
+    family_id = record["family_id"]
+    if load_student_pricing().get(student_id, {}).get("type") == "TEST_ONLY":
+        return jsonify({"error": "This student is enrolled for tests only."}), 409
+    with _fee_invoice_save_lock:
+        summary, _, error, status = _family_fee_summary_for_month(family_id, pkt_today().strftime("%B %Y"))
+        if error:
+            return jsonify({"error": error}), status
+        if not _student_tuition_paid(summary, student_id):
+            return jsonify({"error": "Current tuition must be paid before approving."}), 409
+        family, error, status = _load_monthly_billing_family(family_id)
+        if error:
+            return jsonify({"error": error}), status
+        active = [row for row in family.get("students", []) if row.get("is_active", True)]
+        shared = len(active) > 1 and (not float(student.get("custom_monthly_fee") or 0)
+                  or abs(sum(float(row.get("custom_monthly_fee") or 0) for row in active)
+                         - float(family.get("custom_monthly_fee") or 0)) >= 0.01)
+        family_amount = None
+        if shared:
+            if data.get("family_monthly_fee") in (None, ""):
+                return jsonify({"error": "Enter the agreed total tuition for this family next month.",
+                                "needs_family_total": True}), 409
+            try:
+                family_amount = parse_money(data["family_monthly_fee"])
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
+        next_summary, next_invoice, error, status = _family_fee_summary_for_month(
+            family_id, datetime.strptime(month, "%Y-%m").strftime("%B %Y"))
+        if error:
+            return jsonify({"error": error}), status
+        if next_invoice or any(row.get("invoice_id") for row in next_summary.get("student_payments", [])):
+            return jsonify({"error": "Next month already has an invoice. Review it before changing tuition."}), 409
+        quote = fee_plan.compute_monthly_fee(load_fee_plan(month), student["class_level"], record["subjects"])
+        if not quote["ok"]:
+            return jsonify({"error": quote["error"]}), 400
+        record.update(status="APPROVED", monthly_fee=parse_money(quote["fee"]), approved_at=pkt_now().isoformat())
+        if family_amount is not None:
+            record["family_monthly_fee"] = family_amount
+        _fee_store_set("parent_enrollment_requests", requests)
+    return jsonify({"request": record})
+
+
+@app.route("/api/parent/enrollment-request/<student_id>", methods=["GET", "PUT", "DELETE"])
+def parent_enrollment_request(student_id):
+    family_id, error = _require_parent_family_id()
+    if error:
+        return error
+    if not family_id:
+        return jsonify({"error": "Parent login required."}), 401
+    student = _fetch_student_with_family(student_id)
+    if (not student or student.get("family_id") != family_id or student.get("is_active") is False
+            or student.get("class_level") not in PACKAGE_CLASSES):
+        return jsonify({"error": "Student not found."}), 404
+    options = _parent_enrollment_options()
+    month = fee_plan.next_month_key(pkt_today())
+    plan = load_fee_plan(month)
+    key = f"{student_id}:{month}"
+    test_only = load_student_pricing().get(student_id, {}).get("type") == "TEST_ONLY"
+    tuition_ready = False
+    if options["subject_changes"] and not test_only:
+        summary, _, error, _ = _family_fee_summary_for_month(family_id, pkt_today().strftime("%B %Y"))
+        tuition_ready = not error and _student_tuition_paid(summary, student_id)
+    options["subject_changes"] = options["subject_changes"] and tuition_ready
+    response_request = None
+    sessions = [row for row in load_test_sessions() if student["class_level"] in row["classes"]
+                and _session_open_to_parents(row, options)]
+    known_subjects = _student_known_subjects(student, plan)
+    allowed = {"SUBJECTS": options["subject_changes"], "TEST_WITH_TUITION": bool(sessions),
+               "TEST_ONLY": bool(sessions)}
+    if request.method == "DELETE":
+        # A parent may withdraw a test package request while the academy has not reviewed it yet.
+        session_id = str(request.args.get("session_id") or "")
+        cancel_key = f"{student_id}:test:{session_id}"
+        with _fee_store_lock:
+            requests = _fee_store_get("parent_enrollment_requests", {})
+            record = requests.get(cancel_key)
+            if not session_id or not record:
+                return jsonify({"error": "Request not found."}), 404
+            if record.get("status") in ("APPROVED", "DECLINED"):
+                return jsonify({"error": "The academy has already reviewed this request."}), 409
+            requests.pop(cancel_key)
+            _fee_store_set("parent_enrollment_requests", requests)
+        return jsonify({"success": True, "package_requests": _student_package_requests(student_id, requests)})
+    if request.method == "PUT":
+        data, error = require_json_object()
+        if error:
+            return error
+        kind = data.get("kind")
+        if not isinstance(kind, str) or not allowed.get(kind):
+            return jsonify({"error": "This option is currently closed."}), 403
+        test = None
+        if kind != "SUBJECTS":
+            test = next((row for row in sessions if row["id"] == data.get("session_id")), None)
+            if not test:
+                return jsonify({"error": "Choose an available test session."}), 400
+            key = f"{student_id}:test:{test['id']}"
+        package_choice = None
+        if kind != "SUBJECTS" and test.get("packages"):
+            package_choice = data.get("package")
+            visible = _public_packages(test, known_subjects, plan["choice_groups"])
+            bundles = {b["id"]: b for b in visible.get("bundles", [])}
+            if package_choice in ("TUITION_TEST", "TEST_ONLY") and visible.get(
+                    "tuition_test_price" if package_choice == "TUITION_TEST" else "test_only_price") is None:
+                return jsonify({"error": "That package is not offered for this test."}), 400
+            if package_choice == "TUITION_TEST":
+                kind = "TEST_WITH_TUITION"
+            elif package_choice == "TEST_ONLY":
+                kind = "TEST_ONLY"
+            elif package_choice in bundles:
+                kind = "TEST_ONLY"
+            else:
+                return jsonify({"error": "Choose a package."}), 400
+            if kind == "TEST_WITH_TUITION" and load_student_pricing().get(student_id, {}).get("type") == "TEST_ONLY":
+                return jsonify({"error": "Ask the academy to move this student to tuition first."}), 409
+        if kind == "SUBJECTS" and student["class_level"] not in ("Class 9", "Class 10"):
+            return jsonify({"error": "This option is currently closed."}), 403
+        try:
+            if package_choice:
+                chosen = (bundles[package_choice]["subjects"] if package_choice in bundles else test["subjects"])
+                subjects = _subjects_for_student(chosen, known_subjects, plan["choice_groups"])
+                picked = data.get("subjects")
+                if test["packages"].get("allow_pick") and isinstance(picked, list) and picked:
+                    if any(not isinstance(item, str) or item not in chosen for item in picked):
+                        raise ValueError("Choose subjects from this package.")
+                    subjects = [item for item in subjects if item in picked]
+            else:
+                subjects = (fee_plan.validate_subjects(plan, student["class_level"], data.get("subjects"))
+                            if kind == "SUBJECTS"
+                            else _validate_test_subjects(student["class_level"], data.get("subjects"), plan,
+                                                         set(test["subjects"]) & set(_offered_test_subjects(student["class_level"]))))
+            if not subjects:
+                raise ValueError("Choose at least one subject.")
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        record = {"student_id": student_id, "student_name": student["name"], "class_level": student["class_level"],
+                  "kind": kind, "subjects": subjects, "month": month, "family_id": family_id}
+        if test:
+            record.update(session_id=test["id"], session_title=test["title"], month=test["date"][:7])
+            if package_choice:
+                record["package_label"] = ("Tuition + Test" if package_choice == "TUITION_TEST" else "Test only"
+                                           if package_choice == "TEST_ONLY" else bundles[package_choice]["name"])
+                record["package"] = package_choice
+                if package_choice in bundles:
+                    record["bundle_id"] = package_choice
+                picked_fee = _picked_package_fee(test, package_choice, subjects)
+                if picked_fee is not None:
+                    record["picked_fee"] = picked_fee
+        record["sent_at"] = pkt_now().isoformat()
+        with _fee_store_lock:
+            requests = _fee_store_get("parent_enrollment_requests", {})
+            if requests.get(key, {}).get("status") in ("APPROVED", "DECLINED"):
+                return jsonify({"error": "This request has already been reviewed."}), 409
+            _fee_store_set("parent_enrollment_requests", {**requests, key: record})
+        response_request = record
+    requests = _fee_store_get("parent_enrollment_requests", {})
+    return jsonify({
+        "month": month, "options": options, "choice_groups": plan["choice_groups"],
+        "tuition_subjects": fee_plan.offered_subjects(plan, student["class_level"]),
+        "test_subjects": _offered_test_subjects(student["class_level"]) if options["test_applications"] else [],
+        "sessions": [{**{k: row[k] for k in ("id", "title", "date", "subjects")},
+                      "packages": _public_packages(row, known_subjects, plan["choice_groups"]) or None,
+                      "allow_pick": bool((row.get("packages") or {}).get("allow_pick")),
+                      "splits": ({key: value["lines"] for key, value in (_session_package_breakdowns(row) or {}).items()}
+                                 if (row.get("packages") or {}).get("allow_pick") else None)}
+                     for row in sessions],
+        "current": _next_month_student_subjects(student, plan),
+        "request": response_request or requests.get(key),
+        "test_requests": {row["id"]: requests[f"{student_id}:test:{row['id']}"]
+                          for row in sessions if f"{student_id}:test:{row['id']}" in requests},
+        "package_requests": _student_package_requests(student_id, requests),
+    })
+
+
+def _student_package_requests(student_id, requests=None):
+    """Test package requests a parent sent for one student, newest first, for the Packages tab.
+    Requests for tests that already took place are left out."""
+    if requests is None:
+        requests = _fee_store_get("parent_enrollment_requests", {})
+    sessions = {row["id"]: row for row in load_test_sessions()}
+    today = pkt_today().isoformat()
+    out = []
+    for key, row in requests.items():
+        if not key.startswith(f"{student_id}:test:") or row.get("removal"):
+            continue
+        session = sessions.get(row.get("session_id"))
+        if not session or session.get("date", "") < today:
+            continue
+        out.append({**{k: row.get(k) for k in ("session_id", "session_title", "package", "package_label", "kind",
+                                               "subjects", "status", "test_fee", "fee_billing_month", "fee_due_date",
+                                               "sent_at", "reviewed_at", "decline_note", "picked_fee")},
+                    "status": row.get("status") or "PENDING", "test_date": session.get("date"),
+                    "test_time": session.get("time")})
+    return sorted(out, key=lambda row: row.get("sent_at") or "", reverse=True)
+
+
+@app.route("/api/fee-plan/student/<student_id>", methods=["GET", "PUT"])
+def fee_plan_student(student_id):
+    return _test_subject_preferences(student_id)
+
+
+@app.route("/api/parent/test-subjects/<student_id>", methods=["GET", "PUT"])
+def parent_test_subjects(student_id):
+    family_id, error = _require_parent_family_id()
+    if error:
+        return error
+    if not family_id:
+        return jsonify({"error": "Parent login required."}), 401
+    return _test_subject_preferences(student_id, family_id)
+
+
+def _test_subject_preferences(student_id, family_id=None):
+    student = _fetch_student_with_family(student_id)
+    if (not student or student.get("is_active") is False
+            or (family_id is not None and student.get("family_id") != family_id)):
+        return jsonify({"error": "Active student not found."}), 404
+    class_level = student["class_level"]
+    offered = _offered_test_subjects(class_level)
+    if request.method == "PUT":
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
+        subjects = data.get("test_subjects")
+        if not isinstance(subjects, list) or any(not isinstance(s, str) for s in subjects):
+            return jsonify({"error": "Choose test subjects from the list."}), 400
+        try:
+            subjects = _validate_test_subjects(class_level, subjects, load_fee_plan(), offered)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        with _fee_store_lock:
+            preferences = _fee_store_get("test_subject_preferences", {})
+            _fee_store_set("test_subject_preferences", {**preferences, student_id: subjects})
+    pricing = None
+    if family_id is not None:
+        student_type = load_student_pricing().get(student_id, {}).get("type")
+        audience = "walkin" if student_type == "TEST_ONLY" else "member"
+        price_list = fee_plan.pick_test_price_list(load_test_prices(), pkt_today())
+        if price_list:
+            pricing = price_list.get(audience)
+    return jsonify({
+        "student": {k: student.get(k) for k in ("id", "name", "class_level")},
+        "test_subjects": _fee_store_get("test_subject_preferences", {}).get(student_id, []),
+        "offered": offered,
+        "pricing": pricing,
+        "choice_groups": load_fee_plan()["choice_groups"],
+    })
+
+
+def _validate_test_subjects(class_level, subjects, plan, offered=None):
+    if offered is None:
+        offered = _offered_test_subjects(class_level)
+    selection_plan = {
+        "classes": {class_level: {"rates": dict.fromkeys(offered, 0)}},
+        "choice_groups": plan["choice_groups"],
+    }
+    return fee_plan.validate_subjects(selection_plan, class_level, subjects)
+
+
+def _offered_test_subjects(class_level):
+    plan = load_fee_plan()
+    cfg = plan["classes"].get(class_level, {})
+    religion = cfg.get("religion")
+    prices = fee_plan.pick_test_price_list(load_test_prices(), pkt_today()) or {}
+    offered = {subject for audience in ("member", "walkin")
+               for subject in prices.get(audience, {}).get("rates", {})}
+    if religion:
+        offered -= {"Islamiat", "Pak Studies"} - {religion}
+    return sorted(offered)
+
+
+# ----- test sessions -----
+
+def _student_subjects_for_tests(student, rec, plan, session_subjects, preference=None):
+    if preference:
+        base = preference
+    elif rec.get("subjects"):
+        base = rec["subjects"]
+    elif student.get("subjects_mode") == "SPECIFIC":
+        base = student.get("selected_subjects")
+    else:
+        base = fee_plan.offered_subjects(plan, student.get("class_level")) or session_subjects
+    return [s for s in session_subjects if s in (base or [])]
+
+
+def _default_due_date(family, billing_month):
+    year, month = (int(part) for part in billing_month.split("-"))
+    day = max(1, min(28, int((family or {}).get("custom_due_day") or 10)))
+    return date(year, month, day).isoformat()
+
+
+PACKAGE_CLASSES = ("Class 9", "Class 10", "1st Year", "2nd Year")
+
+
+def _flag(value, default):
+    return value if isinstance(value, bool) else default
+
+
+def _clean_session_packages(data, subjects, previous=None):
+    """Flat per-session prices chosen by the admin (replaces per-subject maths for that session).
+
+    `previous` is the session's stored packages when the admin edits them: bundle ids are kept so
+    requests parents already sent still point at the same package."""
+    mode = str(data.get("package_mode") or (previous or {}).get("mode") or "").upper()
+    if mode in ("", "NONE"):
+        return None
+    if mode not in ("TOPUP", "PACKAGES"):
+        raise ValueError("Choose top-up or packages.")
+    previous = previous or {}
+    out = {"mode": mode, "tuition_test_price": parse_money(data.get("price_tuition_test"))}
+    if mode == "PACKAGES":
+        out["test_only_price"] = parse_money(data.get("price_test_only"))
+        # Parents see nothing until the admin switches the session on.
+        out["show_to_parents"] = _flag(data.get("show_to_parents"), previous.get("show_to_parents") is True)
+        out["show_tuition_test"] = _flag(data.get("show_tuition_test"), previous.get("show_tuition_test", True))
+        out["show_test_only"] = _flag(data.get("show_test_only"), previous.get("show_test_only", True))
+        old_ids = {b.get("id") for b in previous.get("bundles", [])}
+        bundles, used = [], set()
+        items = data.get("bundles") if "bundles" in data else previous.get("bundles", [])
+        if not isinstance(items, list):
+            raise ValueError("Packages must be a list.")
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid subject bundle.")
+            name = parse_text(item.get("name"), "Bundle name", required=True, max_len=60)
+            chosen = list(dict.fromkeys(str(x).strip() for x in (item.get("subjects") or []) if str(x).strip()))
+            if not chosen or not set(chosen).issubset(subjects):
+                raise ValueError(f"{name}: choose bundle subjects that are in this test session.")
+            bundle_id = item.get("id") if item.get("id") in old_ids and item.get("id") not in used else None
+            if not bundle_id:
+                number = 1
+                while f"b{number}" in old_ids or f"b{number}" in used:
+                    number += 1
+                bundle_id = f"b{number}"
+            used.add(bundle_id)
+            bundles.append({"id": bundle_id, "name": name, "subjects": chosen,
+                            "price": parse_money(item.get("price"), allow_zero=False),
+                            "show": _flag(item.get("show"), True)})
+        out["bundles"] = bundles
+        # Optional: parents may pick some of a package's subjects; the fee then adds up from the
+        # package's subject split (automatic, or the admin's own split when it adds up to the price).
+        out["allow_pick"] = _flag(data.get("allow_pick"), previous.get("allow_pick") is True)
+        splits = data.get("splits") if "splits" in data else previous.get("splits") or {}
+        if not isinstance(splits, dict):
+            raise ValueError("Subject split must be a list of amounts.")
+        prices = {"TUITION_TEST": out["tuition_test_price"], "TEST_ONLY": out["test_only_price"],
+                  **{b["id"]: b["price"] for b in bundles}}
+        clean_splits = {}
+        for key, split in splits.items():
+            if key not in prices or not isinstance(split, dict) or not split:
+                continue
+            amounts = {str(label)[:60]: parse_money(amount) for label, amount in split.items()}
+            if abs(sum(amounts.values()) - float(prices[key])) < 0.01:
+                clean_splits[key] = amounts
+            elif "splits" in data:
+                raise ValueError("Each subject split must add up to its package price.")
+        out["splits"] = clean_splits
+    return out
+
+
+def _session_open_to_parents(row, options):
+    """True when parents may see/apply for this session: upcoming, and switched on by the admin."""
+    if row.get("date", "") < pkt_today().isoformat():
+        return False
+    packages = row.get("packages")
+    if not packages:
+        return options["test_applications"]
+    return (packages.get("mode") == "PACKAGES" and options["show_packages"]
+            and packages.get("show_to_parents") is True)
+
+
+def _student_known_subjects(student, plan=None):
+    """The subjects we know this student takes, or None when unknown (all subjects)."""
+    preference = _fee_store_get("test_subject_preferences", {}).get(student.get("id"))
+    if preference:
+        return list(preference)
+    rec = load_student_pricing().get(student.get("id")) or {}
+    if rec.get("subjects"):
+        return list(rec["subjects"])
+    if student.get("subjects_mode") == "SPECIFIC" and student.get("selected_subjects"):
+        return list(student["selected_subjects"])
+    return None
+
+
+def _unfit_subjects(known, choice_groups):
+    """Subjects the student does not take because they picked another one from its choice group
+    (e.g. a Computer student does not take Biology)."""
+    if not known:
+        return set()
+    known = set(known)
+    out = set()
+    for group in choice_groups or []:
+        if known.intersection(group):
+            out |= set(group) - known
+    return out
+
+
+def _subjects_for_student(subjects, known, choice_groups):
+    unfit = _unfit_subjects(known, choice_groups)
+    return [s for s in subjects if s not in unfit]
+
+
+def _public_packages(row, known=None, choice_groups=None):
+    """Packages a parent may pick: only the ones the admin shows, and no bundle for a subject the
+    student does not take (Biology-only is hidden from Computer students and the other way round)."""
+    packages = row.get("packages")
+    if not packages or packages.get("mode") != "PACKAGES":
+        return {}
+    unfit = _unfit_subjects(known, choice_groups)
+    bundles = []
+    for bundle in packages.get("bundles", []):
+        subjects = [s for s in bundle["subjects"] if s not in unfit]
+        if not bundle.get("show", True) or not subjects:
+            continue
+        # A bundle whose only choice-group subject the student does not take (e.g. a Biology bundle
+        # for a Computer student) is hidden; a Science bundle with "Computer, Biology" keeps the one they take.
+        if any(set(bundle["subjects"]) & set(group) and not set(subjects) & set(group) for group in choice_groups or []):
+            continue
+        bundles.append({"id": bundle["id"], "name": bundle["name"], "subjects": subjects, "price": bundle["price"]})
+    return {
+        "tuition_test_price": packages.get("tuition_test_price") if packages.get("show_tuition_test", True) else None,
+        "test_only_price": packages.get("test_only_price") if packages.get("show_test_only", True) else None,
+        "bundles": bundles,
+    }
+
+
+def _package_breakdown(price, subjects, rates, choice_groups, custom=None):
+    """Split a flat package price across its subjects in proportion to the test price list.
+    Subjects from one choice group (Computer / Biology) count as one slot, as a student takes one."""
+    slots, seen = [], set()
+    for subject in subjects:
+        if subject in seen:
+            continue
+        group = next((g for g in choice_groups or [] if subject in g), None)
+        # Label follows the choice group's own order, so it stays the same whatever order subjects are saved in.
+        members = [s for s in group if s in subjects] if group else [subject]
+        seen.update(members)
+        slots.append((" / ".join(members), float(rates.get(members[0]) or 0)))
+    total = sum(rate for _, rate in slots)
+    price = float(price or 0)
+    if custom and {label for label, _ in slots} == set(custom):
+        return {"price": int(price) if price == int(price) else price,
+                "list_total": int(total) if total == int(total) else total, "custom": True,
+                "lines": [{"subject": label, "list_rate": int(rate) if rate == int(rate) else rate,
+                           "share": int(custom[label]) if float(custom[label]) == int(custom[label]) else custom[label]}
+                          for label, rate in slots]}
+    lines, given = [], 0
+    for index, (label, rate) in enumerate(slots):
+        if index == len(slots) - 1:
+            share = round(price - given)
+        else:
+            share = round(price * rate / total) if total else round(price / len(slots))
+        given += share
+        lines.append({"subject": label, "list_rate": int(rate) if rate == int(rate) else rate, "share": int(share)})
+    return {"price": int(price) if price == int(price) else price, "list_total": int(total) if total == int(total) else total,
+            "lines": lines}
+
+
+def _session_package_breakdowns(row):
+    packages = row.get("packages")
+    if not packages or packages.get("mode") != "PACKAGES":
+        return None
+    entry = fee_plan.pick_test_price_list(load_test_prices(), date.fromisoformat(row["date"])) or {}
+    member = (entry.get("member") or {}).get("rates") or {}
+    walkin = (entry.get("walkin") or {}).get("rates") or {}
+    groups = load_fee_plan()["choice_groups"]
+    splits = packages.get("splits") or {}
+    out = {"TUITION_TEST": _package_breakdown(packages["tuition_test_price"], row["subjects"], member, groups, splits.get("TUITION_TEST")),
+           "TEST_ONLY": _package_breakdown(packages["test_only_price"], row["subjects"], walkin, groups, splits.get("TEST_ONLY"))}
+    for bundle in packages.get("bundles", []):
+        out[bundle["id"]] = _package_breakdown(bundle["price"], bundle["subjects"], walkin, groups, splits.get(bundle["id"]))
+    return out
+
+
+def _picked_package_fee(row, package_key, subjects):
+    """Fee when a parent picked only some of a package's subjects: the sum of those subjects'
+    shares of the package split, never more than the full package price. None = full package."""
+    packages = row.get("packages") or {}
+    if not packages.get("allow_pick") or not package_key:
+        return None
+    breakdown = (_session_package_breakdowns(row) or {}).get(package_key)
+    if not breakdown:
+        return None
+    chosen = set(subjects or [])
+    picked = [line for line in breakdown["lines"] if chosen & set(line["subject"].split(" / "))]
+    if len(picked) == len(breakdown["lines"]):
+        return None
+    return min(sum(line["share"] for line in picked), breakdown["price"])
+
+
+def _session_fee_quote(row, audience, subjects, bundle_id=None, package_key=None):
+    """Fee for one student in one session. Flat package prices when the session has them."""
+    packages = row.get("packages")
+    if not packages:
+        return fee_plan.compute_test_fee(load_test_prices(), date.fromisoformat(row["date"]), audience, subjects)
+    picked = _picked_package_fee(row, package_key, subjects)
+    if picked is not None:
+        return {"ok": True, "fee": picked, "raw_total": picked, "cap": None, "lines": [], "list_effective_from": None}
+    if packages["mode"] == "TOPUP" or audience == "member":
+        fee = packages["tuition_test_price"]
+    elif bundle_id:
+        bundle = next((b for b in packages.get("bundles", []) if b["id"] == bundle_id), None)
+        if not bundle:
+            return {"ok": False, "error": "That subject package is no longer offered."}
+        fee = bundle["price"]
+    else:
+        fee = packages["test_only_price"]
+    return {"ok": True, "fee": fee, "raw_total": fee, "cap": None, "lines": [], "list_effective_from": None}
+
+
+def _generate_session_fees(session_row, billing_month, due_date, extra_student_ids, *, include_compulsory=True, application=None):
+    plan = load_fee_plan()
+    prices = load_test_prices()
+    pricing = load_student_pricing()
+    students, err = fetch_all("students", {"is_active": "eq.true", "select": "id,name,class_level,family_id,subjects_mode,selected_subjects"})
+    if err:
+        return None, "Could not load students."
+    families, err = fetch_all("families", {"select": "id,guardian_name,custom_due_day"})
+    if err:
+        return None, "Could not load families."
+    families = {f["id"]: f for f in (families or [])}
+    fees = load_test_fees()
+    existing = {(f.get("session_id"), f.get("student_id")) for f in fees}
+    extras = set(extra_student_ids or [])
+    preferences = _fee_store_get("test_subject_preferences", {})
+    created = []
+    test_date = date.fromisoformat(session_row["date"])
+    for student in students:
+        sid = student["id"]
+        rec = pricing.get(sid) or {}
+        stype = rec.get("type") or "TUITION"
+        in_audience = (
+            student.get("class_level") in session_row["classes"]
+            and ((include_compulsory and session_row.get("compulsory") and stype == "TUITION") or sid in extras)
+        )
+        if not in_audience or (session_row["id"], sid) in existing:
+            continue
+        subjects = (application["subjects"] if application else
+                    _student_subjects_for_tests(student, rec, plan, session_row["subjects"], preferences.get(sid)))
+        audience = ("walkin" if application["kind"] == "TEST_ONLY" else "member") if application else (
+            "walkin" if stype == "TEST_ONLY" else "member")
+        if session_row.get("packages") and not application:
+            subjects = _subjects_for_student(session_row["subjects"], _student_known_subjects(student), plan["choice_groups"])
+        if not subjects:
+            continue
+        if not session_row.get("packages") and any(len(set(subjects).intersection(group)) > 1 for group in plan["choice_groups"]):
+            return None, f"Choose one test subject for {student.get('name', sid)} from each choice group."
+        result = _session_fee_quote(session_row, audience, subjects, (application or {}).get("bundle_id"),
+                                    (application or {}).get("package"))
+        if not result.get("ok"):
+            return None, f"{student.get('name', sid)}: {result['error']}"
+        family = families.get(student.get("family_id")) or {}
+        created.append({
+            "id": uuid.uuid4().hex[:12],
+            "session_id": session_row["id"],
+            "family_id": student.get("family_id"),
+            "family_name": family.get("guardian_name", ""),
+            "student_id": sid,
+            "student_name": student.get("name", ""),
+            "title": (f"{session_row['title']} · {application['package_label']}"
+                      if application and application.get("package_label") else session_row["title"]),
+            "subjects": subjects,
+            "amount": result["fee"],
+            "billing_month": billing_month,
+            "due_date": due_date or _default_due_date(family, billing_month),
+            "status": "PENDING" if result["fee"] else "WAIVED",
+            "audience": audience,
+            "compulsory": bool(session_row.get("compulsory")),
+            "created_at": pkt_now().isoformat(),
+        })
+    if created:
+        _fee_store_set("test_fees", fees + created)
+    return created, None
+
+
+@app.route("/api/fee-plan/test-application/review", methods=["POST"])
+@_lock_test_updates
+def review_test_application():
+    data, error = require_json_object()
+    if error:
+        return error
+    student_id, session_id, action = (data.get(key) for key in ("student_id", "session_id", "action"))
+    if not isinstance(student_id, str) or not isinstance(session_id, str) or action not in ("approve", "decline"):
+        return jsonify({"error": "Select a test application and review action."}), 400
+    key = f"{student_id}:test:{session_id}"
+    requests = _fee_store_get("parent_enrollment_requests", {})
+    application = requests.get(key)
+    if not application or application["kind"] not in ("TEST_WITH_TUITION", "TEST_ONLY"):
+        return jsonify({"error": "Test application not found."}), 404
+    if application.get("status") in ("APPROVED", "DECLINED"):
+        return jsonify({"request": application})
+    if action == "approve":
+        row = next((item for item in load_test_sessions() if item["id"] == session_id), None)
+        student = _fetch_student_with_family(student_id)
+        if (not row or row["date"] < pkt_today().isoformat() or not student or student.get("is_active") is False
+                or student.get("family_id") != application["family_id"]
+                or student.get("class_level") != application["class_level"] or student["class_level"] not in row["classes"]
+                or not set(application["subjects"]).issubset(row["subjects"])):
+            return jsonify({"error": "The test or student enrollment changed. Review the application."}), 409
+        audience = "walkin" if application["kind"] == "TEST_ONLY" else "member"
+        quote = _session_fee_quote(row, audience, application["subjects"], application.get("bundle_id"),
+                                   application.get("package"))
+        if not quote["ok"]:
+            return jsonify({"error": quote["error"]}), 400
+        # Where the fee line shows: the admin may bill it this month (so the parent sees and pays it
+        # before the test) or in the test's month. Default stays the test's month.
+        try:
+            billing_month = (_parse_month_key(data["billing_month"]) if data.get("billing_month")
+                             else row["date"][:7])
+            due_date = _parse_iso_date(data.get("due_date"), "Fee due date", required=False) or row["date"]
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        if billing_month < fee_plan.month_key(pkt_today()) or billing_month > max(row["date"][:7], fee_plan.month_key(pkt_today())):
+            return jsonify({"error": "Bill the test fee this month or in the test's month."}), 400
+        if due_date < pkt_today().isoformat():
+            return jsonify({"error": "The fee due date cannot be in the past."}), 400
+        removal = None
+        if application["kind"] == "TEST_ONLY" and data.get("tuition_share") not in (None, ""):
+            try:
+                share = parse_money(data["tuition_share"])
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
+            family, fam_error, fam_status = _load_monthly_billing_family(application["family_id"])
+            if fam_error:
+                return jsonify({"error": fam_error}), fam_status
+            current_fee = float(family.get("custom_monthly_fee") or 0)
+            if share > current_fee:
+                return jsonify({"error": "The tuition share is more than the family's monthly fee."}), 400
+            removal = {"kind": "SUBJECTS", "removal": True, "status": "APPROVED", "family_id": application["family_id"],
+                       "student_id": student_id, "student_name": application.get("student_name", ""),
+                       "class_level": application["class_level"], "subjects": [], "month": row["date"][:7],
+                       "until": row["date"][:7], "monthly_fee": 0,
+                       "family_monthly_fee": parse_money(current_fee - share),
+                       "approved_at": pkt_now().isoformat()}
+        fees = load_test_fees()
+        prior = next((fee for fee in fees if fee.get("student_id") == student_id and fee.get("session_id") == session_id), None)
+        if prior:
+            matches = (prior.get("audience") == audience and set(prior.get("subjects") or []) == set(application["subjects"])
+                       and prior["amount"] == quote["fee"])
+            if not matches:
+                pending = _pending_combined_payment(application["family_id"])
+                if prior["status"] != "PENDING" or (pending and any(charge["id"] == prior["id"] for charge in pending["charges"])):
+                    return jsonify({"error": "The existing charge was paid or included in a payment. Review it before approving."}), 409
+                prior.update(audience=audience, subjects=application["subjects"], amount=quote["fee"],
+                             status="PENDING" if quote["fee"] else "WAIVED")
+                _fee_store_set("test_fees", fees)
+        else:
+            created, error = _generate_session_fees(row, billing_month, due_date, [student_id],
+                                                    include_compulsory=False, application=application)
+            if error or not created:
+                return jsonify({"error": error or "Could not create a fee for this student."}), 409
+        fee_row = next((fee for fee in load_test_fees()
+                        if fee.get("student_id") == student_id and fee.get("session_id") == session_id), None) or {}
+        application.update(status="APPROVED", test_fee=quote["fee"], reviewed_at=pkt_now().isoformat(),
+                           fee_billing_month=fee_row.get("billing_month", billing_month),
+                           fee_due_date=fee_row.get("due_date", due_date))
+        if removal:
+            application["tuition_share_removed"] = removal["family_monthly_fee"]
+            requests[f"{student_id}:tuition-removal:{session_id}"] = removal
+    else:
+        application.update(status="DECLINED", reviewed_at=pkt_now().isoformat())
+        note = parse_text(data.get("note", ""), "Note", required=False, max_len=200) if isinstance(data.get("note", ""), str) else ""
+        if note:
+            application["decline_note"] = note
+    _fee_store_set("parent_enrollment_requests", requests)
+    _notify_package_review(application)
+    return jsonify({"request": application})
+
+
+def _notify_package_review(application):
+    """Tell the family (bell inbox + phone push) that the academy reviewed their package request."""
+    label = application.get("package_label") or "Test package"
+    who = application.get("student_name") or "your child"
+    if application.get("status") == "APPROVED":
+        month = application.get("fee_billing_month") or ""
+        try:
+            month_name = datetime.strptime(month, "%Y-%m").strftime("%B %Y") if month else ""
+        except ValueError:
+            month_name = ""
+        title = "Test package approved"
+        body = (f"{label} for {who} ({application.get('session_title', 'test')}) is approved. "
+                f"Rs. {int(application.get('test_fee') or 0):,} is added to your fees"
+                + (f" for {month_name}" if month_name else "") + ".")
+    else:
+        title = "Test package request declined"
+        body = f"The academy could not approve {label} for {who}. " + (
+            application.get("decline_note") or "Please contact the office for details.")
+    family_id = application.get("family_id")
+    tag = f"pkg-{application.get('student_id')}-{application.get('session_id')}"
+
+    def _send():
+        try:
+            send_push_to_family(family_id, title, body, url="/parent", tag=tag)
+        except Exception:
+            logging.exception("Could not send package review notification")
+
+    if app.config.get("TESTING"):
+        _send()
+    else:
+        threading.Thread(target=_send, daemon=True).start()
+
+
+@app.route("/api/test-sessions", methods=["GET", "POST"])
+@_lock_test_updates
+def test_sessions_collection():
+    if request.method == "GET":
+        sessions = sorted(load_test_sessions(), key=lambda s: s.get("date", ""))
+        fees = load_test_fees()
+        for row in sessions:
+            row["fee_count"] = sum(1 for f in fees if f.get("session_id") == row["id"])
+            row["package_breakdown"] = _session_package_breakdowns(row)
+        return jsonify(sessions)
+
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    try:
+        title = parse_text(data.get("title"), "Title", required=True, max_len=120)
+        test_date = _parse_iso_date(data.get("date"), "Test date")
+        test_time = parse_text(data.get("time", ""), "Time", required=False, max_len=20)
+        due_date = _parse_iso_date(data.get("due_date"), "Fee due date", required=False)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    if any(not isinstance(data.get(key), list) for key in ("classes", "subjects")):
+        return jsonify({"error": "Classes and subjects must be lists."}), 400
+    valid_classes = set(load_classes())
+    classes = [str(c).strip() for c in (data.get("classes") or []) if str(c).strip() in valid_classes]
+    subjects = list(dict.fromkeys(str(s).strip()[:60] for s in data["subjects"] if str(s).strip()))
+    if not classes or not subjects:
+        return jsonify({"error": "Choose at least one class and one subject."}), 400
+    try:
+        packages = _clean_session_packages(data, set(subjects))
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    billing = str(data.get("billing") or "this").lower()
+    today = pkt_today()
+    billing_month = fee_plan.next_month_key(today) if billing == "next" else fee_plan.month_key(today)
+    row = {
+        "id": uuid.uuid4().hex[:12],
+        "title": title,
+        "date": test_date,
+        "time": test_time,
+        "classes": classes,
+        "subjects": subjects,
+        "compulsory": bool(data.get("compulsory")) or bool(packages and packages["mode"] == "TOPUP"),
+        "created_at": pkt_now().isoformat(),
+    }
+    if packages:
+        row["packages"] = packages
+    sessions = load_test_sessions()
+    sessions.append(row)
+    _fee_store_set("test_sessions", sessions)
+    created_count = 0
+    if data.get("generate_fees", True):
+        extras = data.get("extra_student_ids") if isinstance(data.get("extra_student_ids"), list) else []
+        if packages and packages["mode"] == "TOPUP":
+            data["generate_fees"] = True
+        created, gen_err = _generate_session_fees(row, billing_month, due_date, extras)
+        if gen_err:
+            return jsonify({"session": row, "warning": gen_err}), 201
+        created_count = len(created)
+    return jsonify({"session": row, "fees_created": created_count, "billing_month": billing_month}), 201
+
+
+@app.route("/api/test-sessions/<session_id>/fees", methods=["POST"])
+@_lock_test_updates
+def test_session_add_fees(session_id):
+    """Add fees for specific students (e.g. test-only students) to an existing session."""
+    row = next((s for s in load_test_sessions() if s.get("id") == session_id), None)
+    if not row:
+        return jsonify({"error": "Test session not found."}), 404
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    ids = data.get("student_ids")
+    if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
+        return jsonify({"error": "Student IDs must be a list of strings."}), 400
+    if not ids:
+        return jsonify({"error": "Choose at least one student."}), 400
+    try:
+        due_date = _parse_iso_date(data.get("due_date"), "Fee due date", required=False)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    today = pkt_today()
+    billing_month = fee_plan.next_month_key(today) if str(data.get("billing") or "this").lower() == "next" else fee_plan.month_key(today)
+    # Enrolled students are charged even if the session is optional.
+    created, err = _generate_session_fees(row, billing_month, due_date, ids, include_compulsory=False)
+    if err:
+        return jsonify({"error": err}), 502
+    return jsonify({"fees_created": len(created), "billing_month": billing_month})
+
+
+@app.route("/api/test-sessions/<session_id>/packages", methods=["PUT"])
+@_lock_test_updates
+def test_session_packages(session_id):
+    """Edit a session's packages (prices, names, subjects, show/hide).
+
+    Only the offer changes: test fees already added and requests already approved keep their amounts."""
+    sessions = load_test_sessions()
+    row = next((s for s in sessions if s.get("id") == session_id), None)
+    if not row:
+        return jsonify({"error": "Test session not found."}), 404
+    if (row.get("packages") or {}).get("mode") != "PACKAGES":
+        return jsonify({"error": "This session has no parent packages to edit."}), 400
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    current = row["packages"]
+    merged = {"package_mode": "PACKAGES",
+              "price_tuition_test": data.get("price_tuition_test", current["tuition_test_price"]),
+              "price_test_only": data.get("price_test_only", current["test_only_price"])}
+    merged.update({key: data[key] for key in ("show_to_parents", "show_tuition_test", "show_test_only", "bundles",
+                                              "allow_pick", "splits") if key in data})
+    try:
+        row["packages"] = _clean_session_packages(merged, set(row["subjects"]), previous=current)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    _fee_store_set("test_sessions", sessions)
+    return jsonify({"session": {**row, "package_breakdown": _session_package_breakdowns(row)}})
+
+
+@app.route("/api/test-sessions/<session_id>", methods=["DELETE"])
+@_lock_test_updates
+def test_session_item(session_id):
+    included_ids = {charge["id"] for payment in _combined_payments().values() if payment["status"] == "PENDING"
+                    for charge in payment["charges"]}
+    if any(row["id"] in included_ids for row in load_test_fees() if row.get("session_id") == session_id):
+        return jsonify({"error": "Review the combined payment before deleting this session."}), 409
+    sessions = [s for s in load_test_sessions() if s.get("id") != session_id]
+    _fee_store_set("test_sessions", sessions)
+    # Unpaid fees of a deleted session are removed; paid ones are kept for the records.
+    fees = [f for f in load_test_fees() if not (f.get("session_id") == session_id and f.get("status") == "PENDING")]
+    _fee_store_set("test_fees", fees)
+    return jsonify({"success": True})
+
+
+# ----- test fees -----
+
+@app.route("/api/test-fees", methods=["GET", "POST"])
+@_lock_test_updates
+def test_fees_collection():
+    if request.method == "GET":
+        month = (request.args.get("month") or "").strip()
+        rows = load_test_fees()
+        if month:
+            try:
+                _parse_month_key(month, "Month")
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
+            rows = [f for f in rows if f.get("billing_month") == month]
+        rows = sorted(rows, key=lambda f: (f.get("due_date") or "", f.get("family_name") or ""))
+        return jsonify(rows)
+
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    try:
+        title = parse_text(data.get("title"), "Title", required=True, max_len=120)
+        amount = parse_money(data.get("amount"), allow_zero=False)
+        billing_month = _parse_month_key(data.get("billing_month"))
+        due_date = _parse_iso_date(data.get("due_date"), "Due date")
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    student = _fetch_student_with_family(str(data.get("student_id") or ""))
+    if not student:
+        return jsonify({"error": "Student not found."}), 404
+    fam_resp = _sb_get(
+        f"{SUPABASE_URL}/rest/v1/families",
+        headers=get_headers(),
+        params={"id": f"eq.{student['family_id']}", "select": "id,guardian_name"},
+    )
+    family = fam_resp.json()[0] if fam_resp.ok and fam_resp.json() else {}
+    row = {
+        "id": uuid.uuid4().hex[:12],
+        "session_id": str(data.get("session_id") or "") or None,
+        "family_id": student["family_id"],
+        "family_name": family.get("guardian_name", ""),
+        "student_id": student["id"],
+        "student_name": student.get("name", ""),
+        "title": title,
+        "subjects": [str(s)[:60] for s in (data.get("subjects") or [])][:20],
+        "amount": amount,
+        "billing_month": billing_month,
+        "due_date": due_date,
+        "status": "PENDING",
+        "audience": "manual",
+        "compulsory": False,
+        "created_at": pkt_now().isoformat(),
+    }
+    _fee_store_set("test_fees", load_test_fees() + [row])
+    # Tell the family when the fee is visible to them now (this month or earlier); a fee billed in a
+    # later month stays hidden from parents until that month, so no alert is sent for it yet.
+    if billing_month <= fee_plan.month_key(pkt_today()) and data.get("notify", True) is not False:
+        try:
+            nice_due = date.fromisoformat(due_date).strftime("%d %b")
+        except ValueError:
+            nice_due = due_date
+        _notify_family_async(student["family_id"], "New fee added",
+                             f"{title} for {student.get('name', 'your child')}: Rs. {int(amount):,}, due {nice_due}. "
+                             "Your tuition fee is not changed.", tag=f"fee-{row['id']}")
+    return jsonify(row), 201
+
+
+def _notify_family_async(family_id, title, body, tag):
+    def _send():
+        try:
+            send_push_to_family(family_id, title, body, url="/parent", tag=tag)
+        except Exception:
+            logging.exception("Could not send fee notification")
+    if app.config.get("TESTING"):
+        _send()
+    else:
+        threading.Thread(target=_send, daemon=True).start()
+
+
+@app.route("/api/test-fees/<fee_id>", methods=["PATCH", "DELETE"])
+@_lock_test_updates
+def test_fee_item(fee_id):
+    fees = load_test_fees()
+    target = next((f for f in fees if f.get("id") == fee_id), None)
+    if not target:
+        return jsonify({"error": "Test fee not found."}), 404
+    pending = _pending_combined_payment(target["family_id"])
+    if pending and any(charge["id"] == fee_id for charge in pending["charges"]):
+        return jsonify({"error": "Review the combined payment before editing this charge."}), 409
+    if request.method == "DELETE":
+        if target.get("status") == "PAID":
+            return jsonify({"error": "A paid test fee cannot be deleted. Mark it unpaid first."}), 409
+        _fee_store_set("test_fees", [f for f in fees if f.get("id") != fee_id])
+        return jsonify({"success": True})
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    try:
+        if "amount" in data:
+            target["amount"] = parse_money(data["amount"], allow_zero=False)
+        if "due_date" in data:
+            target["due_date"] = _parse_iso_date(data["due_date"], "Due date")
+        if "billing_month" in data:
+            target["billing_month"] = _parse_month_key(data["billing_month"])
+        if "title" in data:
+            target["title"] = parse_text(data["title"], "Title", required=True, max_len=120)
+        if "status" in data:
+            status = str(data["status"]).upper()
+            if status not in fee_plan.TEST_FEE_STATUSES:
+                return jsonify({"error": "Status must be PENDING, PAID or WAIVED."}), 400
+            target["status"] = status
+            if status == "PAID":
+                target["paid_at"] = pkt_now().isoformat()
+                method = str(data.get("payment_method") or "CASH").upper()
+                target["payment_method"] = method[:20]
+            else:
+                target.pop("paid_at", None)
+                target.pop("payment_method", None)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    _fee_store_set("test_fees", fees)
+    return jsonify(target)
+
+
+def _combined_payments():
+    return _fee_store_get("combined_online_payments", {})
+
+
+def _pending_combined_payment(family_id):
+    return next((row for row in _combined_payments().values()
+                 if row["family_id"] == family_id and row["status"] == "PENDING"), None)
+
+
+def _combined_payment_quote(summary, test_fees, test_only=False, surcharge=0):
+    charges = [{"id": row["id"], "title": row["title"], "amount": parse_money(row["amount"])}
+               for row in test_fees if row["status"] == "PENDING"]
+    if not charges:
+        return None
+    tuition = 0 if test_only else parse_money(summary["balance_due"])
+    tests = sum(row["amount"] for row in charges)
+    extra = parse_money(surcharge or 0)
+    return {"tuition": tuition, "test_fees": tests, "online_surcharge": extra,
+            "total": tuition + tests + extra, "charges": charges}
+
+
+@app.route("/api/parent/submit-combined-payment", methods=["POST"])
+@_lock_test_updates
+def parent_submit_combined_payment():
+    data, error = require_json_object()
+    if error:
+        return error
+    family_id, error = _require_parent_family_id(data.get("family_id"))
+    if error:
+        return error
+    if not family_id:
+        return jsonify({"error": "Parent login required."}), 401
+    reference = data.get("transaction_ref")
+    if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 120:
+        return jsonify({"error": "Enter a valid transaction reference."}), 400
+    reference = reference.strip()
+    payments = _combined_payments()
+    existing = next((row for row in payments.values()
+                     if row["transaction_ref"].casefold() == reference.casefold()), None)
+    if existing:
+        if existing["family_id"] == family_id and existing["status"] != "REJECTED":
+            return jsonify({"success": True}), 200
+        return jsonify({"error": "This transaction reference has already been used."}), 409
+    if _pending_combined_payment(family_id):
+        return jsonify({"error": "A payment is already awaiting verification."}), 409
+
+    month = pkt_today().strftime("%B %Y")
+    summary, invoice, error, status = _family_fee_summary_for_month(family_id, month)
+    if error:
+        return jsonify({"error": error}), status
+    settings, ok = get_cached_academy_settings(get_headers())
+    quote = _combined_payment_quote(summary, _parent_test_fees(family_id),
+                                    surcharge=(settings or {}).get("online_extra_fee", 100) if ok else 100)
+    if not quote or quote["total"] != data.get("expected_total"):
+        return jsonify({"error": "The balance changed. Refresh the portal to check the new total."}), 409
+    if quote["tuition"] and (summary["status"] == "VERIFICATION_PENDING" or
+                             (summary["billing_mode"] == "STUDENT" and summary["status"] == "PARTIALLY_PAID")):
+        return jsonify({"error": "Ask the academy to resolve the existing tuition payment first."}), 409
+
+    methods = load_payment_methods(settings) if ok else []
+    method = next((item for item in methods if item.get("id") == data.get("payment_method_id")
+                   and item.get("code") in ("JAZZCASH", "EASYPAISA") and item.get("enabled")
+                   and item.get("account_number") and not (
+                       item["account_number"] == "03001234567" and not (settings or {}).get("jazzcash_number"))), None)
+    if not method:
+        return jsonify({"error": "This online payment method is unavailable."}), 409
+    payment_id = uuid.uuid4().hex
+    payments[payment_id] = {**quote, "id": payment_id, "family_id": family_id, "month": month,
+                            "transaction_ref": reference, "payment_method": method["code"],
+                            "status": "PENDING", "created_at": pkt_now().isoformat()}
+    _fee_store_set("combined_online_payments", payments)
+    return jsonify({"success": True}), 201
+
+
+@app.route("/api/fees/combined-payments", methods=["GET"])
+def combined_payments_collection():
+    payments = sorted(_combined_payments().values(), key=lambda row: row["created_at"], reverse=True)
+    pending = [row for row in payments if row["status"] == "PENDING"]
+    approved = [row for row in payments if row["status"] == "APPROVED"][:10]
+    if not pending and not approved:
+        return jsonify([])
+    families, error = fetch_all("families", {"select": "id,guardian_name"})
+    if error:
+        return jsonify({"error": "Could not load family names."}), 502
+    names = {row["id"]: row.get("guardian_name", "") for row in families}
+    return jsonify([{**row, "family_name": names.get(row["family_id"], "")}
+                    for row in pending + approved])
+
+
+@app.route("/api/fees/combined-payments/<payment_id>", methods=["POST"])
+@_lock_test_updates
+def combined_payment_review(payment_id):
+    data, error = require_json_object()
+    if error:
+        return error
+    action = data.get("action")
+    if action not in ("approve", "reject"):
+        return jsonify({"error": "Choose approve or reject."}), 400
+    payments = _combined_payments()
+    payment = payments.get(payment_id)
+    if not payment:
+        return jsonify({"error": "Payment not found."}), 404
+    if payment["status"] == "APPROVED" and action == "approve":
+        return jsonify({"success": True})
+    if payment["status"] != "PENDING":
+        return jsonify({"error": "Payment has already been reviewed."}), 409
+
+    fees = load_test_fees()
+    fee_by_id = {row["id"]: row for row in fees}
+    included = [fee_by_id.get(charge["id"]) for charge in payment["charges"]]
+    if any(row is None or row["family_id"] != payment["family_id"]
+           or parse_money(row["amount"]) != charge["amount"]
+           or (row["status"] != "PENDING" and row.get("combined_payment_id") != payment_id)
+           for row, charge in zip(included, payment["charges"])):
+        return jsonify({"error": "A test charge changed. Check the payment and contact the family."}), 409
+
+    if payment["tuition"]:
+        family_id, month = payment["family_id"], payment["month"]
+        with _fee_invoice_save_lock:
+            summary, invoice, error, status = _family_fee_summary_for_month(family_id, month)
+            if error:
+                return jsonify({"error": error}), status
+            same_payment = (invoice and invoice.get("status") == "PAID"
+                            and invoice.get("transaction_ref") == payment["transaction_ref"]
+                            and parse_money(invoice.get("base_fee") or 0) == payment["tuition"])
+            if same_payment and action == "reject":
+                return jsonify({"error": "Tuition was already recorded. Finish approving this payment."}), 409
+            if action == "approve" and not same_payment:
+                if (parse_money(summary["balance_due"]) != payment["tuition"]
+                        or summary["status"] == "VERIFICATION_PENDING"
+                        or (summary["billing_mode"] == "STUDENT" and summary["status"] == "PARTIALLY_PAID")):
+                    return jsonify({"error": "The tuition balance changed. Check the payment before approving."}), 409
+                _, error, status = save_fee_invoice(family_id, month, None, {
+                    "base_fee": payment["tuition"], "online_surcharge": payment.get("online_surcharge", 0), "status": "PAID",
+                    "payment_method": payment["payment_method"], "transaction_ref": payment["transaction_ref"],
+                    "paid_at": pkt_now().isoformat(), "due_date": pkt_today().isoformat(),
+                }, combined_payment_id=payment_id)
+                if error:
+                    return jsonify({"error": error}), status
+    if action == "approve":
+        for row in included:
+            row.update(status="PAID", paid_at=pkt_now().isoformat(),
+                       payment_method=payment["payment_method"], combined_payment_id=payment_id)
+        _fee_store_set("test_fees", fees)
+    elif any(row.get("combined_payment_id") == payment_id for row in included):
+        return jsonify({"error": "Test fees were already recorded. Finish approving this payment."}), 409
+    payment["status"] = "APPROVED" if action == "approve" else "REJECTED"
+    _fee_store_set("combined_online_payments", payments)
+    return jsonify({"success": True})
+
+
+@app.route("/api/test-fees/reminder-preview")
+def test_fee_reminder_preview():
+    today = pkt_today().isoformat()
+    pending = [fee for fee in load_test_fees()
+               if fee.get("status") == "PENDING" and
+               (fee.get("due_date") or "9999-12-31") <= today and
+               (fee.get("billing_month") or "9999-12") <= today[:7]]
+    return jsonify(sorted(pending, key=lambda fee: fee["due_date"]))
+
+
+def _parent_test_schedule(family, pricing):
+    today = pkt_today().isoformat()
+    registrations = {fee.get("session_id") for fee in load_test_fees()
+                     if fee.get("family_id") == family["id"]}
+    tuition_classes = {student.get("class_level") for student in family["students"]
+                       if pricing.get(student["id"], {}).get("type") != "TEST_ONLY"}
+    return [{key: row.get(key) for key in ("id", "title", "date", "time", "subjects")}
+            for row in sorted(load_test_sessions(), key=lambda row: row.get("date", ""))
+            if row.get("date", "") >= today and (row["id"] in registrations or
+                (row.get("compulsory") and tuition_classes.intersection(row.get("classes", []))))]
+
+
+def _parent_test_fees(family_id):
+    """Test fee lines visible to a parent (never exposes the internal compulsory flag)."""
+    current = fee_plan.month_key(pkt_today())
+    visible = []
+    for fee in load_test_fees():
+        if fee.get("family_id") != family_id or fee.get("status") == "WAIVED":
+            continue
+        if str(fee.get("billing_month") or "") > current:
+            continue
+        visible.append({
+            "id": fee.get("id"),
+            "session_id": fee.get("session_id"),
+            "billing_month": fee.get("billing_month"),
+            "title": fee.get("title"),
+            "student_name": fee.get("student_name"),
+            "subjects": fee.get("subjects") or [],
+            "amount": fee.get("amount"),
+            "due_date": fee.get("due_date"),
+            "status": fee.get("status"),
+        })
+    return sorted(visible, key=lambda f: f.get("due_date") or "")
 
 
 if __name__ == "__main__":

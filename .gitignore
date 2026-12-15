@@ -11,3 +11,5 @@ teacher_reminder_log.json
 __pycache__/
 *.py[cod]
 .vscode/
+
+fee_plan_store.json

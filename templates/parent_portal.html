@@ -25,6 +25,9 @@
     #parent-signout-dialog button:disabled { opacity: 0.55; cursor: wait; }
     body { background-color: #0f172a; font-family: system-ui, -apple-system, sans-serif; }
     .mobile-frame { max-width: 480px; min-height: 100vh; margin: 0 auto; background-color: #f8fafc; }
+    /* Package choices: selected card uses the PEMS theme ink and lavender (pems-theme.css variables) */
+    .pkg-choice:has(input:checked) { border-color: var(--pems-ink) !important; background-color: var(--pems-lavender-soft) !important; }
+    .pkg-choice input[type="radio"] { accent-color: var(--pems-ink); }
     .child-tab.active { background-color: #2563eb; color: #ffffff; font-weight: 700; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2); }
   </style>
 </head>
@@ -151,6 +154,100 @@
 
       <div class="flex-1 p-5 space-y-5 overflow-y-auto pb-10">
 
+        <!-- Home | Packages switch: shown only while the academy has a test package open for this family -->
+        <div id="parent-view-switch" class="hidden flex gap-2" role="tablist">
+          <button type="button" id="parent-tab-home" role="tab" aria-selected="true" onclick="showParentView('home')" class="child-tab active flex-1 px-3.5 py-2 rounded-xl text-sm font-semibold transition">Home</button>
+          <button type="button" id="parent-tab-packages" role="tab" aria-selected="false" onclick="showParentView('packages')" class="child-tab flex-1 px-3.5 py-2 rounded-xl text-sm font-semibold transition bg-slate-100 text-slate-700">Packages</button>
+        </div>
+        <section id="parent-packages-view" class="hidden space-y-4" aria-live="polite"></section>
+        <div id="parent-home-view" class="space-y-5">
+
+        <!-- 1. FEE STATUS & PAYMENT CARD -->
+        <div id="parent-tuition-card" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
+          <div class="flex justify-between items-start mb-3">
+            <div>
+              <span class="text-[10px] font-bold text-slate-400 uppercase" data-key="fee_title">Mahana Tuition Fees</span>
+              <h3 class="text-xl font-black text-slate-900" id="fee-card-month">November 2026</h3>
+            </div>
+            <span id="fee-status-badge" class="px-3 py-1 rounded-full text-xs font-extrabold uppercase">
+              Pending
+            </span>
+          </div>
+
+          <div id="parent-fee-statement" class="mb-3"></div>
+          <p id="parent-billing-warning" class="hidden mb-3 text-xs text-amber-800" role="status">
+            <span id="parent-billing-warning-copy"></span>
+            <button type="button" class="font-bold underline" onclick="refreshParentSession(true)">Retry / Dobara try karein</button>
+          </p>
+
+          <p id="parent-fee-due" class="text-xs font-bold text-slate-700 mb-2 flex items-center">
+            <i class="fa-regular fa-calendar-check text-blue-600 mr-1.5"></i>
+            <span data-key="due_label">Aakhri Tareekh:</span>
+            <span id="fee-due-day" class="ml-1 text-blue-700 font-extrabold">10th of every month</span>
+          </p>
+          <p id="fee-balance-notice" class="hidden text-xs font-semibold text-indigo-700 mb-2"></p>
+
+          <p id="combined-payment-pending" class="hidden mb-3 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900" role="status">
+            Payment proof received. The academy is checking your transfer.
+          </p>
+          <!-- Online Payment Instructions & Submit TID -->
+          <div id="parent-online-payment" class="hidden border-t border-slate-100 pt-3 mt-3">
+            <button onclick="togglePaymentDrawer()" class="w-full text-left flex justify-between items-center text-xs font-bold text-blue-600 hover:text-blue-700">
+              <span><i class="fa-solid fa-wallet mr-1"></i> <span data-key="pay_online_btn">Pay Online (JazzCash)</span></span>
+              <i id="payment-drawer-icon" class="fa-solid fa-chevron-down text-xs transition"></i>
+            </button>
+
+            <div id="payment-drawer" class="hidden mt-3 pt-3 border-t border-slate-100 space-y-3">
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                <div class="flex justify-between gap-2">
+                  <span id="online-payment-label">Amount to pay online</span>
+                  <strong id="fee-online-amount"></strong>
+                </div>
+                <p class="mt-1 text-xs text-slate-600" id="fee-surcharge-notice">Includes a <span id="fee-surcharge-tag"></span> online fee.</p>
+                <p id="parent-online-breakdown" class="hidden mt-1 text-xs text-slate-600"></p>
+              </div>
+
+              <!-- Account numbers (JazzCash only for now) -->
+              <div class="grid grid-cols-1 gap-2 text-xs">
+                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-bold text-amber-900" id="disp-pay-method-label">Online transfer</p>
+                    <p class="text-xs text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num"></p>
+                    <p class="text-[10px] text-amber-600 truncate" id="disp-jazzcash-title">PEMS ACADEMY</p>
+                  </div>
+                  <button onclick="copyText('disp-jazzcash-num')" class="text-[11px] font-bold text-amber-800 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-lg flex items-center space-x-1 shrink-0">
+                    <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
+                  </button>
+                </div>
+
+                <div class="hidden bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                  <p class="font-bold text-emerald-900">EasyPaisa</p>
+                  <p class="text-[11px] text-emerald-800 font-extrabold tracking-tight" id="disp-easypaisa-num"></p>
+                  <p class="text-[10px] text-emerald-600 truncate" id="disp-easypaisa-title">PEMS ACADEMY</p>
+                  <button onclick="copyText('disp-easypaisa-num')" class="mt-1.5 text-[10px] font-bold text-emerald-800 bg-emerald-200/60 px-2 py-0.5 rounded flex items-center space-x-1">
+                    <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Submit Payment Proof -->
+              <form onsubmit="submitParentPayment(event)" class="space-y-2 pt-1">
+                <label class="block text-[11px] font-bold text-slate-700" data-key="tid_label">Payment Transaction ID (TID) yahan likhein:</label>
+                <div class="flex space-x-2">
+                  <select id="parent-pay-method" onchange="onParentPayMethodChange()" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none">
+                    <option value="JAZZCASH">JazzCash</option>
+                  </select>
+                  <input type="text" id="parent-tx-ref" required placeholder="e.g. 1234567890" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                </div>
+                <button type="submit" id="btn-submit-tid" class="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition" data-key="btn_submit_tid">
+                  Payment Verification Jama Karein
+                </button>
+                <p id="payment-submit-status" class="hidden text-[11px] font-semibold rounded-lg px-2.5 py-2"></p>
+              </form>
+            </div>
+          </div>
+        </div>
+
         <!-- IN-APP BROWSER WARNING (WhatsApp / Facebook / Instagram) -->
         <div id="inapp-browser-banner" class="hidden bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 shadow-sm space-y-2.5">
           <div class="flex items-start gap-2.5">
@@ -224,100 +321,13 @@
 
         <p id="parent-notification-feedback" class="hidden text-xs font-semibold text-indigo-800" role="status"></p>
 
-        <!-- 1. FEE STATUS & PAYMENT CARD -->
-        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
-          <div class="flex justify-between items-start mb-3">
-            <div>
-              <span class="text-[10px] font-bold text-slate-400 uppercase" data-key="fee_title">Mahana Tuition Fees</span>
-              <h3 class="text-xl font-black text-slate-900" id="fee-card-month">November 2026</h3>
-            </div>
-            <span id="fee-status-badge" class="px-3 py-1 rounded-full text-xs font-extrabold uppercase">
-              Pending
-            </span>
-          </div>
-
-          <p id="parent-billing-warning" class="hidden mb-3 text-xs text-amber-800" role="status">
-            <span id="parent-billing-warning-copy"></span>
-            <button type="button" class="font-bold underline" onclick="refreshParentSession(true)">Retry / Dobara try karein</button>
-          </p>
-          <div id="parent-fee-amounts" class="bg-slate-50 rounded-xl p-3 border border-slate-100 mb-4 space-y-2">
-            <div class="flex justify-between items-center text-xs">
-              <span class="text-slate-600 font-medium">
-                <i class="fa-solid fa-money-bill-wave text-emerald-600 mr-1.5"></i> 
-                <span data-key="cash_fee_label">Cash in Hand (Desk par jama karein):</span>
-              </span>
-              <span class="font-extrabold text-slate-900 text-sm" id="fee-cash-amount">Rs. 0</span>
-            </div>
-            <div id="parent-online-fee-row" class="flex justify-between items-center text-xs pt-1 border-t border-slate-200">
-              <span class="text-indigo-900 font-semibold">
-                <i class="fa-solid fa-mobile-screen text-indigo-600 mr-1.5"></i> 
-                <span data-key="online_fee_label">JazzCash:</span>
-              </span>
-              <span class="font-black text-indigo-700 text-sm" id="fee-online-amount">Rs. 0</span>
-            </div>
-            <p class="text-[11px] text-slate-600 italic text-right" id="fee-surcharge-notice">
-              (Online fees mein +Rs. <span id="fee-surcharge-tag">200</span> charges shamil hain)
-            </p>
-          </div>
-
-          <p id="parent-fee-due" class="text-xs font-bold text-slate-700 mb-2 flex items-center">
-            <i class="fa-regular fa-calendar-check text-blue-600 mr-1.5"></i>
-            <span data-key="due_label">Aakhri Tareekh:</span>
-            <span id="fee-due-day" class="ml-1 text-blue-700 font-extrabold">10th of every month</span>
-          </p>
-          <p id="fee-balance-notice" class="hidden text-xs font-semibold text-indigo-700 mb-2"></p>
-
-          <!-- Online Payment Instructions & Submit TID -->
-          <div id="parent-online-payment" class="hidden border-t border-slate-100 pt-3 mt-3">
-            <button onclick="togglePaymentDrawer()" class="w-full text-left flex justify-between items-center text-xs font-bold text-blue-600 hover:text-blue-700">
-              <span><i class="fa-solid fa-wallet mr-1"></i> <span data-key="pay_online_btn">Pay Online (JazzCash)</span></span>
-              <i id="payment-drawer-icon" class="fa-solid fa-chevron-down text-xs transition"></i>
-            </button>
-
-            <div id="payment-drawer" class="hidden mt-3 pt-3 border-t border-slate-100 space-y-3">
-              <!-- Account numbers (JazzCash only for now) -->
-              <div class="grid grid-cols-1 gap-2 text-xs">
-                <div class="bg-amber-50 p-3 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="font-bold text-amber-900" id="disp-pay-method-label">Online transfer</p>
-                    <p class="text-xs text-amber-800 font-extrabold tracking-tight" id="disp-jazzcash-num"></p>
-                    <p class="text-[10px] text-amber-600 truncate" id="disp-jazzcash-title">PEMS ACADEMY</p>
-                  </div>
-                  <button onclick="copyText('disp-jazzcash-num')" class="text-[11px] font-bold text-amber-800 bg-amber-200/70 hover:bg-amber-200 px-3 py-1.5 rounded-lg flex items-center space-x-1 shrink-0">
-                    <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
-                  </button>
-                </div>
-
-                <div class="hidden bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
-                  <p class="font-bold text-emerald-900">EasyPaisa</p>
-                  <p class="text-[11px] text-emerald-800 font-extrabold tracking-tight" id="disp-easypaisa-num"></p>
-                  <p class="text-[10px] text-emerald-600 truncate" id="disp-easypaisa-title">PEMS ACADEMY</p>
-                  <button onclick="copyText('disp-easypaisa-num')" class="mt-1.5 text-[10px] font-bold text-emerald-800 bg-emerald-200/60 px-2 py-0.5 rounded flex items-center space-x-1">
-                    <i class="fa-regular fa-copy"></i> <span data-key="copy_btn">Copy</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Submit Payment Proof -->
-              <form onsubmit="submitParentPayment(event)" class="space-y-2 pt-1">
-                <label class="block text-[11px] font-bold text-slate-700" data-key="tid_label">Payment Transaction ID (TID) yahan likhein:</label>
-                <div class="flex space-x-2">
-                  <select id="parent-pay-method" onchange="onParentPayMethodChange()" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none">
-                    <option value="JAZZCASH">JazzCash</option>
-                  </select>
-                  <input type="text" id="parent-tx-ref" required placeholder="e.g. 1234567890" class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
-                </div>
-                <button type="submit" id="btn-submit-tid" class="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition" data-key="btn_submit_tid">
-                  Payment Verification Jama Karein
-                </button>
-                <p id="payment-submit-status" class="hidden text-[11px] font-semibold rounded-lg px-2.5 py-2"></p>
-              </form>
-            </div>
-          </div>
-        </div>
+        <!-- Shows only after this phone is verified as saved for alerts on the server -->
+        <p id="push-status-on" class="hidden text-[11px] font-bold text-emerald-700 items-center gap-1.5" role="status">
+          <i class="fa-solid fa-circle-check"></i> <span id="push-status-on-text">Notifications are on for this phone</span>
+        </p>
 
         <!-- 2. SIBLING SWITCHER & ACADEMIC CARD -->
-        <div>
+        <div id="parent-academic-card">
           <div class="flex justify-between items-center mb-2.5">
             <h3 class="text-xs font-extrabold uppercase text-slate-400 tracking-wider" data-key="children_heading">Students</h3>
             <span class="text-xs text-slate-500 font-semibold" id="siblings-count-label">2 Siblings</span>
@@ -344,6 +354,8 @@
                 <p class="text-[10px] text-slate-400 font-bold mt-1" id="child-card-hall">Hall 1</p>
               </div>
             </div>
+
+            <section id="parent-next-month-subjects" class="hidden mb-3 rounded-xl border border-indigo-100 p-3 text-sm"></section>
 
             <!-- Attendance Calendar -->
             <div>
@@ -389,8 +401,17 @@
           </div>
         </div>
 
+        </div><!-- /parent-home-view -->
       </div>
     </section>
+
+    <dialog id="parent-enrollment-dialog" aria-labelledby="parent-enrollment-title" class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white p-0 shadow-xl backdrop:bg-slate-900/50">
+      <div class="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+        <h4 id="parent-enrollment-title" class="text-sm font-bold"></h4>
+        <button type="button" class="rounded-lg px-2 py-1 text-sm font-semibold" onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <div id="parent-enrollment-form" class="min-w-0"></div>
+    </dialog>
 
     <!-- ==================== VIEW 3: KID MODE (STUDENT VIEW) ==================== -->
     <section id="view-kid-mode" class="flex-1 flex flex-col hidden bg-slate-50">
@@ -496,6 +517,7 @@
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
+      <p id="notif-modal-push-status" class="hidden px-4 py-2 text-[11px] font-bold border-b" role="status"></p>
       <div id="parent-notifications-list" class="p-4 overflow-y-auto space-y-2.5 flex-1">
         <p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>
       </div>
@@ -525,6 +547,8 @@
     let swReadyWarmPromise = null;
     let enablingParentPush = false;
     let checkingPushBannerPromise = null;
+    let lastParentPushPermission = ("Notification" in window) ? Notification.permission : "unsupported";
+    let parentPushState = null;
     let installedFromThisPage = false;
     let currentFamilyData = null;
     let parentPaymentRequestId = "";
@@ -751,6 +775,7 @@
       // If already logged in, refresh display badges
       if (currentFamilyData) {
         updateFeeBadgeText();
+        if (parentPushState) renderParentPushStatus(parentPushState);
       }
     }
 
@@ -767,6 +792,7 @@
       currentFamilyData = null;
       parentSessionVerified = false;
       setParentNotificationFeedback();
+      renderParentPushStatus(null);
       parentBillingAvailable = false;
       parentInboxLoadedAt = 0;
       parentInboxFamily = null;
@@ -899,7 +925,6 @@
         setParentRefreshWarning(true);
         parentBillingAvailable = false;
         document.getElementById("parent-online-payment")?.classList.add("hidden");
-        document.getElementById("parent-online-fee-row")?.classList.add("hidden");
         document.getElementById("fee-surcharge-notice")?.classList.add("hidden");
         return;
       }
@@ -1127,6 +1152,11 @@
         updateOnlineBanner();
       });
       document.addEventListener("visibilitychange", () => {
+        // Parent may have allowed or blocked alerts in phone settings while away.
+        if (!document.hidden && parentSessionVerified && currentFamilyData && "Notification" in window &&
+            Notification.permission !== lastParentPushPermission) {
+          checkPushNotificationBanner();
+        }
         if (!document.hidden && parentSessionVerified && navigator.onLine &&
             Date.now() - lastParentWakeCheck > 120000) {
           lastParentWakeCheck = Date.now();
@@ -1136,6 +1166,10 @@
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.addEventListener("message", (event) => {
+          if (event.data && event.data.type === "PUSH_RECEIVED") {
+            refreshParentInboxAfterPush();
+            return;
+          }
           if (event.data && event.data.type === "PUSH_NOTIFICATION_CLICK") {
             if (currentFamilyData || localStorage.getItem(PARENT_LOGGED_IN_KEY) === "1") {
               pendingInboxFromPush = true;
@@ -1323,6 +1357,40 @@
       return env;
     }
 
+    // Show parents, in plain words, whether THIS phone is really saved for phone alerts.
+    // "on" is only set after the server confirms this exact device endpoint.
+    function renderParentPushStatus(state) {
+      parentPushState = state;
+      const chip = document.getElementById("push-status-on");
+      const chipText = document.getElementById("push-status-on-text");
+      if (chip) {
+        chip.classList.toggle("hidden", state !== "on");
+        chip.classList.toggle("flex", state === "on");
+        if (chipText) chipText.textContent = parentText(
+          "Notifications are on for this phone",
+          "Is phone par notifications on hain"
+        );
+      }
+      const modalLine = document.getElementById("notif-modal-push-status");
+      if (!modalLine) return;
+      const copy = {
+        on: ["bg-emerald-50 text-emerald-800 border-emerald-200",
+          parentText("This phone gets PEMS alerts in the notification bar, even when the app is closed.",
+            "Yeh phone PEMS alerts notification bar mein paata hai, app band ho tab bhi.")],
+        off: ["bg-amber-50 text-amber-900 border-amber-200",
+          parentText("Phone alerts are off on this phone. Tap \u201cTurn on\u201d on the home screen to get them.",
+            "Is phone par alerts off hain. Home screen par \u201cOn karein\u201d dabain.")],
+        blocked: ["bg-rose-50 text-rose-800 border-rose-200",
+          parentText("Phone alerts are blocked for PEMS. You will still see everything here in the app.",
+            "PEMS ke phone alerts block hain. App ke andar yahan sab nazar aata rahega.")],
+        unsupported: ["bg-slate-50 text-slate-600 border-slate-100",
+          parentText("This browser can\u2019t show phone alerts. You will still see everything here in the app.",
+            "Yeh browser phone alerts nahi dikha sakta. App ke andar yahan sab nazar aata rahega.")]
+      }[state];
+      modalLine.className = "px-4 py-2 text-[11px] font-bold border-b " + (copy ? copy[0] : "hidden");
+      modalLine.textContent = copy ? copy[1] : "";
+    }
+
     function setParentNotificationFeedback(message = "") {
       const feedback = document.getElementById("parent-notification-feedback");
       if (!feedback) return;
@@ -1346,10 +1414,12 @@
       const bodyEl = document.getElementById("push-banner-body");
       const btnEl = document.getElementById("push-banner-btn");
       if (!banner) return;
+      if ("Notification" in window) lastParentPushPermission = Notification.permission;
 
       // In-app browser or iPhone browser (not installed yet): the dedicated guide above already explains next steps
       if (env.isInAppBrowser || (env.isIOS && !env.isStandalone)) {
         banner.classList.add("hidden");
+        renderParentPushStatus("unsupported");
         return;
       }
 
@@ -1363,6 +1433,7 @@
             : "Is browser mein push notifications available nahi hain. Baraye meharbani Google Chrome use karein.";
         }
         btnEl?.classList.add("hidden");
+        renderParentPushStatus("unsupported");
         return;
       }
 
@@ -1407,6 +1478,7 @@
         }
 
         if (currentFamilyData?.family?.id !== familyId) return;
+        renderParentPushStatus(verifiedInDb ? "on" : "off");
         if (verifiedInDb) {
           banner.classList.add("hidden");
         } else {
@@ -1430,6 +1502,7 @@
         );
         btnEl?.classList.remove("hidden");
         banner.classList.remove("hidden");
+        renderParentPushStatus("off");
         return;
       }
 
@@ -1442,6 +1515,7 @@
       if (bodyEl) bodyEl.textContent = deniedSteps;
       btnEl?.classList.add("hidden");
       banner.classList.remove("hidden");
+      renderParentPushStatus("blocked");
     }
 
     async function syncParentPushSubscription(knownPublicKey, reg, sub) {
@@ -1509,6 +1583,17 @@
       return request.promise;
     }
 
+    function refreshParentInboxAfterPush() {
+      if (!currentFamilyData || !parentSessionVerified) return;
+      const inFlight = parentInboxPromise?.promise || Promise.resolve();
+      inFlight.catch(() => {}).then(() => {
+        parentInboxLoadedAt = 0;
+        const modal = document.getElementById("modal-parent-notifications");
+        if (modal && !modal.classList.contains("hidden")) return openParentNotifications();
+        return loadParentNotifications();
+      });
+    }
+
     function _parseNotifTs(ts) {
       const ms = Date.parse(String(ts || ""));
       return Number.isFinite(ms) ? ms : 0;
@@ -1534,6 +1619,7 @@
       const listEl = document.getElementById("parent-notifications-list");
       modal.classList.remove("hidden");
       listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Loading notifications...</p>`;
+      renderParentPushStatus(parentPushState);
       const loaded = await loadParentNotifications();
       if (!loaded) {
         listEl.innerHTML = `<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">Notifications could not be refreshed. Check your connection. <button type="button" onclick="openParentNotifications()" class="font-bold underline">Retry</button></div>`;
@@ -1608,8 +1694,8 @@
           button.removeAttribute("aria-busy");
         }
         if (currentFamilyData?.family?.id === familyId) {
-          setParentNotificationFeedback(ready && !parentLogoutPending
-            ? parentText("Notifications enabled.", "Notifications on hain.") : "");
+          // The green "on for this phone" line is the lasting confirmation.
+          setParentNotificationFeedback("");
         }
       }
     }
@@ -1637,31 +1723,30 @@
       }
       const settings = currentFamilyData.settings || {};
       const students = currentFamilyData.students;
-      const partialPayment = fee.status === "PARTIALLY_PAID";
-      const amountDue = partialPayment ? fee.balance_due : fee.base_fee;
 
       document.getElementById("parent-name-display").innerText = fam.guardian_name;
+
+      const testOnly = currentFamilyData.test_only_portal === true;
+      renderParentFeeStatement(fee, testOnly);
       document.getElementById("fee-card-month").innerText = fee.month_year;
-      document.getElementById("fee-cash-amount").innerText = `Rs. ${amountDue}`;
-      document.getElementById("fee-online-amount").innerText = `Rs. ${partialPayment ? amountDue + fee.online_surcharge : fee.online_fee}`;
-      document.getElementById("fee-surcharge-tag").innerText = fee.online_surcharge;
       const dNum = Number(fee.due_day) || 5;
       const dSuf = (dNum % 100 >= 11 && dNum % 100 <= 13) ? "th" : (({ 1: "st", 2: "nd", 3: "rd" })[dNum % 10] || "th");
       document.getElementById("fee-due-day").innerText = `${dNum}${dSuf} of every month`;
 
       updateFeeBadgeText();
+      if (testOnly) document.getElementById("fee-status-badge").textContent = "Test-only";
 
       const billingOk = fee.status !== "UNAVAILABLE";
-      parentBillingAvailable = billingOk && parentSessionVerified && !opts.fromCache;
-      document.getElementById("parent-fee-amounts").classList.toggle("hidden", !billingOk);
-      document.getElementById("parent-fee-due").classList.toggle("hidden", !billingOk);
-      document.getElementById("parent-billing-warning").classList.toggle("hidden", billingOk);
+      parentBillingAvailable = (!testOnly || currentFamilyData.combined_payment) && billingOk && parentSessionVerified && !opts.fromCache;
+      document.getElementById("parent-fee-due").classList.toggle("hidden", !billingOk || testOnly || fee.status === "PAID");
+      document.getElementById("parent-billing-warning").classList.toggle("hidden", billingOk || testOnly);
       document.getElementById("parent-billing-warning-copy").textContent = parentText(
         "Fees couldn’t be refreshed. The rest of your portal is available.",
         "Fees ka record load nahi hua. Baqi portal use kar sakte hain."
       );
       populateParentPaymentMethods(settings);
       renderSiblingTabs(Boolean(opts.isRefresh), Boolean(opts.fromCache));
+      syncParentViewSwitch();
       renderParentNotices();
     }
 
@@ -1670,9 +1755,12 @@
       if (!sel) return;
       const onlineMethods = (Array.isArray(settings.payment_methods) ? settings.payment_methods : [])
         .filter(m => m && m.enabled && m.code !== "CASH" && String(m.account_number || "").trim());
-      const showPayment = parentBillingAvailable && onlineMethods.length > 0;
+      const combined = currentFamilyData.combined_payment;
+      const awaiting = currentFamilyData.combined_payment_pending;
+      const showPayment = parentBillingAvailable && !awaiting && onlineMethods.length > 0 &&
+        (combined ? combined.total > 0 : currentFamilyData.fee_info.status !== "PAID");
+      document.getElementById("combined-payment-pending").classList.toggle("hidden", !awaiting);
       document.getElementById("parent-online-payment")?.classList.toggle("hidden", !showPayment);
-      document.getElementById("parent-online-fee-row")?.classList.toggle("hidden", !showPayment);
       document.getElementById("fee-surcharge-notice")?.classList.toggle("hidden", !showPayment);
       if (!showPayment) {
         sel.innerHTML = "";
@@ -1697,13 +1785,18 @@
       document.getElementById("disp-jazzcash-num").innerText = opt.dataset.number || "";
       document.getElementById("disp-jazzcash-title").innerText = opt.dataset.title || "";
       document.getElementById("disp-pay-method-label").textContent = opt.textContent;
-      if (opt.dataset.fee !== undefined && opt.dataset.fee !== "") {
-        const extra = Number(opt.dataset.fee) || 0;
-        const fee = currentFamilyData.fee_info || {};
-        const amountDue = fee.status === "PARTIALLY_PAID" ? Number(fee.balance_due || 0) : Number(fee.base_fee || 0);
-        document.getElementById("fee-surcharge-tag").innerText = extra;
-        document.getElementById("fee-online-amount").innerText = `Rs. ${amountDue + extra}`;
-      }
+      const fee = currentFamilyData.fee_info || {};
+      const combined = currentFamilyData.combined_payment;
+      const extra = combined ? 0 : Number(opt.dataset.fee) || 0;
+      const amountDue = fee.status === "PARTIALLY_PAID" ? Number(fee.balance_due || 0) : Number(fee.base_fee || 0);
+      document.getElementById("fee-surcharge-tag").textContent = formatParentMoney(extra);
+      document.getElementById("fee-surcharge-notice").classList.toggle("hidden", !extra);
+      document.getElementById("fee-online-amount").textContent = formatParentMoney(combined ? combined.total : amountDue + extra);
+      const breakdown = document.getElementById("parent-online-breakdown");
+      breakdown.classList.toggle("hidden", !combined);
+      breakdown.textContent = combined
+        ? `${combined.tuition ? "Tuition " + formatParentMoney(combined.tuition) + " + " : ""}Test fees ${formatParentMoney(combined.test_fees)}`
+        : "";
     }
 
     function updateFeeBadgeText() {
@@ -1717,7 +1810,18 @@
         document.getElementById("fee-balance-notice").classList.add("hidden");
         return;
       }
-      if (fee.status === "PAID") {
+      // Tuition can be paid while a test or other fee is still due: then the badge shows what is due,
+      // never "paid" (tuition still shows "Paid" on its own line in the statement below).
+      const otherDue = (currentFamilyData.test_fees || []).filter(row => row.status === "PENDING");
+      const otherDueTotal = otherDue.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+      if (fee.status === "PAID" && otherDueTotal > 0) {
+        const firstDue = otherDue.map(row => row.due_date).filter(Boolean).sort()[0];
+        const dueText = firstDue ? new Date(firstDue + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+        badge.className = "px-3 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800";
+        badge.innerText = currentLang === "ur"
+          ? `${formatParentMoney(otherDueTotal)} Baqi Hai${dueText ? " · " + dueText + " tak" : ""}`
+          : `${formatParentMoney(otherDueTotal)} due${dueText ? " by " + dueText : ""}`;
+      } else if (fee.status === "PAID") {
         badge.className = "px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800";
         badge.innerText = currentLang === "ur" ? "Fees Jama Ho Chuki Hai" : "Paid (" + (fee.payment_method || "CASH") + ")";
       } else if (fee.is_overdue) {
@@ -1736,6 +1840,366 @@
       const balanceNotice = document.getElementById("fee-balance-notice");
       balanceNotice.classList.toggle("hidden", fee.status !== "PARTIALLY_PAID");
       balanceNotice.innerText = `Paid: Rs. ${fee.amount_paid || 0} · Remaining: Rs. ${fee.balance_due || 0}`;
+    }
+
+    function formatParentMoney(amount) {
+      return `Rs. ${Number(amount || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+    }
+
+    function renderParentFeeStatement(fee, testOnly) {
+      const view = document.getElementById("parent-fee-statement");
+      const lines = (currentFamilyData.test_fees || []).filter(row =>
+        row.billing_month === currentFamilyData.statement_month || row.status === "PENDING");
+      const tuitionUnavailable = !testOnly && fee.status === "UNAVAILABLE";
+      const tuition = testOnly ? 0 : Number(fee.balance_due ?? (fee.status === "PAID" ? 0 : fee.base_fee) ?? 0);
+      const tuitionPaid = testOnly || tuitionUnavailable ? 0 : Number(fee.amount_paid ?? (fee.status === "PAID" ? fee.base_fee : 0));
+      const tests = lines.filter(row => row.session_id);
+      const desk = lines.filter(row => !row.session_id);
+      const sumFees = (rows, status) => rows.reduce((sum, row) => sum + (row.status === status ? Number(row.amount) || 0 : 0), 0);
+      const totalDue = sumFees(lines, "PENDING") + (tuitionUnavailable ? 0 : tuition);
+      const totalPaid = sumFees(lines, "PAID") + tuitionPaid;
+      const fullyPaid = !tuitionUnavailable && totalDue === 0 && (totalPaid > 0 || fee.status === "PAID");
+      const extraRows = (label, rows) => rows.length ? `<details class="border-t border-slate-200 py-2">
+        <summary class="cursor-pointer text-sm">
+          <span class="inline-flex w-[calc(100%-1.25rem)] justify-between gap-2"><span>${label}</span>
+            <span class="text-right">${rows.some(row => row.status === "PENDING")
+              ? `<strong>${formatParentMoney(sumFees(rows, "PENDING"))}</strong><span class="ml-1 text-xs">due</span>` : ""}
+              ${rows.some(row => row.status === "PAID")
+                ? `<span class="block text-xs font-semibold text-emerald-700">${formatParentMoney(sumFees(rows, "PAID"))} paid</span>` : ""}</span></span>
+        </summary>
+        <ul class="ml-4 mt-1 divide-y divide-slate-100 text-xs">${rows.map(row => `<li class="flex justify-between gap-2 py-2">
+          <div><p class="font-semibold">${escapeHtml(row.title)}</p><p class="text-slate-600">${escapeHtml(row.student_name)}${row.due_date && row.status !== "PAID" ? " · Due " + escapeHtml(row.due_date) : ""}</p></div>
+          <div class="shrink-0 text-right"><strong>${formatParentMoney(row.amount)}</strong>${row.status === "PAID" ? '<p class="text-emerald-700">Paid</p>' : ""}</div>
+        </li>`).join("")}</ul>
+      </details>` : "";
+      view.innerHTML = `<div class="rounded-xl ${fullyPaid ? "bg-emerald-50" : "bg-indigo-50"} px-4 py-3">
+        <p class="text-sm font-semibold ${fullyPaid ? "text-emerald-800" : "text-indigo-900"}">${fullyPaid ? "Total paid" : "Total due"}</p>
+        <p class="mt-1 text-2xl font-black tabular-nums text-slate-900">${tuitionUnavailable ? "Unavailable" : formatParentMoney(fullyPaid ? totalPaid : totalDue)}</p>
+      </div>
+      <div class="mt-2 px-1">
+        ${testOnly || (!fullyPaid && !lines.length) ? "" : `<div class="flex justify-between gap-2 py-2 text-sm">
+          <span>Monthly tuition</span><span class="text-right"><strong>${tuitionUnavailable ? "Unavailable" : formatParentMoney(tuition + tuitionPaid)}</strong>
+          ${tuitionPaid ? `<span class="ml-1 text-xs font-semibold text-emerald-700">${tuition ? formatParentMoney(tuitionPaid) + " paid" : "Paid"}</span>` : ""}</span></div>`}
+        ${extraRows("Test fees", tests)}
+        ${extraRows("Other fees", desk)}
+      </div>`;
+    }
+
+    function showParentView(view) {
+      const packages = view === "packages";
+      document.getElementById("parent-home-view").classList.toggle("hidden", packages);
+      document.getElementById("parent-packages-view").classList.toggle("hidden", !packages);
+      for (const [id, active] of [["parent-tab-home", !packages], ["parent-tab-packages", packages]]) {
+        const tab = document.getElementById(id);
+        tab.setAttribute("aria-selected", String(active));
+        tab.className = `child-tab flex-1 px-3.5 py-2 rounded-xl text-sm font-semibold transition ${active ? "active" : "bg-slate-100 text-slate-700"}`;
+      }
+      if (packages) renderParentPackagesView();
+    }
+
+    function parentPackageStudents() {
+      return (currentFamilyData?.students || []).filter(student => student.test_applications_available);
+    }
+
+    function syncParentViewSwitch() {
+      // The tab stays while a session is open, or while the family still has a request to follow.
+      const available = parentPackageStudents().length > 0 ||
+        (currentFamilyData?.students || []).some(student => (student.package_requests || []).length);
+      document.getElementById("parent-view-switch").classList.toggle("hidden", !available);
+      if (!available) showParentView("home");
+      else if (!document.getElementById("parent-packages-view").classList.contains("hidden")) renderParentPackagesView();
+    }
+
+    const parentPackageStatus = {
+      PENDING: ["Waiting for academy", "bg-amber-100 text-amber-800", "fa-hourglass-half"],
+      APPROVED: ["Approved", "bg-emerald-100 text-emerald-800", "fa-circle-check"],
+      DECLINED: ["Not approved", "bg-rose-100 text-rose-800", "fa-circle-xmark"],
+    };
+
+    function parentMonthName(key) {
+      if (!key) return "";
+      const [year, month] = key.split("-").map(Number);
+      return new Date(year, month - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    }
+
+    function parentNiceDate(iso) {
+      if (!iso) return "";
+      const d = new Date(iso + "T00:00:00");
+      return isNaN(d) ? iso : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    }
+
+    function parentSubjectsText(subjects) {
+      const list = [...(subjects || [])];
+      const i = list.indexOf("Computer"), j = list.indexOf("Biology");
+      if (i >= 0 && j >= 0) { list.splice(Math.max(i, j), 1); list[Math.min(i, j)] = "Computer / Biology"; }
+      return list.join(", ");
+    }
+
+    function parentRequestCard(student, req) {
+      const [label, tone, icon] = parentPackageStatus[req.status] || parentPackageStatus.PENDING;
+      const billedLater = req.fee_billing_month && req.fee_billing_month > (currentFamilyData.statement_month || "");
+      const next = req.status === "APPROVED"
+        ? (billedLater ? `${formatParentMoney(req.test_fee)} will be added to your ${escapeHtml(parentMonthName(req.fee_billing_month))} fees.`
+          : `${formatParentMoney(req.test_fee)} is added to your fees${req.fee_due_date ? ", due " + escapeHtml(parentNiceDate(req.fee_due_date)) : ""}. See Home for the total.`)
+        : req.status === "DECLINED" ? escapeHtml(req.decline_note || "Please contact the academy office if you have questions.")
+        : "The academy will check your choice. You will get a notification when it is reviewed.";
+      return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-slate-900">${escapeHtml(req.package_label || "Test package")}</p>
+            <p class="text-xs text-slate-600">${escapeHtml(req.session_title || "")} · ${escapeHtml(parentNiceDate(req.test_date))}${req.test_time ? " · " + escapeHtml(req.test_time) : ""}</p>
+          </div>
+          <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${tone}"><i class="fa-solid ${icon} mr-1"></i>${label}</span>
+        </div>
+        <p class="mt-2 text-xs text-slate-700">${next}</p>
+        ${req.status === "PENDING" ? `<div class="mt-2 flex gap-2">
+          <button type="button" onclick="openParentEnrollment(true, '${escapeHtml(student.id)}')" class="flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-indigo-800">Change choice</button>
+          <button type="button" onclick="cancelParentPackageRequest('${escapeHtml(student.id)}', '${escapeHtml(req.session_id)}', this)" class="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700">Cancel request</button>
+        </div>` : ""}
+      </div>`;
+    }
+
+    function renderParentPackagesView() {
+      const host = document.getElementById("parent-packages-view");
+      const students = (currentFamilyData?.students || []).filter(student =>
+        student.test_applications_available || (student.package_requests || []).length);
+      host.innerHTML = students.map(student => {
+        const requests = student.package_requests || [];
+        const openTitles = (student.test_session_titles || []);
+        const unanswered = student.test_applications_available &&
+          openTitles.length > requests.filter(req => openTitles.includes(req.session_title)).length;
+        return `<div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h4 class="text-base font-extrabold text-slate-900">${escapeHtml(student.name)} · ${escapeHtml(student.class_level)}</h4>
+          ${student.test_applications_available ? `<p class="mt-1 text-xs text-slate-600">Open for packages: ${escapeHtml(openTitles.join(", "))}</p>` : ""}
+          ${requests.length ? `<div class="mt-3 space-y-2">${requests.map(req => parentRequestCard(student, req)).join("")}</div>` : ""}
+          ${unanswered ? `<button type="button" onclick="openParentEnrollment(true, '${escapeHtml(student.id)}')"
+            class="mt-3 w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white">Choose a package</button>` : ""}
+        </div>`;
+      }).join("") || '<p class="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">No test packages are open right now. You will see them here when the academy opens a test.</p>';
+    }
+
+    async function cancelParentPackageRequest(studentId, sessionId, button) {
+      if (!confirm("Cancel this package request? You can choose again while the test is open.")) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/parent/enrollment-request/${encodeURIComponent(studentId)}?session_id=${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not cancel the request.");
+        const student = currentFamilyData.students.find(item => item.id === studentId);
+        if (student) student.package_requests = data.package_requests;
+        renderParentPackagesView();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    }
+
+    function showParentRequestSent(host, student, request, price) {
+      host.innerHTML = `<div class="px-4 py-5 text-center">
+          <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><i class="fa-solid fa-check text-xl"></i></div>
+          <h5 class="mt-3 text-base font-extrabold text-slate-900">Request sent</h5>
+          <p class="mt-1 text-sm text-slate-700"><b>${escapeHtml(request.package_label || "Test package")}</b>${price != null ? " · " + formatParentMoney(price) : ""}</p>
+          <p class="text-xs text-slate-600">${escapeHtml(student.name)} · ${escapeHtml(request.session_title || "")}</p>
+          <ol class="mt-4 space-y-2 text-left text-xs text-slate-700">
+            <li class="flex gap-2"><span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-[11px] font-bold text-white">1</span>You chose a package.</li>
+            <li class="flex gap-2"><span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[11px] font-bold text-amber-800">2</span>The academy checks it. You get a bell and phone notification.</li>
+            <li class="flex gap-2"><span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[11px] font-bold text-slate-700">3</span>Once approved, the test fee shows on Home with your total. Online payments add the usual Rs. ${Number((currentFamilyData.fee_info || {}).online_surcharge ?? 100).toLocaleString("en-PK")} charge once.</li>
+          </ol>
+          <button type="button" onclick="document.getElementById('parent-enrollment-dialog').close(); showParentView('packages')" class="mt-4 w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white">See my requests</button>
+        </div>`;
+    }
+
+    const parentEnrollmentLabels = {
+      SUBJECTS: "Change subjects for next month",
+      TEST_WITH_TUITION: "Apply for tests with tuition",
+      TEST_ONLY: "Apply for tests only",
+    };
+
+    function renderParentNextMonthSubjects(student) {
+      const panel = document.getElementById("parent-next-month-subjects");
+      const eligible = Array.isArray(student?.next_month_subjects);
+      panel.classList.toggle("hidden", !eligible);
+      if (!eligible) {
+        panel.replaceChildren();
+        return;
+      }
+      const options = currentFamilyData.enrollment_options || {};
+      const month = currentFamilyData.next_subject_month;
+      const requested = student.enrollment_request;
+      const approved = requested?.status === "APPROVED";
+      const canChangeSubjects = options.subject_changes && student.subject_change_payment_ready && !approved;
+      panel.innerHTML = `<h5 class="font-bold">Next month’s subjects · ${escapeHtml(student.name)}</h5>
+        <p class="mt-1 text-xs text-slate-600">${escapeHtml(student.next_month_subjects.join(", ") || "Subjects not set")}</p>
+        ${student.next_month_approved_fee != null ? `<p class="mt-2 text-sm font-bold text-emerald-800">${formatParentMoney(student.next_month_approved_fee)} tuition · from ${escapeHtml(month)}</p>` : ""}
+        ${student.next_month_family_fee != null ? `<p class="mt-2 text-sm font-bold text-emerald-800">${formatParentMoney(student.next_month_family_fee)} family tuition · from ${escapeHtml(month)}</p>` : ""}
+        ${approved ? '<p class="mt-1 text-xs font-semibold text-emerald-800">Subject change approved</p>' :
+          requested ? '<p class="mt-2 text-xs text-indigo-700">Subject change awaiting academy approval</p>' : ""}
+        ${options.subject_changes && !student.test_only && !student.subject_change_payment_ready ? '<p class="mt-2 text-xs text-slate-600">Pay this month’s tuition to request a subject change.</p>' : ""}
+        <div class="mt-2 flex flex-wrap gap-2">
+          ${canChangeSubjects ? '<button type="button" onclick="openParentEnrollment(false)" class="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-800">Change subjects</button>' : ""}
+          ${student.test_applications_available ? '<button type="button" onclick="openParentEnrollment(true)" class="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-800">Apply for a test</button>' : ""}
+        </div>`;
+    }
+
+    async function openParentEnrollment(forTest, studentId) {
+      const student = (studentId && currentFamilyData.students.find(item => item.id === studentId))
+        || currentFamilyData.students[selectedStudentIndex];
+      const dialog = document.getElementById("parent-enrollment-dialog");
+      const host = document.getElementById("parent-enrollment-form");
+      document.getElementById("parent-enrollment-title").textContent =
+        `${forTest ? "Apply for a test" : "Change subjects for next month"} · ${student.name}`;
+      if (!dialog.open) dialog.showModal();
+      host.innerHTML = '<p class="p-4 text-sm">Loading...</p>';
+      try {
+        const url = `/api/parent/enrollment-request/${encodeURIComponent(student.id)}`;
+        const response = await fetch(url, { cache: "no-store" });
+        const data = await response.json();
+        if (!dialog.open) return;
+        if (!response.ok) throw new Error(data.error || "Could not load options.");
+        const kinds = forTest ? (data.sessions.length ? ["TEST_WITH_TUITION", "TEST_ONLY"] : []) :
+          (data.options.subject_changes && data.request?.status !== "APPROVED" ? ["SUBJECTS"] : []);
+        if (!kinds.length) {
+          host.innerHTML = '<p class="p-4 text-sm">Requests are currently closed.</p>';
+          return;
+        }
+        host.innerHTML = `<form>
+          <div class="max-h-[52vh] space-y-2 overflow-y-auto px-4 py-3">
+            ${forTest ? `<label class="block text-xs font-semibold" data-kind-label>Enrollment type
+              <select data-kind class="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-sm">
+                ${kinds.map(kind => `<option value="${kind}">${parentEnrollmentLabels[kind]}</option>`).join("")}
+              </select>
+            </label>
+            <label class="block text-xs font-semibold">Test session
+              <select data-test-session class="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-sm">
+                ${data.sessions.map(session => `<option value="${escapeHtml(session.id)}">${escapeHtml(session.title)} · ${escapeHtml(session.date)}</option>`).join("")}
+              </select>
+            </label>` : ""}
+            <div class="grid grid-cols-2 gap-2" data-subjects></div>
+          </div>
+          <div class="space-y-2 border-t border-slate-200 px-4 py-3">
+            <p role="status" class="text-xs text-slate-700"></p>
+            <button type="submit" class="w-full rounded-lg bg-indigo-700 px-3 py-2 text-sm font-bold text-white">Send request</button>
+          </div>
+        </form>`;
+        const form = host.querySelector("form");
+        const select = form.querySelector("[data-kind]");
+        const testSelect = form.querySelector("[data-test-session]");
+        const kind = () => select?.value || "SUBJECTS";
+        const choices = form.querySelector("[data-subjects]");
+        const status = form.querySelector("[role=status]");
+        const showSubjects = () => {
+          const tuition = !forTest;
+          const session = data.sessions.find(item => item.id === testSelect?.value);
+          const kindLabel = form.querySelector("[data-kind-label]");
+          if (kindLabel) kindLabel.classList.toggle("hidden", Boolean(session?.packages));
+          if (session?.packages) {
+            const pk = session.packages;
+            const earlier = data.test_requests[session.id];
+            const open = !["APPROVED", "DECLINED"].includes(earlier?.status);
+            const choice = [["TUITION_TEST", "Tuition + Test", pk.tuition_test_price,
+                "Classes, more tests, notes and guides, prep plan and reports. The test fee is added to your fees as a separate line."],
+              ["TEST_ONLY", "Test only", pk.test_only_price, "Only the tests. Marks only, no notes, guides or reports."],
+              ...(pk.bundles || []).map(b => [b.id, b.name, b.price, "Tests in " + parentSubjectsText(b.subjects)])].filter(item => item[2] != null);
+            choices.className = "space-y-2";
+            choices.innerHTML = choice.map(([id, name, price, note], index) => `<label class="pkg-choice block rounded-xl border-2 border-slate-200 bg-white p-3 text-sm">
+                <input type="radio" name="package" value="${escapeHtml(id)}" class="mr-2" ${earlier?.package === id || (!earlier && index === 0) ? "checked" : ""} ${open ? "" : "disabled"}>
+                <b>${escapeHtml(name)}</b> <span class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">${formatParentMoney(price)}</span>
+                <span class="mt-1 block text-xs text-slate-600">${escapeHtml(note)}</span></label>`).join("");
+            status.textContent = earlier?.status === "APPROVED" ? "Approved · " + formatParentMoney(earlier.test_fee) :
+              earlier?.status === "DECLINED" ? "The academy declined this application." :
+              earlier ? "Waiting for academy review." : "The academy confirms your choice and updates your fee.";
+            form.querySelector("button").disabled = !open;
+            if (session.allow_pick && session.splits) {
+              const pickBox = document.createElement("div");
+              pickBox.className = "rounded-xl border border-slate-200 bg-slate-50 p-3";
+              choices.appendChild(pickBox);
+              const drawPick = () => {
+                const key = choices.querySelector("input[name=package]:checked")?.value;
+                const lines = session.splits[key] || [];
+                const pickedBefore = earlier?.package === key ? earlier.subjects : null;
+                pickBox.innerHTML = lines.length ? `<p class="text-xs font-bold text-slate-800">Subjects in this package</p>
+                  <p class="text-[11px] text-slate-600">Untick a subject you don't need. The price adds up from the subjects you keep.</p>
+                  <div class="mt-2 space-y-1">${lines.map(line => `<label class="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1.5 text-xs">
+                    <span><input type="checkbox" data-pick value="${escapeHtml(line.subject)}" class="mr-2" ${!pickedBefore || line.subject.split(" / ").some(x => pickedBefore.includes(x)) ? "checked" : ""} ${open ? "" : "disabled"}>${escapeHtml(line.subject)}</span>
+                    <b>${formatParentMoney(line.share)}</b></label>`).join("")}</div>
+                  <p class="mt-2 flex justify-between text-sm font-bold"><span>Your price</span><span data-pick-total></span></p>` : "";
+                const total = () => {
+                  const boxes = Array.from(pickBox.querySelectorAll("[data-pick]"));
+                  const sum = lines.reduce((acc, line, i) => acc + (boxes[i]?.checked ? Number(line.share) : 0), 0);
+                  const full = boxes.every(box => box.checked);
+                  const price = full ? (key === "TUITION_TEST" ? pk.tuition_test_price : key === "TEST_ONLY" ? pk.test_only_price : (pk.bundles || []).find(b => b.id === key)?.price) : sum;
+                  const out = pickBox.querySelector("[data-pick-total]");
+                  if (out) out.textContent = formatParentMoney(price);
+                  pickBox.dataset.price = price;
+                };
+                pickBox.querySelectorAll("[data-pick]").forEach(box => box.addEventListener("change", total));
+                total();
+              };
+              choices.querySelectorAll("input[name=package]").forEach(radio => radio.addEventListener("change", drawPick));
+              drawPick();
+            }
+            return;
+          }
+          choices.className = "grid grid-cols-2 gap-2";
+          const offered = tuition ? data.tuition_subjects : data.test_subjects.filter(subject => session?.subjects.includes(subject));
+          const request = tuition ? data.request : data.test_requests[session?.id];
+          const selected = request?.kind === kind() ? request.subjects : tuition ? data.current : [];
+          status.textContent = request?.status === "APPROVED" ? "Approved · " + formatParentMoney(request.test_fee) :
+            request?.status === "DECLINED" ? "The academy declined this application." :
+            request ? "Waiting for academy review." : "";
+          form.querySelector("button").disabled = ["APPROVED", "DECLINED"].includes(request?.status);
+          choices.innerHTML = offered.map(subject => `<label class="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-xs">
+            <input type="checkbox" value="${escapeHtml(subject)}" ${selected.includes(subject) ? "checked" : ""}> ${escapeHtml(subject)}</label>`).join("");
+        };
+        choices.addEventListener("change", event => {
+          if (!event.target.checked) return;
+          for (const group of data.choice_groups.filter(group => group.includes(event.target.value))) {
+            choices.querySelectorAll("input").forEach(input => {
+              if (input !== event.target && group.includes(input.value)) input.checked = false;
+            });
+          }
+        });
+        select?.addEventListener("change", showSubjects);
+        testSelect?.addEventListener("change", showSubjects);
+        showSubjects();
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          const submit = form.querySelector("button");
+          submit.disabled = true;
+          status.textContent = "";
+          try {
+            const saved = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ kind: kind(), session_id: testSelect?.value,
+                package: choices.querySelector("input[name=package]:checked")?.value,
+                subjects: choices.querySelector("[data-pick]")
+                  ? (choices.querySelectorAll("[data-pick]:checked").length ? Array.from(choices.querySelectorAll("[data-pick]:checked"), box => box.value.split(" / ")).flat() : ["__none__"])
+                  : Array.from(choices.querySelectorAll("input[type=checkbox]:checked"), box => box.value) }) });
+            const result = await saved.json();
+            if (!saved.ok) throw new Error(result.error || "Could not send request.");
+            if (result.request.kind === "SUBJECTS") student.enrollment_request = result.request;
+            if (result.request.kind === "SUBJECTS") data.request = result.request;
+            else data.test_requests = result.test_requests;
+            if (result.package_requests) student.package_requests = result.package_requests;
+            status.textContent = "Sent to the academy for review.";
+            if (result.request.package) {
+              const session = data.sessions.find(item => item.id === result.request.session_id);
+              const pk = session?.packages || {};
+              const price = result.request.picked_fee != null ? result.request.picked_fee : result.request.package === "TUITION_TEST" ? pk.tuition_test_price
+                : result.request.package === "TEST_ONLY" ? pk.test_only_price
+                : (pk.bundles || []).find(b => b.id === result.request.package)?.price;
+              syncParentViewSwitch();
+              showParentRequestSent(host, student, result.request, price);
+              return;
+            }
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            submit.disabled = false;
+          }
+        });
+      } catch (error) {
+        host.textContent = error.message;
+      }
     }
 
     function escapeHtml(str) {
@@ -1769,6 +2233,7 @@
       `).join("");
 
       const activeStudent = students[selectedStudentIndex];
+      renderParentNextMonthSubjects(activeStudent);
       if (!skipReloadIfSame || activeStudent.id !== lastLoadedChildId) {
         loadSelectedChildDetails(activeStudent, cacheOnly);
       }
@@ -2004,13 +2469,15 @@
         payment_method_id: methodSel.selectedOptions?.[0]?.dataset?.id || "",
         transaction_ref: document.getElementById("parent-tx-ref").value.trim()
       };
+      const combined = currentFamilyData.combined_payment;
+      if (combined) payload.expected_total = combined.total;
       if (btnEl) {
         btnEl.dataset.originalHtml ||= btnEl.innerHTML;
         btnEl.disabled = true;
         btnEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Submitting...`;
       }
       try {
-        const res = await fetch("/api/parent/submit-payment", {
+        const res = await fetch(combined ? "/api/parent/submit-combined-payment" : "/api/parent/submit-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
