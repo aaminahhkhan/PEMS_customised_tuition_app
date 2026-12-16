@@ -4859,6 +4859,7 @@
     let feePlanState = null;
     let feePlanView = "tuition";
     let feePlanClass = "Class 9";
+    let feePlanTestClass = "";   // "" = prices for every class; otherwise one class's own test prices
     const FP_CAP_COUNTS = ["7", "8"];
     const FP_CLASS_ORDER = ["Class 9", "Class 10", "1st Year", "2nd Year"];
     const FP_PACKAGES = { "7": "7 subjects without Tarjuma", "8": "All 8 subjects" };
@@ -4890,9 +4891,9 @@
           prices: (data.test_prices || []).map(p => ({
             effective_from: p.effective_from,
             editable: p.effective_from > data.today,
-            member_cap: p.member?.cap || "", walkin_cap: p.walkin?.cap || "",
-            rows: Array.from(new Set([...Object.keys(p.member?.rates || {}), ...Object.keys(p.walkin?.rates || {})]))
-              .map(subject => ({ subject, member: (p.member?.rates || {})[subject] ?? "", walkin: (p.walkin?.rates || {})[subject] ?? "" }))
+            // groups[""] = prices for every class; groups["Class 9"] etc. = that class's own prices
+            groups: Object.assign({ "": fpTestGroup(p.member, p.walkin) },
+              Object.fromEntries(Object.entries(p.classes || {}).map(([cls, blocks]) => [cls, fpTestGroup(blocks.member, blocks.walkin)])))
           }))
         };
         renderFeePlanEditor();
@@ -4901,12 +4902,27 @@
       }
     }
 
+    function fpTestGroup(member, walkin) {
+      return {
+        member_cap: member?.cap || "", walkin_cap: walkin?.cap || "",
+        rows: Array.from(new Set([...Object.keys(member?.rates || {}), ...Object.keys(walkin?.rates || {})]))
+          .map(subject => ({ subject, member: (member?.rates || {})[subject] ?? "", walkin: (walkin?.rates || {})[subject] ?? "" }))
+      };
+    }
+
+    function fpCopyTestGroup(group) {
+      return { member_cap: group.member_cap, walkin_cap: group.walkin_cap, rows: group.rows.map(row => ({ ...row })) };
+    }
+
     function addFutureTestPrices() {
       const st = feePlanState;
-      const latest = st.prices.at(-1) || { rows: [], member_cap: "", walkin_cap: "" };
+      const latest = st.prices.at(-1) || { groups: { "": { rows: [], member_cap: "", walkin_cap: "" } } };
       const start = new Date(Math.max(Date.parse(st.today), Date.parse(latest.effective_from) || 0));
       start.setUTCDate(start.getUTCDate() + 1);
-      st.prices.push({ ...latest, editable: true, rows: latest.rows.map(row => ({ ...row })), effective_from: start.toISOString().slice(0, 10) });
+      st.prices.push({
+        editable: true, effective_from: start.toISOString().slice(0, 10),
+        groups: Object.fromEntries(Object.entries(latest.groups).map(([cls, group]) => [cls, fpCopyTestGroup(group)]))
+      });
     }
 
     function renderFeePlanEditor() {
@@ -4951,34 +4967,47 @@
       }).join("");
       const todayIndex = st.prices.findLastIndex(p => p.effective_from && p.effective_from <= st.today);
       if (feePlanView === "tests" && !st.prices.some(p => p.editable)) addFutureTestPrices();
+      const testClassNames = st.classes.map(c => c.name);
+      if (!["", ...testClassNames].includes(feePlanTestClass)) feePlanTestClass = "";
+      const testClassLabel = feePlanTestClass || "All classes";
       const priceHtml = st.prices.map((p, pi) => {
         const locked = !p.editable;
         const heading = pi === todayIndex ? "Prices in effect today" : locked ? "Past prices" : "Edit test prices";
+        const group = p.groups[feePlanTestClass];
+        const usesDefault = feePlanTestClass !== "" && !group;
         if (locked) return `<details class="rounded-xl border border-slate-200 p-4">
-          <summary class="cursor-pointer text-sm font-semibold">${heading} · ${escapeHtml(p.effective_from)}</summary>
+          <summary class="cursor-pointer text-sm font-semibold">${heading} · ${escapeHtml(p.effective_from)} · ${escapeHtml(testClassLabel)}</summary>
+          ${usesDefault ? `<p class="mt-3 text-sm text-slate-600">${escapeHtml(feePlanTestClass)} has no separate test prices, so it uses the prices for all classes.</p>` : `
           <table class="mt-3 w-full text-left text-sm">
             <thead><tr><th>Subject</th><th>Tuition student</th><th>Test-only student</th></tr></thead>
-            <tbody>${p.rows.map(r => `<tr class="border-t border-slate-100"><td class="py-2">${escapeHtml(r.subject)}</td>
+            <tbody>${group.rows.map(r => `<tr class="border-t border-slate-100"><td class="py-2">${escapeHtml(r.subject)}</td>
               <td>${r.member === "" ? "—" : "Rs. " + escapeHtml(r.member)}</td><td>${r.walkin === "" ? "—" : "Rs. " + escapeHtml(r.walkin)}</td></tr>`).join("")}</tbody>
-          </table>
+          </table>`}
         </details>`;
         return `<details class="border border-slate-200 rounded-xl p-4" open>
           <summary class="cursor-pointer text-sm font-bold">${heading}${p.effective_from ? " · " + escapeHtml(p.effective_from) : ""}</summary>
           <fieldset class="mt-3 space-y-2">
           <div class="flex flex-wrap items-end gap-3">
             <label class="text-[11px] text-slate-600">Starts on<br><input type="date" class="${inp}" data-fp="p-date" data-pi="${pi}" value="${escapeHtml(p.effective_from)}"></label>
-            <label class="text-[11px] text-slate-600">Max per tuition student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-mcap" data-pi="${pi}" value="${escapeHtml(p.member_cap)}"></label>
-            <label class="text-[11px] text-slate-600">Max per test-only student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-wcap" data-pi="${pi}" value="${escapeHtml(p.walkin_cap)}"></label>
+            ${group ? `<label class="text-[11px] text-slate-600">Max per tuition student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-mcap" data-pi="${pi}" value="${escapeHtml(group.member_cap)}"></label>
+            <label class="text-[11px] text-slate-600">Max per test-only student (Rs.)<br><input type="number" min="0" class="${inp} w-24" data-fp="p-wcap" data-pi="${pi}" value="${escapeHtml(group.walkin_cap)}"></label>` : ""}
             ${st.prices.filter(price => price.editable).length > 1 ? `<button type="button" data-fp-act="del-price" data-pi="${pi}" class="text-xs font-bold text-rose-600 hover:underline ml-auto">Remove list</button>` : ""}
           </div>
+          ${usesDefault ? `<div class="rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-sm">
+            <p>${escapeHtml(feePlanTestClass)} has no separate test prices, so it uses the prices for all classes.</p>
+            <button type="button" data-fp-act="start-class-prices" data-pi="${pi}" class="mt-2 ${pill(true)}">Set separate prices for ${escapeHtml(feePlanTestClass)}</button>
+          </div>` : `
           <div class="grid grid-cols-[1fr_80px_80px_28px] gap-1.5 text-[10px] font-bold text-slate-500 uppercase"><span>Subject</span><span>Tuition</span><span>Test-only</span><span></span></div>
-          ${p.rows.map((r, ri) => `<div class="grid grid-cols-[1fr_80px_80px_28px] gap-1.5 items-center">
+          ${group.rows.map((r, ri) => `<div class="grid grid-cols-[1fr_80px_80px_28px] gap-1.5 items-center">
             <input class="${inp}" data-fp="p-subject" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.subject)}">
             <input class="${inp}" type="number" min="0" aria-label="Tuition student price for ${escapeHtml(r.subject || "new subject")}" data-fp="p-member" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.member)}">
             <input class="${inp}" type="number" min="0" aria-label="Test-only price for ${escapeHtml(r.subject || "new subject")}" data-fp="p-walkin" data-pi="${pi}" data-ri="${ri}" value="${escapeHtml(r.walkin)}">
             <button type="button" data-fp-act="del-price-row" data-pi="${pi}" data-ri="${ri}" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash text-xs"></i></button>
           </div>`).join("")}
-          <button type="button" data-fp-act="add-price-row" data-pi="${pi}" class="text-[11px] font-bold text-indigo-700 hover:underline">+ Add subject</button>
+          <div class="flex flex-wrap gap-4">
+            <button type="button" data-fp-act="add-price-row" data-pi="${pi}" class="text-[11px] font-bold text-indigo-700 hover:underline">+ Add subject</button>
+            ${feePlanTestClass !== "" ? `<button type="button" data-fp-act="drop-class-prices" data-pi="${pi}" class="text-[11px] font-bold text-rose-600 hover:underline">Use the prices for all classes instead</button>` : ""}
+          </div>`}
           </fieldset>
         </details>`;
       }).reverse().join("");
@@ -5003,7 +5032,10 @@
           </details>` : `
           <div>
             <h4 class="text-base font-bold">Prices per test session</h4>
-            <p class="mt-1 text-sm text-slate-600">Edit the prices below and choose the first test date they should apply to.</p>
+            <p class="mt-1 text-sm text-slate-600">Pick a class to give it its own test prices. A class with no prices of its own uses the prices for all classes. Choose the first test date the new prices should apply to.</p>
+          </div>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Class">
+            ${["", ...testClassNames].map(name => `<button type="button" class="${pill(name === feePlanTestClass)}" aria-pressed="${name === feePlanTestClass}" data-fp-act="test-class" data-cls="${escapeHtml(name)}">${name === "" ? "All classes" : escapeHtml(name)}</button>`).join("")}
           </div>
           <div class="space-y-3">${priceHtml}</div>
           <button type="button" data-fp-act="add-price" class="${pill(false)}">+ Schedule another price change</button>`}
@@ -5021,11 +5053,11 @@
       else if (k === "rate") feePlanState.classes[ci].rows[ri].rate = t.value;
       else if (k === "cap") feePlanState.classes[ci].caps[t.dataset.key] = t.value;
       else if (k === "p-date") feePlanState.prices[pi].effective_from = t.value;
-      else if (k === "p-mcap") feePlanState.prices[pi].member_cap = t.value;
-      else if (k === "p-wcap") feePlanState.prices[pi].walkin_cap = t.value;
-      else if (k === "p-subject") feePlanState.prices[pi].rows[ri].subject = t.value;
-      else if (k === "p-member") feePlanState.prices[pi].rows[ri].member = t.value;
-      else if (k === "p-walkin") feePlanState.prices[pi].rows[ri].walkin = t.value;
+      else if (k === "p-mcap") feePlanState.prices[pi].groups[feePlanTestClass].member_cap = t.value;
+      else if (k === "p-wcap") feePlanState.prices[pi].groups[feePlanTestClass].walkin_cap = t.value;
+      else if (k === "p-subject") feePlanState.prices[pi].groups[feePlanTestClass].rows[ri].subject = t.value;
+      else if (k === "p-member") feePlanState.prices[pi].groups[feePlanTestClass].rows[ri].member = t.value;
+      else if (k === "p-walkin") feePlanState.prices[pi].groups[feePlanTestClass].rows[ri].walkin = t.value;
     });
 
     document.addEventListener("click", (ev) => {
@@ -5036,8 +5068,14 @@
       else if (act === "class") feePlanClass = feePlanState.classes[ci].name;
       else if (act === "add-subject") feePlanState.classes[ci].rows.push({ subject: "", rate: "" });
       else if (act === "del-subject") feePlanState.classes[ci].rows.splice(ri, 1);
-      else if (act === "add-price-row") feePlanState.prices[pi].rows.push({ subject: "", member: "", walkin: "" });
-      else if (act === "del-price-row") feePlanState.prices[pi].rows.splice(ri, 1);
+      else if (act === "test-class") feePlanTestClass = b.dataset.cls || "";
+      else if (act === "start-class-prices") {
+        // Start from the prices for all classes so the admin only changes what differs.
+        feePlanState.prices[pi].groups[feePlanTestClass] = fpCopyTestGroup(feePlanState.prices[pi].groups[""]);
+      }
+      else if (act === "drop-class-prices") delete feePlanState.prices[pi].groups[feePlanTestClass];
+      else if (act === "add-price-row") feePlanState.prices[pi].groups[feePlanTestClass].rows.push({ subject: "", member: "", walkin: "" });
+      else if (act === "del-price-row") feePlanState.prices[pi].groups[feePlanTestClass].rows.splice(ri, 1);
       else if (act === "del-price") feePlanState.prices.splice(pi, 1);
       else if (act === "add-price") addFutureTestPrices();
       else if (act === "save") { saveFeePlan(); return; }
@@ -5052,14 +5090,20 @@
         c.rows.forEach(r => { if (r.subject.trim() && r.rate !== "") rates[r.subject.trim()] = Number(r.rate); });
         plan.classes[c.name] = { religion: c.religion, rates, caps: c.caps };
       });
-      const test_prices = st.prices.map(p => {
+      const packTestGroup = group => {
         const member = {}, walkin = {};
-        p.rows.forEach(r => {
+        group.rows.forEach(r => {
           if (!r.subject.trim()) return;
           if (r.member !== "") member[r.subject.trim()] = Number(r.member);
           if (r.walkin !== "") walkin[r.subject.trim()] = Number(r.walkin);
         });
-        return { effective_from: p.effective_from, member: { cap: Number(p.member_cap) || 0, rates: member }, walkin: { cap: Number(p.walkin_cap) || 0, rates: walkin } };
+        return { member: { cap: Number(group.member_cap) || 0, rates: member }, walkin: { cap: Number(group.walkin_cap) || 0, rates: walkin } };
+      };
+      const test_prices = st.prices.map(p => {
+        const base = packTestGroup(p.groups[""]);
+        const classes = {};
+        Object.entries(p.groups).forEach(([cls, group]) => { if (cls !== "") classes[cls] = packTestGroup(group); });
+        return { effective_from: p.effective_from, ...base, ...(Object.keys(classes).length ? { classes } : {}) };
       });
       try {
         const savingTuition = feePlanView === "tuition";

@@ -118,7 +118,20 @@ def clean_plan(raw):
     return out
 
 
+def _clean_price_block(block, label="Test pricing"):
+    if not isinstance(block, dict) or not isinstance(block.get("rates", {}), dict):
+        raise ValueError(f"{label} needs an object with subject rates.")
+    rates = {}
+    for subject, rate in (block.get("rates") or {}).items():
+        subject = str(subject).strip()[:60]
+        if subject and rate not in (None, ""):
+            rates[subject] = _money(rate, f"{subject} test rate")
+    return {"cap": _money(block.get("cap") or 0, "Test cap"), "rates": rates}
+
+
 def clean_test_prices(raw):
+    """Validate test price lists. Each list has default `member`/`walkin` prices that apply
+    to every class, plus an optional `classes` object with separate prices for one class."""
     if not isinstance(raw, list) or not raw:
         raise ValueError("Test price lists must be a non-empty list.")
     out = []
@@ -132,20 +145,41 @@ def clean_test_prices(raw):
             raise ValueError("Each test price list needs a start date (YYYY-MM-DD).")
         entry = {"effective_from": eff}
         for audience in ("member", "walkin"):
-            block = item.get(audience, {})
-            if not isinstance(block, dict) or not isinstance(block.get("rates", {}), dict):
-                raise ValueError("Test pricing needs an object with subject rates.")
-            rates = {}
-            for subject, rate in (block.get("rates") or {}).items():
-                subject = str(subject).strip()[:60]
-                if subject and rate not in (None, ""):
-                    rates[subject] = _money(rate, f"{subject} test rate")
-            entry[audience] = {"cap": _money(block.get("cap") or 0, "Test cap"), "rates": rates}
+            entry[audience] = _clean_price_block(item.get(audience, {}))
+        class_values = item.get("classes") or {}
+        if not isinstance(class_values, dict):
+            raise ValueError("Class test prices must be an object.")
+        classes = {}
+        for cls, blocks in class_values.items():
+            name = str(cls).strip()[:60]
+            if not name or not isinstance(blocks, dict):
+                continue
+            cleaned = {}
+            for audience in ("member", "walkin"):
+                block = _clean_price_block(blocks.get(audience, {}), f"{name} test pricing")
+                if block["rates"]:
+                    cleaned[audience] = block
+            if cleaned:
+                classes[name] = cleaned
+        if classes:
+            entry["classes"] = classes
         out.append(entry)
     if len({entry["effective_from"] for entry in out}) != len(out):
         raise ValueError("Test price dates must be unique.")
     out.sort(key=lambda e: e["effective_from"])
     return out
+
+
+def price_block(entry, class_level, audience):
+    """Prices for one audience ('member' or 'walkin') in one class.
+
+    A class with its own prices uses them. A class with none (or no class given) keeps the
+    list's default prices, exactly as before classes could be priced separately."""
+    audience = "walkin" if audience == "walkin" else "member"
+    own = ((entry or {}).get("classes") or {}).get(class_level or "", {}).get(audience)
+    if own and own.get("rates"):
+        return own
+    return (entry or {}).get(audience) or {}
 
 
 def offered_subjects(plan, class_level):
@@ -231,12 +265,12 @@ def pick_test_price_list(price_lists, on_date):
     return chosen
 
 
-def compute_test_fee(price_lists, on_date, audience, subjects):
+def compute_test_fee(price_lists, on_date, audience, subjects, class_level=None):
     """audience: 'member' (tuition student) or 'walkin' (test-only)."""
     entry = pick_test_price_list(price_lists, on_date)
     if not entry:
         return {"ok": False, "error": "No test price list is configured."}
-    block = entry.get("walkin" if audience == "walkin" else "member") or {}
+    block = price_block(entry, class_level, audience)
     rates = block.get("rates") or {}
     unique_subjects = list(dict.fromkeys(subjects))
     if not unique_subjects or any(s not in rates for s in unique_subjects):
