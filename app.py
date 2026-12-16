@@ -3365,7 +3365,9 @@ def get_fees():
             if s.get("is_active", True)
         ]
 
-        is_overdue = is_fee_overdue(f, family_invoice, month_name=current_month_name) and not inactive_family
+        # Paid child by child counts as paid too, so decide from the summary, not only the family invoice.
+        is_overdue = (is_fee_overdue(f, family_invoice, month_name=current_month_name) and not inactive_family
+                      and summary["status"] not in ("PAID", "VERIFICATION_PENDING"))
         days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
         active = [student for student in f.get("students", []) if student.get("is_active", True)]
@@ -4520,7 +4522,8 @@ def _build_parent_portal_payload(family, headers):
 
     base_fee = summary["base_fee"]
     online_fee = base_fee + surcharge
-    is_overdue = is_fee_overdue(family, family_invoice, month_name=current_month_name)
+    is_overdue = (is_fee_overdue(family, family_invoice, month_name=current_month_name)
+                  and summary["status"] not in ("PAID", "VERIFICATION_PENDING"))
     days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
     pricing = load_student_pricing()

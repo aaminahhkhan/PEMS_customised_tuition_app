@@ -103,6 +103,23 @@ class OverdueReminderTests(unittest.TestCase):
             ledger = self.client.get("/api/fees").get_json()
         self.assertEqual(sorted(row["family_id"] for row in ledger["defaulters"]), ["late", "paid", "wait"])
 
+    def test_family_paid_child_by_child_is_not_overdue(self):
+        kids = [{"id": "k1", "name": "K1", "class_level": "Class 9", "custom_monthly_fee": 1500, "is_active": True},
+                {"id": "k2", "name": "K2", "class_level": "Class 9", "custom_monthly_fee": 1500, "is_active": True}]
+        self.families = [{"id": "kids", "guardian_name": "Kids", "guardian_phone": "0300", "custom_monthly_fee": 3000,
+                          "custom_due_day": 1, "students": kids}]
+        paid = lambda sid: {"family_id": "kids", "student_id": sid, "month_year": "January 2027", "status": "PAID"}
+
+        def fake_get(url, **kwargs):
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 100}])
+            return response(self.families if "families" in url else self.invoices)
+        with patch.object(self.app, "_sb_get", side_effect=fake_get):
+            self.invoices = [paid("k1"), paid("k2")]
+            self.assertEqual(self.client.get("/api/fees").get_json()["defaulters"], [])
+            self.invoices = [paid("k1")]
+            self.assertEqual([d["family_id"] for d in self.client.get("/api/fees").get_json()["defaulters"]], ["kids"])
+
     # ---- test and one-off fees ----
     def test_unpaid_extra_fee_reminds_even_a_zero_tuition_family(self):
         self._add_fee("zero", "2027-01-07")        # due in 2 days: inside the 3-day window
