@@ -116,9 +116,13 @@ class AuditFixTests(unittest.TestCase):
              patch.object(self.app, "load_push_subscriptions", return_value=[]):
             bulk = self.client.post("/api/fees/send-reminder", json={"send_all": True})
             single = self.client.post("/api/fees/send-reminder", json={"family_id": "fam-a"})
-            other = self.client.post("/api/fees/send-reminder", json={"family_id": "fam-c"})
+            # fam-c was just reminded by the bulk send, so a second one today needs the admin's confirmation.
+            other_unconfirmed = self.client.post("/api/fees/send-reminder", json={"family_id": "fam-c"})
+            other = self.client.post("/api/fees/send-reminder", json={"family_id": "fam-c", "resend_confirmed": True})
         self.assertEqual(bulk.get_json()["targets"], 1)
         self.assertEqual(single.status_code, 409)
+        self.assertEqual(other_unconfirmed.status_code, 409)
+        self.assertTrue(other_unconfirmed.get_json()["already_notified_today"])
         self.assertEqual(other.status_code, 200)
         self.assertEqual([family for family, _, _ in self.pushes], ["fam-c", "fam-c"])
 
@@ -264,6 +268,8 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bulk.get_json()["targets"], 1)
         self.assertEqual(single.status_code, 409)
         self.pushes.clear()
+        # The automatic run skips families reminded by hand today; clear that log to check deactivation alone.
+        self.app._fee_store_set("fee_notify_log", {})
         self.assertEqual(self._auto([]), ["fam-c"])
 
     def test_stats_count_only_active_families(self):

@@ -49,6 +49,7 @@ class NotificationTests(unittest.TestCase):
             patch.object(app, "TEACHER_PUSH_SUBS_FILE", str(d / "tsubs.json")),
             patch.object(app, "SUNDAY_SCHEDULE_FILE", str(d / "sunday.json")),
             patch.object(app, "FEE_REMINDER_LOG_FILE", str(d / "feelog.json")),
+            patch.object(app, "FEE_STORE_FILE", str(d / "store.json")),
             patch.object(app, "VAPID_PUBLIC_KEY", "pub-test"),
             patch.object(app, "VAPID_PRIVATE_KEY", "priv-test"),
         ]

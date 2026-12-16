@@ -6459,6 +6459,12 @@ def send_fee_push_reminder():
     data = request.json or {}
     family_id = (data.get("family_id") or "").strip()
     send_all = bool(data.get("send_all"))
+    # Preview only: who would get it, and who was already reminded today. Nothing is sent.
+    dry_run = bool(data.get("dry_run"))
+    # Sending to everyone skips families already reminded today unless the admin chose to include them.
+    include_notified = bool(data.get("include_notified_today"))
+    # One family already reminded today needs the admin's explicit "send again".
+    resend_confirmed = bool(data.get("resend_confirmed"))
     if not family_id and not send_all:
         return jsonify({"error": "Provide family_id or send_all=true."}), 400
 
@@ -6505,30 +6511,59 @@ def send_fee_push_reminder():
             and f["id"] not in awaiting_check and _family_is_billable(f)
         ]
 
-    all_subs = load_push_subscriptions()
+    notified_today = fee_notified_on(today)
+    already = [f for f in targets if f["id"] in notified_today]
+    already_rows = [{"family_id": f["id"], "guardian_name": f.get("guardian_name") or "",
+                     "entries": notified_today[f["id"]]} for f in already]
+    if dry_run:
+        return jsonify({"targets": len(targets), "already_notified_today": already_rows,
+                        "not_yet_notified": len(targets) - len(already)})
+    skipped_notified = 0
+    if family_id and already and not resend_confirmed:
+        last = notified_today[family_id][-1]
+        return jsonify({
+            "error": "This family was already sent a fee reminder today. Confirm to send another one.",
+            "already_notified_today": True,
+            "entries": notified_today[family_id],
+            "last": last,
+        }), 409
+    if send_all and not include_notified:
+        skipped_notified = len(already)
+        targets = [f for f in targets if f["id"] not in notified_today]
+
+    all_subs = load_push_subscriptions() if targets else []
     total_sent = 0
     total_failed = 0
     total_no_sub = 0
     all_errors = []
+    notify_entries = []
     for fam in targets:
         fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
         due_day = int(fam.get("custom_due_day") or 10)
         if owes_tuition(fam):
             title, body = _fee_reminder_text(current_month, fee_amt, due_day, today, manual=True)
+            what = "tuition"
         else:
             title, body, _ = _extra_fee_reminder_text(extra_fees[fam["id"]], today)
+            what = "extra"
         res = send_push_to_family(fam["id"], title, body, url="/parent", tag=f"fee-{current_month}", preloaded_subs=all_subs)
+        notify_entries.append(_fee_notify_entry(fam, "manual", what, title, res))
         total_sent += res["sent"]
         total_failed += res["failed"]
         total_no_sub += res["no_subscription"]
         if res.get("errors"):
             all_errors.extend(res["errors"])
 
+    record_fee_notifications(notify_entries, today)
     return jsonify({
         "targets": len(targets),
         "sent": total_sent,
         "failed": total_failed,
         "no_subscription": total_no_sub,
+        "skipped_notified_today": skipped_notified,
+        "families_phone": sum(1 for e in notify_entries if e["phone"] == "sent"),
+        "families_no_device": sum(1 for e in notify_entries if e["phone"] == "no_device"),
+        "families_failed": sum(1 for e in notify_entries if e["phone"] == "failed"),
         "errors": all_errors[:5],
     })
 
@@ -6616,6 +6651,84 @@ def save_reminder_log(log_data):
         pass
 
 
+# ----- "notified today": which families got a fee reminder today, when, and how -----
+FEE_NOTIFY_LOG_KEY = "fee_notify_log"
+FEE_NOTIFY_LOG_DAYS = 7
+
+
+def _fee_notify_entry(family, source, what, title, result):
+    """One line of the admin's "reminded today" list. `result` is send_push_to_family's answer."""
+    result = result or {}
+    if result.get("sent"):
+        phone = "sent"
+    elif result.get("no_subscription"):
+        phone = "no_device"
+    else:
+        phone = "failed"
+    return {
+        "family_id": family.get("id"),
+        "guardian_name": family.get("guardian_name") or "",
+        "at": pkt_now().isoformat(timespec="seconds"),
+        "source": source,            # "auto" or "manual"
+        "what": what,                # "tuition" or "extra" (test and one-off fees)
+        "kind": "overdue" if "Overdue" in (title or "") else "reminder",
+        "phone": phone,              # "sent" (accepted by the push service), "no_device" or "failed"
+        "devices": int(result.get("sent") or 0),
+    }
+
+
+def load_fee_notify_log():
+    data = _fee_store_get(FEE_NOTIFY_LOG_KEY, {})
+    return data if isinstance(data, dict) else {}
+
+
+def fee_notified_on(day=None):
+    """{family_id: [entries, oldest first]} for one day (PKT)."""
+    day_log = load_fee_notify_log().get((day or pkt_today()).isoformat())
+    return day_log if isinstance(day_log, dict) else {}
+
+
+def record_fee_notifications(entries, day=None):
+    """Add reminder entries to today's log in one save and keep only the last week.
+    Never raises: a reminder that went out must not look failed because the log could not be saved."""
+    if not entries:
+        return
+    day_key = (day or pkt_today()).isoformat()
+    try:
+        with _fee_store_lock:
+            log_data = load_fee_notify_log()
+            day_log = log_data.get(day_key) if isinstance(log_data.get(day_key), dict) else {}
+            for entry in entries:
+                day_log.setdefault(entry["family_id"], []).append(entry)
+            log_data[day_key] = day_log
+            keep = sorted(log_data)[-FEE_NOTIFY_LOG_DAYS:]
+            _fee_store_set(FEE_NOTIFY_LOG_KEY, {key: log_data[key] for key in keep})
+    except Exception:
+        logging.exception("Could not save the fee reminder log")
+
+
+@app.route("/api/fees/notified-today")
+def fees_notified_today():
+    denied = _admin_only()
+    if denied:
+        return denied
+    today = pkt_today()
+    families = fee_notified_on(today)
+    entries = [entry for rows in families.values() for entry in rows]
+    return jsonify({
+        "date": today.isoformat(),
+        "families": families,
+        "summary": {
+            "families": len(families),
+            "reminders": len(entries),
+            "auto": sum(1 for e in entries if e.get("source") == "auto"),        # reminders, not families
+            "manual": sum(1 for e in entries if e.get("source") == "manual"),
+            "phone": len({e["family_id"] for e in entries if e.get("phone") == "sent"}),
+            "in_app_only": len([fid for fid, rows in families.items() if not any(e.get("phone") == "sent" for e in rows)]),
+        },
+    })
+
+
 def run_due_date_auto_reminders(today=None):
     """Send automatic fee push reminders every alternate day starting 5 days before due date until paid."""
     today = today or pkt_today()
@@ -6667,6 +6780,11 @@ def run_due_date_auto_reminders(today=None):
     skipped = 0
     checked = 0
     log_dirty = False
+    # A family the admin already reminded by hand today is not pushed again by the automatic run.
+    reminded_by_hand = {fid for fid, rows in fee_notified_on(today).items()
+                        if any(row.get("source") == "manual" for row in rows)}
+    skipped_manual_today = 0
+    notify_entries = []
 
     enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
     for family in r_fam.json():
@@ -6688,6 +6806,9 @@ def run_due_date_auto_reminders(today=None):
         if today.day < reminder_start_day:
             continue
         checked += 1
+        if fid in reminded_by_hand:
+            skipped_manual_today += 1
+            continue
         last_sent_iso = log_data.get(fid)
         if last_sent_iso:
             try:
@@ -6703,6 +6824,7 @@ def run_due_date_auto_reminders(today=None):
 
         title, body = _fee_reminder_text(current_month, fee_amt, due_day, today)
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}", preloaded_subs=all_subs)
+        notify_entries.append(_fee_notify_entry(fam, "auto", "tuition", title, res))
         if res["sent"] > 0 or res.get("no_subscription"):
             log_data[fid] = today_iso
             log_dirty = True
@@ -6721,6 +6843,8 @@ def run_due_date_auto_reminders(today=None):
         family = family_rows.get(fid)
         if family is None or fid in awaiting_check or not _family_is_billable(family):
             continue
+        if fid in reminded_by_hand:
+            continue
         earliest = min(fee.get("due_date") or today_iso for fee in fees)
         try:
             start = date.fromisoformat(earliest) - timedelta(days=3)
@@ -6738,6 +6862,7 @@ def run_due_date_auto_reminders(today=None):
                 continue
         title, body, _ = _extra_fee_reminder_text(fees, today)
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-extra-{today_iso}", preloaded_subs=all_subs)
+        notify_entries.append(_fee_notify_entry(family, "auto", "extra", title, res))
         if res["sent"] > 0 or res.get("no_subscription"):
             log_data[log_key] = today_iso
             log_dirty = True
@@ -6745,6 +6870,7 @@ def run_due_date_auto_reminders(today=None):
 
     if log_dirty:
         save_reminder_log(log_data)
+    record_fee_notifications(notify_entries, today)
 
     logging.info(
         "Auto fee reminders (%s): checked=%d sent=%d in_app_only=%d failed=%d skipped=%d",
@@ -6757,6 +6883,7 @@ def run_due_date_auto_reminders(today=None):
         "in_app_only": in_app_only,
         "failed": failed_today,
         "skipped_already_sent": skipped,
+        "skipped_reminded_by_hand_today": skipped_manual_today,
         "extra_fee_reminders": extra_sent,
     }
 
