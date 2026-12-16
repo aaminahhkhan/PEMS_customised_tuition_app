@@ -391,7 +391,7 @@
       <div id="billing-tuition">
       <!-- Defaulters Banner (auto-hidden when 0 overdue) -->
       <div id="defaulters-alert-box" class="hidden mb-4 sm:mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800">
-        <div class="flex items-center justify-between">
+        <button type="button" id="defaulters-toggle" aria-expanded="false" aria-controls="defaulters-body" onclick="toggleDefaulters()" class="flex w-full items-center justify-between gap-3 text-left min-h-[44px]">
           <div class="flex items-center space-x-3">
             <span class="w-8 h-8 rounded-full bg-rose-200 flex items-center justify-center text-rose-700 font-bold">
               <i class="fa-solid fa-triangle-exclamation"></i>
@@ -401,10 +401,13 @@
               <p class="text-xs text-rose-600">The following families have passed their custom monthly due date without payment.</p>
             </div>
           </div>
-          <span id="defaulter-badge" class="px-3 py-1 bg-rose-600 text-white text-xs font-bold rounded-full">0 Families</span>
-        </div>
+          <span class="flex items-center gap-2 shrink-0">
+            <span id="defaulter-badge" class="px-3 py-1 bg-rose-600 text-white text-xs font-bold rounded-full">0 Families</span>
+            <span id="defaulters-label" class="text-xs font-bold text-rose-700">Show</span><i id="defaulters-chevron" class="fa-solid fa-chevron-down text-rose-600 transition-transform"></i>
+          </span>
+        </button>
 
-        <div class="mt-4 overflow-x-auto">
+        <div id="defaulters-body" class="hidden mt-4 overflow-x-auto">
           <table class="w-full text-xs text-left">
             <thead>
               <tr class="text-rose-500 uppercase font-semibold border-b border-rose-200">
@@ -4813,7 +4816,7 @@
       form.elements.subject_changes.checked = data.options.subject_changes;
       form.elements.test_applications.checked = data.options.test_applications;
       form.elements.show_packages.checked = data.options.show_packages;
-      renderParentRequests(data.requests);
+      renderParentRequests([...data.requests, ...(window.__parentRequests || []).filter(r => r.kind === "TEST_FEE_CHANGE")]);
     }
 
     async function loadParentEnrollmentOptions() {
@@ -5296,6 +5299,17 @@
           await openSessionRoster(id); return;
         } else if (act === "edit-session") {
           await editTestSession(id); return;
+        } else if (act === "notify-session") {
+          const again = (window.__testSessionsCache || []).find(x => x.id === id)?.announced_at;
+          if (!await appConfirm(again ? "Parents were already told about this test. Send the alert again?" : "Send every family with a child in this test an alert now?", { okText: "Send" })) return;
+          const res = await fetch(`/api/test-sessions/${encodeURIComponent(id)}/notify`, { method: "POST" });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Could not send.");
+          alert(`Sent to ${data.families} ${data.families === 1 ? "family" : "families"}.`);
+        } else if (act === "enable-option") {
+          const res = await fetch("/api/fee-plan/parent-options", { method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [b.dataset.option]: true }) });
+          if (!res.ok) throw new Error((await res.json()).error || "Could not turn it on.");
         } else if (act === "pkg-toggle") {
           await tfSavePackages(id, { show_to_parents: b.checked });
         } else if (act === "pkg-edit") {
@@ -5483,6 +5497,40 @@
       load();
     }
 
+    // Islamiat is for 9th and 1st Year, Pak Studies for 10th and 2nd Year (the class's "religion" in the fee plan).
+    // Only subjects some selected class takes are shown; ticked ones that no longer apply are dropped with a note.
+    function tfWireSubjects(form, planClasses) {
+      const religious = ["Islamiat", "Pak Studies"];
+      const blocked = c => { const r = planClasses?.[c]?.religion; return r ? religious.filter(x => x !== r) : []; };
+      const host = form.querySelector('[data-chips="subjects"]');
+      if (!host) return;
+      const note = document.createElement("p");
+      note.className = "hidden text-xs font-semibold text-amber-700"; note.setAttribute("role", "status");
+      host.after(note);
+      const dropped = new Set();
+      const apply = () => {
+        const classes = tfChecked(form, "classes");
+        const messages = [];
+        host.querySelectorAll("label").forEach(label => {
+          const input = label.querySelector("input"), subject = input.value;
+          if (!religious.includes(subject)) return;
+          const takers = classes.filter(c => !blocked(c).includes(subject));
+          const show = !classes.length || takers.length > 0;
+          label.classList.toggle("hidden", !show);
+          if (!show && input.checked) {
+            input.checked = false; dropped.add(subject);
+            messages.push(`${subject} was unticked because ${classes.join(", ")} ${classes.length > 1 ? "do" : "does"} not take it.`);
+          } else if (show && dropped.has(subject)) { input.checked = true; dropped.delete(subject); }
+          const mixed = classes.length > 1 && takers.length > 0 && takers.length < classes.length;
+          label.querySelector(".tf-chip").textContent = subject + (mixed ? ` · ${takers.join(", ")} only` : "");
+        });
+        note.textContent = messages.join(" ");
+        note.classList.toggle("hidden", !messages.length);
+      };
+      form.addEventListener("change", event => { if (event.target.name === "classes") apply(); });
+      apply();
+    }
+
     async function openNewTestSession() {
       try {
         const setRes = await fetch("/api/fee-plan/settings", { cache: "no-store" });
@@ -5520,6 +5568,7 @@
             <p class="text-xs text-slate-500" data-roster-hint></p>
             <div data-roster-list class="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2 text-sm"></div>
           </section>
+          <section class="space-y-2">${tfSwitch("notify", "Tell parents about this test", true, "One phone alert and bell message per family: the test, its date and the fee or package to look at. Nothing is sent for a test that is hidden from parents; you can send it later.")}</section>
           <details class="rounded-xl border border-slate-200 p-3">
             <summary class="cursor-pointer text-sm font-bold text-slate-700">More options</summary>
             <div class="mt-3 space-y-3">
@@ -5541,6 +5590,7 @@
           title: "New test session", subtitle: "Set up the test and its packages. Existing tuition fees are not changed.",
           body, okText: "Create test", wide: true,
           onMount(form) {
+            tfWireSubjects(form, settings.plan?.classes);
             tfWireGlobalSwitch(form);
             form.querySelectorAll("[data-template]").forEach(button => button.addEventListener("click", () => {
               const [a, b] = button.dataset.template.split("/");
@@ -5592,6 +5642,7 @@
             }
             payload.generate_fees = payload.package_mode === "TOPUP" || payload.compulsory;
             payload.student_ids = tfChecked(form, "roster");
+            payload.notify = el.notify.checked;
             const res = await fetch("/api/test-sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || "Could not create the test.");
@@ -5721,7 +5772,23 @@
       if (saved) await alert("Packages saved. Fees already added and requests already approved keep their old amounts.");
     }
 
-    function tfSessionCard(s, counts) {
+    // One line on each test card saying whether parents can see it, and the one switch that is missing.
+    function tfParentVisibility(s, packages, options) {
+      const pk = s.packages;
+      const box = (tone, icon, text, button) => `<p class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-${tone}-200 bg-${tone}-50 px-3 py-2 text-xs text-${tone}-900"><i class="fa-solid ${icon}"></i><span class="min-w-0 flex-1">${text}</span>${button || ""}</p>`;
+      if (packages) {
+        if (!pk.show_to_parents) return box("slate", "fa-eye-slash", "Parents cannot see this test yet. Turn on <b>Visible to parents</b> above when you are ready.");
+        if (!options.show_packages) return box("amber", "fa-triangle-exclamation", "Parents <b>cannot see the Packages tab</b> yet: the &ldquo;Packages tab for parents&rdquo; option is off.",
+          '<button type="button" data-tf-act="enable-option" data-option="show_packages" class="min-h-[36px] rounded-lg border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-100">Turn it on</button>');
+        return box("emerald", "fa-circle-check", `Parents of ${escapeHtml((s.classes || []).join(", "))} see this in their <b>Packages</b> tab${pk.allow_pick ? " and can untick subjects" : ""}. A parent who already has a fee for it can also untick subjects or skip the test on that fee line, and you approve it under Parent requests.`);
+      }
+      if (s.compulsory || s.packages?.mode === "TOPUP") return box("slate", "fa-circle-info", "Added automatically for the students you chose. A parent can ask to skip it from the fee line, and you approve it under Parent requests.");
+      if (!options.test_applications) return box("amber", "fa-triangle-exclamation", "Parents <b>cannot apply</b> for this test yet: &ldquo;Per-subject test applications&rdquo; is off.",
+        '<button type="button" data-tf-act="enable-option" data-option="test_applications" class="min-h-[36px] rounded-lg border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-100">Turn it on</button>');
+      return box("emerald", "fa-circle-check", "Parents can apply for this test from their portal.");
+    }
+
+    function tfSessionCard(s, counts, options) {
       const d = new Date(s.date + "T00:00:00");
       const pk = s.packages;
       const packages = pk?.mode === "PACKAGES";
@@ -5760,6 +5827,7 @@
               <p class="mt-1 text-[10px] text-slate-500">${split.custom ? "Your own split." : `In proportion to the test price list (${tfMoney(split.list_total)}).`}</p></details>` : ""}
           </div>`;
         }).join("")}</div>` : ""}
+        ${past ? "" : tfParentVisibility(s, packages, options)}
         <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <p class="mr-auto text-xs text-slate-600">
             ${c.PENDING ? `<span class="mr-2 rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">${c.PENDING} waiting</span>` : ""}
@@ -5767,6 +5835,7 @@
             <span>${s.fee_count} ${s.fee_count === 1 ? "fee" : "fees"} added</span></p>
           ${packages ? `<button type="button" data-tf-act="pkg-edit" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-pen mr-1"></i>Edit packages</button>` : ""}
           <button type="button" data-tf-act="enrol" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-user-plus mr-1"></i>Students</button>
+          ${past ? "" : `<button type="button" data-tf-act="notify-session" data-id="${escapeHtml(s.id)}" title="${s.announced_at ? "Parents were told on " + escapeHtml(String(s.announced_at).slice(0, 10)) + ". Send again?" : "Parents have not been told yet."}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-bell mr-1"></i>${s.announced_at ? "Notify parents again" : "Notify parents"}</button>`}
           <button type="button" data-tf-act="edit-session" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-pen-to-square mr-1"></i>Edit test</button>
           <button type="button" data-tf-act="del-session" data-id="${escapeHtml(s.id)}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50" aria-label="Delete test"><i class="fa-solid fa-trash"></i></button>
         </div>
@@ -5788,7 +5857,9 @@
         ]);
         const fees = feesRes.ok ? await feesRes.json() : [];
         const sessions = sessRes.ok ? await sessRes.json() : [];
-        const requests = reqRes.ok ? (await reqRes.json()).requests || [] : [];
+        const reqData = reqRes.ok ? await reqRes.json() : {};
+        const requests = reqData.requests || [];
+        window.__parentOptions = reqData.options || {};
         const counts = {};
         for (const row of requests) {
           if (!row.session_id) continue;
@@ -5799,7 +5870,7 @@
         const today = new Date().toISOString().slice(0, 10);
         const upcoming = sessions.filter(s => s.date >= today);
         const shown = upcoming.length ? upcoming : sessions.slice(-3);
-        list.innerHTML = shown.length ? shown.map(s => tfSessionCard(s, counts)).join("")
+        list.innerHTML = shown.length ? shown.map(s => tfSessionCard(s, counts, window.__parentOptions || {})).join("")
           : `<div class="rounded-2xl border-2 border-dashed border-slate-300 px-4 py-8 text-center">
               <i class="fa-solid fa-clipboard-list text-2xl text-slate-400"></i>
               <p class="mt-2 text-sm font-bold text-slate-700">No tests yet</p>
@@ -5835,6 +5906,62 @@
         : (pk.bundles || []).find(b => b.id === row.package)?.price ?? null;
     }
 
+    function setDefaultersOpen(open) {
+      document.getElementById("defaulters-body")?.classList.toggle("hidden", !open);
+      document.getElementById("defaulters-toggle")?.setAttribute("aria-expanded", String(open));
+      document.getElementById("defaulters-chevron")?.classList.toggle("rotate-180", open);
+      const label = document.getElementById("defaulters-label"); if (label) label.textContent = open ? "Hide" : "Show";
+      try { localStorage.setItem("pems-defaulters-open", open ? "1" : "0"); } catch (e) {}
+    }
+    function toggleDefaulters() {
+      setDefaultersOpen(document.getElementById("defaulters-body").classList.contains("hidden"));
+    }
+    try { setDefaultersOpen(localStorage.getItem("pems-defaulters-open") === "1"); } catch (e) {}
+
+    function changeItem(row) {
+      const skip = row.action === "skip";
+      const sent = row.sent_at ? new Date(row.sent_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+      const reviewedOn = row.reviewed_at ? new Date(row.reviewed_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+      const detail = skip ? `Not sitting the test: fee of ${tfMoney(row.old_amount)} would be removed`
+        : `Only ${escapeHtml((row.subjects || []).join(", "))}: ${tfMoney(row.old_amount)} becomes ${tfMoney(row.new_amount)}`;
+      return `<li class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-xs font-bold text-amber-800">${escapeHtml(window.__reqInitials(row.student_name))}</div>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-bold text-slate-900">${escapeHtml(row.student_name)} <span class="font-normal text-slate-500">· ${escapeHtml(row.session_title || "test")}</span></p>
+          <p class="mt-0.5 text-xs text-slate-600"><span class="rounded-full bg-amber-50 px-2 py-0.5 font-bold text-amber-800">${skip ? "Skip test" : "Change subjects"}</span> ${detail}${sent ? ` · sent ${escapeHtml(sent)}` : ""}</p>
+        </div>
+        ${row.status === "APPROVED" ? `<span class="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Approved${reviewedOn ? " " + escapeHtml(reviewedOn) : ""}</span>`
+          : row.status === "DECLINED" ? `<span class="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-800">Declined${reviewedOn ? " " + escapeHtml(reviewedOn) : ""}</span>`
+          : `<div class="flex gap-2">
+            <button type="button" data-fee-change="${escapeHtml(row.fee_id)}" data-action="approve" class="min-h-[40px] rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800">${skip ? "Remove fee" : "Approve"}</button>
+            <button type="button" data-fee-change="${escapeHtml(row.fee_id)}" data-action="decline" class="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Decline</button>
+          </div>`}
+      </li>`;
+    }
+
+    document.getElementById("parent-enrollment-requests").addEventListener("click", async event => {
+      const button = event.target.closest("[data-fee-change]");
+      if (!button) return;
+      const row = (window.__parentRequests || []).find(r => r.kind === "TEST_FEE_CHANGE" && r.fee_id === button.dataset.feeChange);
+      if (!row) return;
+      const approve = button.dataset.action === "approve";
+      const message = approve
+        ? (row.action === "skip" ? `Remove ${row.student_name}'s test fee of ${tfMoney(row.old_amount)}? The fee is waived, not deleted, and you can still see it in Test fees.`
+          : `Change ${row.student_name}'s fee from ${tfMoney(row.old_amount)} to ${tfMoney(row.new_amount)} for ${(row.subjects || []).join(", ")}?`)
+        : `Decline this request? ${row.student_name}'s fee stays as it is and the parent is told.`;
+      if (!await appConfirm(message, { okText: approve ? "Approve" : "Decline" })) return;
+      try {
+        const res = await fetch(`/api/test-fee-changes/${encodeURIComponent(row.fee_id)}/review`, { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: button.dataset.action }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not review this request.");
+        await loadParentRequests();
+        loadTestFees();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+
     function renderParentRequests(rows) {
       const list = document.getElementById("parent-enrollment-requests");
       const pending = rows.filter(row => !row.status || row.status === "PENDING")
@@ -5848,6 +5975,7 @@
       if (badge) { badge.textContent = pending.length; badge.classList.toggle("hidden", !pending.length); }
       const initials = name => String(name || "?").split(/\s+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
       const item = row => {
+        if (row.kind === "TEST_FEE_CHANGE") return changeItem(row);
         const price = row.status === "APPROVED" ? (row.test_fee ?? row.family_monthly_fee ?? row.monthly_fee) : tfRequestPrice(row);
         const what = row.package_label || parentRequestTypes[row.kind];
         const sent = row.sent_at ? new Date(row.sent_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
@@ -5870,6 +5998,7 @@
         </li>`;
       };
       window.__parentRequests = rows;
+      window.__reqInitials = initials;
       const filter = window.__reqFilter || "PENDING";
       const groups = { PENDING: pending, APPROVED: reviewed.filter(r => r.status === "APPROVED"),
         DECLINED: reviewed.filter(r => r.status === "DECLINED"), ALL: [...pending, ...reviewed] };
@@ -5891,11 +6020,13 @@
 
     async function loadParentRequests() {
       try {
-        const [response, sessions] = await Promise.all([fetch("/api/fee-plan/parent-options", { cache: "no-store" }),
-          window.__testSessionsCache ? null : fetch("/api/test-sessions", { cache: "no-store" })]);
+        const [response, sessions, changesRes] = await Promise.all([fetch("/api/fee-plan/parent-options", { cache: "no-store" }),
+          window.__testSessionsCache ? null : fetch("/api/test-sessions", { cache: "no-store" }),
+          fetch("/api/test-fee-changes", { cache: "no-store" })]);
         if (!response.ok) throw new Error("Could not load parent requests.");
         if (sessions?.ok) window.__testSessionsCache = await sessions.json();
-        renderParentRequests((await response.json()).requests);
+        const changes = changesRes.ok ? (await changesRes.json()).map(c => ({ ...c, kind: "TEST_FEE_CHANGE", month: "", class_level: "" })) : [];
+        renderParentRequests([...(await response.json()).requests, ...changes]);
       } catch (error) {
         document.getElementById("parent-enrollment-requests").textContent = error.message;
       }
@@ -6056,6 +6187,7 @@
             </div>
             <section class="space-y-2">${tfSection("", "Classes")}${tfChips("classes", classNames, session.classes)}</section>
             <section class="space-y-2">${tfSection("", "Subjects in this test")}${tfChips("subjects", subjects, session.subjects)}</section>`,
+          onMount(form) { tfWireSubjects(form, settings.plan?.classes); },
           async onSubmit(form) {
             const el = form.elements;
             const payload = { title: el.title.value.trim(), date: el.date.value, time: el.time.value.trim(),

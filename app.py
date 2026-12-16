@@ -47,7 +47,7 @@ if os.path.exists(_env_path):
                 os.environ.setdefault(_key.strip(), _value.strip())
 
 app = Flask(__name__)
-STATIC_ASSET_VERSION = "20261215-parent-1"
+STATIC_ASSET_VERSION = "20261216-parent-1"
 _env_secret_key = os.environ.get("SECRET_KEY", "").strip()
 if not _env_secret_key and os.environ.get("RENDER"):
     logging.warning(
@@ -5603,7 +5603,7 @@ def supabase_kv_prefetch(keys, *, timeout=4):
 
 PARENT_PORTAL_KV_KEYS = (
     "parent_enrollment_requests", "student_pricing", "parent_enrollment_options",
-    "fee_plan_versions", "fee_plan", "test_fees", "test_sessions", "combined_online_payments",
+    "fee_plan_versions", "fee_plan", "test_fees", "test_sessions", "combined_online_payments", "test_fee_changes",
 )
 
 
@@ -6410,8 +6410,15 @@ def _unpaid_extra_fees_by_family(today, exclude_family_ids=()):
     month = fee_plan.month_key(today)
     in_review = {charge["id"] for payment in _combined_payments().values() if payment.get("status") == "PENDING"
                  for charge in payment.get("charges", [])}
+    # A fee the parent has just asked to change, or a package request waiting for the academy, is about to
+    # change: reminding the old amount would be wrong, so wait for the review.
+    in_review |= {fid for fid, change in _test_fee_changes().items() if change.get("status") == "PENDING"}
+    waiting = {(key.split(":test:")[0], row.get("session_id")) for key, row in _fee_store_get("parent_enrollment_requests", {}).items()
+               if ":test:" in key and (row.get("status") or "PENDING") == "PENDING"}
     grouped = {}
     for fee in load_test_fees():
+        if (fee.get("student_id"), fee.get("session_id")) in waiting:
+            continue
         if (fee.get("status") != "PENDING" or fee.get("id") in in_review
                 or str(fee.get("billing_month") or "") > month
                 or fee.get("family_id") in exclude_family_ids or not fee.get("family_id")):
@@ -7659,7 +7666,7 @@ def parent_enrollment_request(student_id):
         package_choice = None
         if kind != "SUBJECTS" and test.get("packages"):
             package_choice = data.get("package")
-            visible = _public_packages(test, known_subjects, plan["choice_groups"])
+            visible = _public_packages(test, known_subjects, plan["choice_groups"], student["class_level"])
             bundles = {b["id"]: b for b in visible.get("bundles", [])}
             if package_choice in ("TUITION_TEST", "TEST_ONLY") and visible.get(
                     "tuition_test_price" if package_choice == "TUITION_TEST" else "test_only_price") is None:
@@ -7679,7 +7686,7 @@ def parent_enrollment_request(student_id):
         try:
             if package_choice:
                 chosen = (bundles[package_choice]["subjects"] if package_choice in bundles else test["subjects"])
-                subjects = _subjects_for_student(chosen, known_subjects, plan["choice_groups"])
+                subjects = _subjects_for_student(chosen, known_subjects, plan["choice_groups"], student["class_level"])
                 picked = data.get("subjects")
                 if test["packages"].get("allow_pick") and isinstance(picked, list) and picked:
                     if any(not isinstance(item, str) or item not in chosen for item in picked):
@@ -7719,8 +7726,9 @@ def parent_enrollment_request(student_id):
         "month": month, "options": options, "choice_groups": plan["choice_groups"],
         "tuition_subjects": fee_plan.offered_subjects(plan, student["class_level"]),
         "test_subjects": _offered_test_subjects(student["class_level"]) if options["test_applications"] else [],
-        "sessions": [{**{k: row[k] for k in ("id", "title", "date", "subjects")},
-                      "packages": _public_packages(row, known_subjects, plan["choice_groups"]) or None,
+        "sessions": [{**{k: row[k] for k in ("id", "title", "date")},
+                      "subjects": _subjects_for_class(row["subjects"], student["class_level"]),
+                      "packages": _public_packages(row, known_subjects, plan["choice_groups"], student["class_level"]) or None,
                       "allow_pick": bool((row.get("packages") or {}).get("allow_pick")),
                       "splits": ({key: value["lines"] for key, value in (_session_package_breakdowns(row, student["class_level"]) or {}).items()}
                                  if (row.get("packages") or {}).get("allow_pick") else None)}
@@ -7840,7 +7848,8 @@ def _student_subjects_for_tests(student, rec, plan, session_subjects, preference
         base = student.get("selected_subjects")
     else:
         base = fee_plan.offered_subjects(plan, student.get("class_level")) or session_subjects
-    return [s for s in session_subjects if s in (base or [])]
+    blocked = _class_blocked_subjects(student.get("class_level"))
+    return [s for s in session_subjects if s in (base or []) and s not in blocked]
 
 
 def _default_due_date(family, billing_month):
@@ -7942,6 +7951,27 @@ def _student_known_subjects(student, plan=None):
     return None
 
 
+def _class_blocked_subjects(class_level, plan=None):
+    """Subjects a class does not study: 9th and 1st Year take Islamiat, 10th and 2nd Year take Pak Studies
+    (the class's `religion` in the fee plan). Other classes are not restricted."""
+    religion = (((plan or load_fee_plan())["classes"]).get(class_level) or {}).get("religion")
+    return {"Islamiat", "Pak Studies"} - {religion} if religion else set()
+
+
+def _subjects_for_class(subjects, class_level):
+    blocked = _class_blocked_subjects(class_level)
+    return [s for s in subjects if s not in blocked]
+
+
+def _check_session_subjects(subjects, classes):
+    """Error text when a chosen subject is not studied by any of the session's classes."""
+    plan = load_fee_plan()
+    for subject in subjects:
+        if all(subject in _class_blocked_subjects(c, plan) for c in classes):
+            return f"{subject} is not taken by {', '.join(classes)}. Untick it, or add a class that takes it."
+    return None
+
+
 def _unfit_subjects(known, choice_groups):
     """Subjects the student does not take because they picked another one from its choice group
     (e.g. a Computer student does not take Biology)."""
@@ -7955,18 +7985,18 @@ def _unfit_subjects(known, choice_groups):
     return out
 
 
-def _subjects_for_student(subjects, known, choice_groups):
-    unfit = _unfit_subjects(known, choice_groups)
+def _subjects_for_student(subjects, known, choice_groups, class_level=None):
+    unfit = _unfit_subjects(known, choice_groups) | _class_blocked_subjects(class_level)
     return [s for s in subjects if s not in unfit]
 
 
-def _public_packages(row, known=None, choice_groups=None):
+def _public_packages(row, known=None, choice_groups=None, class_level=None):
     """Packages a parent may pick: only the ones the admin shows, and no bundle for a subject the
     student does not take (Biology-only is hidden from Computer students and the other way round)."""
     packages = row.get("packages")
     if not packages or packages.get("mode") != "PACKAGES":
         return {}
-    unfit = _unfit_subjects(known, choice_groups)
+    unfit = _unfit_subjects(known, choice_groups) | _class_blocked_subjects(class_level)
     bundles = []
     for bundle in packages.get("bundles", []):
         subjects = [s for s in bundle["subjects"] if s not in unfit]
@@ -8020,15 +8050,20 @@ def _session_package_breakdowns(row, class_level=None):
     packages = row.get("packages")
     if not packages or packages.get("mode") != "PACKAGES":
         return None
+    # Only the subjects this class studies share the price (a 1st Year split has no Pak Studies).
+    # Without a class (admin card), a one-class session uses that class; a mixed session shows all.
+    if class_level is None and len(row.get("classes") or []) == 1:
+        class_level = row["classes"][0]
     entry = fee_plan.pick_test_price_list(load_test_prices(), date.fromisoformat(row["date"])) or {}
     member = fee_plan.price_block(entry, class_level, "member").get("rates") or {}
     walkin = fee_plan.price_block(entry, class_level, "walkin").get("rates") or {}
     groups = load_fee_plan()["choice_groups"]
     splits = packages.get("splits") or {}
-    out = {"TUITION_TEST": _package_breakdown(packages["tuition_test_price"], row["subjects"], member, groups, splits.get("TUITION_TEST")),
-           "TEST_ONLY": _package_breakdown(packages["test_only_price"], row["subjects"], walkin, groups, splits.get("TEST_ONLY"))}
+    own = (lambda names: _subjects_for_class(names, class_level)) if class_level else (lambda names: list(names))
+    out = {"TUITION_TEST": _package_breakdown(packages["tuition_test_price"], own(row["subjects"]), member, groups, splits.get("TUITION_TEST")),
+           "TEST_ONLY": _package_breakdown(packages["test_only_price"], own(row["subjects"]), walkin, groups, splits.get("TEST_ONLY"))}
     for bundle in packages.get("bundles", []):
-        out[bundle["id"]] = _package_breakdown(bundle["price"], bundle["subjects"], walkin, groups, splits.get(bundle["id"]))
+        out[bundle["id"]] = _package_breakdown(bundle["price"], own(bundle["subjects"]), walkin, groups, splits.get(bundle["id"]))
     return out
 
 
@@ -8113,7 +8148,7 @@ def _generate_session_fees(session_row, billing_month, due_date, extra_student_i
         audience = ("walkin" if application["kind"] == "TEST_ONLY" else "member") if application else (
             "walkin" if stype == "TEST_ONLY" else "member")
         if session_row.get("packages") and not application:
-            subjects = _subjects_for_student(session_row["subjects"], _student_known_subjects(student), plan["choice_groups"])
+            subjects = _subjects_for_student(session_row["subjects"], _student_known_subjects(student), plan["choice_groups"], student.get("class_level"))
         if not subjects:
             if skipped is not None and not application:
                 skipped.append({"student_id": sid, "name": student.get("name", sid),
@@ -8314,6 +8349,9 @@ def test_sessions_collection():
     subjects = list(dict.fromkeys(str(s).strip()[:60] for s in data["subjects"] if str(s).strip()))
     if not classes or not subjects:
         return jsonify({"error": "Choose at least one class and one subject."}), 400
+    subject_error = _check_session_subjects(subjects, classes)
+    if subject_error:
+        return jsonify({"error": subject_error}), 400
     try:
         packages = _clean_session_packages(data, set(subjects))
     except ValueError as err:
@@ -8364,10 +8402,106 @@ def test_sessions_collection():
         if gen_err:
             return jsonify({"session": row, "warning": gen_err}), 201
         created_count = len(created)
+    if data.get("notify", True) is not False:
+        try:
+            _announce_test_session(row)
+        except Exception:
+            logging.exception("Could not announce the new test")
     result = {"session": row, "fees_created": created_count, "billing_month": billing_month}
     if skipped:
         result["skipped"] = skipped
     return jsonify(result), 201
+
+
+def _nice_date(iso):
+    try:
+        return date.fromisoformat(iso).strftime("%a %d %b")
+    except (TypeError, ValueError):
+        return iso or ""
+
+
+def _announce_test_session(session_row, *, force=False):
+    """Tell parents a test is being held: one push plus bell copy per family (not per child).
+
+    Automatic tests go to the families who got a fee (the message names the amount, read AFTER the fees exist);
+    optional and package tests go to every family with a child in the session's classes once the session is
+    open to parents. Excluded students and deactivated families are skipped. Sent once per session unless
+    `force` (the admin's "Notify parents again" button). Returns the number of families told."""
+    if session_row.get("announced_at") and not force:
+        return 0
+    if session_row.get("date", "") < pkt_today().isoformat():
+        return 0
+    fees = [f for f in load_test_fees() if f.get("session_id") == session_row["id"] and f.get("status") != "WAIVED"]
+    automatic = bool(session_row.get("compulsory"))
+    if not automatic and not _session_open_to_parents(session_row, _parent_enrollment_options()):
+        return 0
+    students, err = fetch_all("students", {"is_active": "eq.true", "select": "id,name,class_level,family_id"})
+    families, ferr = fetch_all("families", {"select": "id,is_active"})
+    if err or ferr:
+        return 0
+    inactive = {f["id"] for f in families or [] if f.get("is_active") is False}
+    excluded = set(session_row.get("excluded_student_ids") or [])
+    classes = set(session_row.get("classes") or [])
+    fees_by_family = {}
+    for fee in fees:
+        fees_by_family.setdefault(fee.get("family_id"), []).append(fee)
+    audience = {}
+    if not automatic:
+        for student in students or []:
+            if student.get("class_level") in classes and student["id"] not in excluded and student.get("family_id") not in inactive:
+                audience[student["family_id"]] = True
+    for family_id in fees_by_family:
+        if family_id and family_id not in inactive:
+            audience[family_id] = True
+    when = _nice_date(session_row.get("date"))
+    title = f"Test on {when}"
+    told = 0
+    for family_id in audience:
+        mine = fees_by_family.get(family_id) or []
+        if mine:
+            parts = ", ".join(f"{f.get('student_name') or 'your child'} Rs. {int(parse_money(f.get('amount') or 0)):,}" for f in mine)
+            body = (f"{session_row['title']} is on {when}. Fee: {parts}. "
+                    "Open the parent portal to see it and pay.")
+        else:
+            body = (f"{session_row['title']} is on {when} for {', '.join(session_row.get('classes') or [])}. "
+                    "Open the parent portal to choose your test package.")
+        _notify_family_async(family_id, title, body, tag=f"test-{session_row['id']}")
+        told += 1
+    sessions = load_test_sessions()
+    stored = next((row for row in sessions if row.get("id") == session_row["id"]), None)
+    if stored is not None:
+        stored.update(announced_at=pkt_now().isoformat(), announced_families=told)
+        session_row.update(announced_at=stored["announced_at"], announced_families=told)
+        _fee_store_set("test_sessions", sessions)
+    return told
+
+
+@app.route("/api/test-sessions/<session_id>/notify", methods=["POST"])
+@_lock_test_updates
+def notify_test_session(session_id):
+    row = next((s for s in load_test_sessions() if s.get("id") == session_id), None)
+    if not row:
+        return jsonify({"error": "Test session not found."}), 404
+    if row.get("date", "") < pkt_today().isoformat():
+        return jsonify({"error": "This test has already happened."}), 409
+    told = _announce_test_session(row, force=True)
+    if not told:
+        return jsonify({"error": "Nobody to tell yet. Hidden tests and tests with no fees are not announced."}), 409
+    return jsonify({"families": told})
+
+
+def _notify_new_session_fees(session_row, created):
+    """One message per family for fees added to an existing test (e.g. from the Students sheet)."""
+    per_family = {}
+    for fee in created or []:
+        per_family.setdefault(fee.get("family_id"), []).append(fee)
+    for family_id, fees in per_family.items():
+        if not family_id:
+            continue
+        parts = ", ".join(f"{f.get('student_name') or 'your child'} Rs. {int(parse_money(f.get('amount') or 0)):,}" for f in fees)
+        _notify_family_async(family_id, "Test fee added",
+                             f"{session_row['title']} on {_nice_date(session_row.get('date'))}: {parts}. Your tuition fee is not changed.",
+                             tag=f"test-fee-{session_row['id']}")
 
 
 def _session_candidates(classes):
@@ -8499,6 +8633,13 @@ def test_session_roster(session_id):
     if kept or "excluded_student_ids" in stored:
         stored["excluded_student_ids"] = sorted(kept)
         _fee_store_set("test_sessions", sessions)
+    if created:
+        _notify_new_session_fees(row, created)
+    for family_id in {f.get("family_id") for f in removable if f.get("family_id")}:
+        gone = [f for f in removable if f.get("family_id") == family_id]
+        _notify_family_async(family_id, "Test fee removed",
+                             f"{row['title']}: " + ", ".join(f"{f.get('student_name') or 'your child'} Rs. {int(parse_money(f.get('amount') or 0)):,}" for f in gone)
+                             + " removed from your fees. Your tuition fee is not changed.", tag=f"test-fee-removed-{session_id}")
     return jsonify({"added": len(created), "removed": len(removed_ids), "excluded": len(kept),
                     "refused": refused, "skipped": skipped, "billing_month": billing_month})
 
@@ -8546,6 +8687,10 @@ def test_session_edit(session_id):
         used = {name for bundle in (row.get("packages") or {}).get("bundles", []) for name in bundle["subjects"]} & removed_subjects
         if used:
             return jsonify({"error": "Remove " + ", ".join(sorted(used)) + " from the packages first (Edit packages), then take it out of the test."}), 400
+    if "subjects" in data or "classes" in data:
+        subject_error = _check_session_subjects(subjects, classes)
+        if subject_error:
+            return jsonify({"error": subject_error}), 400
 
     fees = load_test_fees()
     mine = [f for f in fees if f.get("session_id") == session_id]
@@ -8576,11 +8721,21 @@ def test_session_edit(session_id):
         if new_due:
             fee["due_date"] = new_due
     fees = [f for f in fees if f.get("id") not in leaving_ids]
+    moved = (test_date != row["date"]) or (test_time != row.get("time", ""))
     row.update(title=title, date=test_date, time=test_time, classes=classes, subjects=subjects)
     if leaving_ids:
         row["excluded_student_ids"] = sorted(set(row.get("excluded_student_ids") or []) | {f["student_id"] for f in leaving})
     _fee_store_set("test_sessions", sessions)
     _fee_store_set("test_fees", fees)
+    if moved and test_date >= pkt_today().isoformat():
+        left = {f.get("id") for f in leaving}
+        fam_rows, fam_err = fetch_all("families", {"select": "id,is_active"})
+        inactive = {f["id"] for f in (fam_rows or []) if f.get("is_active") is False}
+        for family_id in {f.get("family_id") for f in fees if f.get("session_id") == session_id
+                          and f.get("status") != "WAIVED" and f.get("id") not in left and f.get("family_id")} - inactive:
+            _notify_family_async(family_id, "Test date changed",
+                                 f"{title} is now on {_nice_date(test_date)}" + (f" at {test_time}" if test_time else "") + ".",
+                                 tag=f"test-moved-{session_id}")
     return jsonify({"session": row, "removed_unpaid_fees": len(leaving_ids), "due_date_changed": len(due_changes)})
 
 
@@ -8613,6 +8768,8 @@ def test_session_add_fees(session_id):
     if not created and skipped and all("only for" in item["reason"] for item in skipped):
         return jsonify({"error": "Only students in " + ", ".join(row["classes"]) + " can be added to this test. "
                                  "The ones you chose are in other classes."}), 400
+    if created:
+        _notify_new_session_fees(row, created)
     return jsonify({"fees_created": len(created), "billing_month": billing_month, "skipped": skipped})
 
 
@@ -8642,6 +8799,11 @@ def test_session_packages(session_id):
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
     _fee_store_set("test_sessions", sessions)
+    if current.get("show_to_parents") is not True and row["packages"].get("show_to_parents") is True and not row.get("announced_at"):
+        try:
+            _announce_test_session(row)       # first time the test becomes visible: tell the parents once
+        except Exception:
+            logging.exception("Could not announce the test")
     return jsonify({"session": {**row, "package_breakdown": _session_package_breakdowns(row)}})
 
 
@@ -8767,6 +8929,32 @@ def _notify_family_async(family_id, title, body, tag):
         threading.Thread(target=_send, daemon=True).start()
 
 
+def _notify_fee_edit(before, after):
+    """One message for an admin edit of a test fee, worded from the fee AS SAVED (never the old values).
+    Fees billed in a later month are still hidden from parents, so they get nothing yet."""
+    family_id = after.get("family_id")
+    if not family_id or str(after.get("billing_month") or "") > fee_plan.month_key(pkt_today()):
+        return
+    name = f"{after.get('title')} for {after.get('student_name') or 'your child'}"
+    amount = lambda fee: f"Rs. {int(parse_money(fee.get('amount') or 0)):,}"
+    if before.get("status") != "WAIVED" and after.get("status") == "WAIVED":
+        title, body = "Test fee removed", f"{name} ({amount(before)}) was removed from your fees."
+    elif before.get("status") == "WAIVED" and after.get("status") == "PENDING":
+        title, body = "Test fee added", f"{name}: {amount(after)}, due {_nice_date(after.get('due_date'))}."
+    elif before.get("status") != "PAID" and after.get("status") == "PAID":
+        title, body = "Payment received", f"Thank you. {name} ({amount(after)}) is marked paid."
+    elif after.get("status") == "PENDING" and (before.get("amount") != after.get("amount") or before.get("due_date") != after.get("due_date")):
+        changes = []
+        if before.get("amount") != after.get("amount"):
+            changes.append(f"now {amount(after)} (was {amount(before)})")
+        if before.get("due_date") != after.get("due_date"):
+            changes.append(f"due {_nice_date(after.get('due_date'))}")
+        title, body = "Test fee updated", f"{name} is " + ", ".join(changes) + "."
+    else:
+        return
+    _notify_family_async(family_id, title, body, tag=f"fee-edit-{after.get('id')}")
+
+
 @app.route("/api/test-fees/<fee_id>", methods=["PATCH", "DELETE"])
 @_lock_test_updates
 def test_fee_item(fee_id):
@@ -8781,10 +8969,16 @@ def test_fee_item(fee_id):
         if target.get("status") == "PAID":
             return jsonify({"error": "A paid test fee cannot be deleted. Mark it unpaid first."}), 409
         _fee_store_set("test_fees", [f for f in fees if f.get("id") != fee_id])
+        if target.get("status") == "PENDING":
+            _notify_family_async(target.get("family_id"), "Test fee removed",
+                                 f"{target.get('title')} for {target.get('student_name') or 'your child'} "
+                                 f"(Rs. {int(parse_money(target.get('amount') or 0)):,}) was removed from your fees.",
+                                 tag=f"fee-removed-{fee_id}")
         return jsonify({"success": True})
     data, json_err = require_json_object()
     if json_err:
         return json_err
+    before = dict(target)
     try:
         if "amount" in data:
             target["amount"] = parse_money(data["amount"], allow_zero=False)
@@ -8812,6 +9006,7 @@ def test_fee_item(fee_id):
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
     _fee_store_set("test_fees", fees)
+    _notify_fee_edit(before, target)
     return jsonify(target)
 
 
@@ -8982,24 +9177,75 @@ def _parent_test_schedule(family, pricing):
                      if fee.get("family_id") == family["id"]}
     tuition_classes = {student.get("class_level") for student in family["students"]
                        if pricing.get(student["id"], {}).get("type") != "TEST_ONLY"}
-    return [{key: row.get(key) for key in ("id", "title", "date", "time", "subjects")}
+    my_classes = {student.get("class_level") for student in family["students"]}
+
+    def shown(row):
+        mine = [c for c in row.get("classes", []) if c in my_classes] or list(my_classes)
+        return [sub for sub in row.get("subjects", []) if any(sub not in _class_blocked_subjects(c) for c in mine)]
+
+    return [{**{key: row.get(key) for key in ("id", "title", "date", "time")}, "subjects": shown(row)}
             for row in sorted(load_test_sessions(), key=lambda row: row.get("date", ""))
             if row.get("date", "") >= today and (row["id"] in registrations or
                 (row.get("compulsory") and tuition_classes.intersection(row.get("classes", []))))]
 
 
+def _test_fee_changes():
+    data = _fee_store_get("test_fee_changes", {})
+    return data if isinstance(data, dict) else {}
+
+
+def _fee_in_pending_payment(fee):
+    pending = _pending_combined_payment(fee.get("family_id"))
+    return bool(pending and any(charge["id"] == fee.get("id") for charge in pending["charges"]))
+
+
+def _fee_is_changeable(fee, session_row):
+    """A parent may ask to change a test fee only while it is unpaid, not in a payment waiting for
+    approval, and the test has not happened yet."""
+    return bool(fee.get("status") == "PENDING" and session_row
+                and session_row.get("date", "") >= pkt_today().isoformat()
+                and not _fee_in_pending_payment(fee))
+
+
+def _fee_change_quote(fee, session_row, subjects, class_level):
+    """New amount if only `subjects` are kept. Returns (amount, error)."""
+    packages = session_row.get("packages")
+    audience = fee.get("audience") or "member"
+    if packages:
+        key = "TUITION_TEST" if audience == "member" else "TEST_ONLY"
+        full = packages["tuition_test_price"] if audience == "member" else packages["test_only_price"]
+        if set(subjects) == set(fee.get("subjects") or []):
+            return fee.get("amount"), None
+        if not packages.get("allow_pick") or packages.get("mode") != "PACKAGES" or float(fee.get("amount") or 0) != float(full):
+            return None, "This test is priced as a package. Please ask the academy to change the subjects."
+        picked = _picked_package_fee(session_row, key, subjects, class_level)
+        return (picked if picked is not None else full), None
+    result = fee_plan.compute_test_fee(load_test_prices(), date.fromisoformat(session_row["date"]), audience,
+                                       subjects, class_level)
+    if not result.get("ok"):
+        return None, result.get("error") or "Could not price those subjects."
+    return result["fee"], None
+
+
 def _parent_test_fees(family_id):
     """Test fee lines visible to a parent (never exposes the internal compulsory flag)."""
     current = fee_plan.month_key(pkt_today())
+    sessions = {row["id"]: row for row in load_test_sessions()}
+    changes = _test_fee_changes()
     visible = []
     for fee in load_test_fees():
         if fee.get("family_id") != family_id or fee.get("status") == "WAIVED":
             continue
         if str(fee.get("billing_month") or "") > current:
             continue
+        session_row = sessions.get(fee.get("session_id"))
+        changeable = _fee_is_changeable(fee, session_row)
+        packages = (session_row or {}).get("packages")
+        change = changes.get(fee.get("id"))
         visible.append({
             "id": fee.get("id"),
             "session_id": fee.get("session_id"),
+            "student_id": fee.get("student_id"),
             "billing_month": fee.get("billing_month"),
             "title": fee.get("title"),
             "student_name": fee.get("student_name"),
@@ -9007,8 +9253,137 @@ def _parent_test_fees(family_id):
             "amount": fee.get("amount"),
             "due_date": fee.get("due_date"),
             "status": fee.get("status"),
+            "can_change": changeable,
+            "can_pick_subjects": bool(changeable and len(fee.get("subjects") or []) > 1
+                                      and (not packages or (packages.get("allow_pick") and packages.get("mode") == "PACKAGES"))),
+            "change_request": ({k: change.get(k) for k in ("action", "subjects", "new_amount", "status", "decline_note")}
+                               if change and change.get("status") in ("PENDING", "DECLINED") else None),
         })
     return sorted(visible, key=lambda f: f.get("due_date") or "")
+
+
+@app.route("/api/parent/test-fee/<fee_id>/change", methods=["POST", "DELETE"])
+def parent_test_fee_change(fee_id):
+    family_id, error = _require_parent_family_id()
+    if error:
+        return error
+    if not family_id:
+        return jsonify({"error": "Parent login required."}), 401
+    with _fee_store_lock:
+        fee = next((f for f in load_test_fees() if f.get("id") == fee_id and f.get("family_id") == family_id), None)
+        if not fee:
+            return jsonify({"error": "Test fee not found."}), 404
+        session_row = next((row for row in load_test_sessions() if row["id"] == fee.get("session_id")), None)
+        changes = _test_fee_changes()
+        if request.method == "DELETE":
+            if changes.get(fee_id, {}).get("status") != "PENDING":
+                return jsonify({"error": "There is no waiting request to withdraw."}), 404
+            changes.pop(fee_id)
+            _fee_store_set("test_fee_changes", changes)
+            return jsonify({"success": True})
+        if not _fee_is_changeable(fee, session_row):
+            return jsonify({"error": "This fee can no longer be changed here. Please contact the academy."}), 409
+        data, json_err = require_json_object()
+        if json_err:
+            return json_err
+        action = data.get("action")
+        if action not in ("subjects", "skip"):
+            return jsonify({"error": "Choose which subjects to keep, or that your child is not sitting the test."}), 400
+        record = {"fee_id": fee_id, "session_id": fee["session_id"], "session_title": (session_row or {}).get("title", ""),
+                  "family_id": family_id, "student_id": fee.get("student_id"), "student_name": fee.get("student_name"),
+                  "old_subjects": fee.get("subjects") or [], "old_amount": fee.get("amount"),
+                  "action": action, "status": "PENDING", "sent_at": pkt_now().isoformat()}
+        if action == "subjects":
+            chosen = data.get("subjects")
+            if (not isinstance(chosen, list) or not chosen or any(not isinstance(item, str) for item in chosen)
+                    or not set(chosen).issubset(fee.get("subjects") or [])):
+                return jsonify({"error": "Choose at least one of the subjects on this fee."}), 400
+            chosen = [item for item in fee["subjects"] if item in chosen]
+            if set(chosen) == set(fee["subjects"]):
+                return jsonify({"error": "All subjects are still ticked. Untick one, or choose not to sit the test."}), 400
+            student = _fetch_student_with_family(fee.get("student_id"))
+            if not student or student.get("family_id") != family_id:
+                return jsonify({"error": "Student not found."}), 404
+            amount, quote_error = _fee_change_quote(fee, session_row, chosen, student.get("class_level"))
+            if quote_error:
+                return jsonify({"error": quote_error}), 409
+            record.update(subjects=chosen, new_amount=amount, class_level=student.get("class_level"))
+            if data.get("preview") is True:
+                return jsonify({"preview": True, "subjects": chosen, "new_amount": amount, "old_amount": fee.get("amount")})
+        elif data.get("preview") is True:
+            return jsonify({"preview": True, "new_amount": 0, "old_amount": fee.get("amount")})
+        _fee_store_set("test_fee_changes", {**changes, fee_id: record})
+    return jsonify({"success": True, "request": record})
+
+
+@app.route("/api/test-fee-changes", methods=["GET"])
+def list_test_fee_changes():
+    rows = sorted(_test_fee_changes().values(), key=lambda row: row.get("sent_at") or "", reverse=True)
+    return jsonify(rows)
+
+
+@app.route("/api/test-fee-changes/<fee_id>/review", methods=["POST"])
+@_lock_test_updates
+def review_test_fee_change(fee_id):
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    action = data.get("action")
+    if action not in ("approve", "decline"):
+        return jsonify({"error": "Choose approve or decline."}), 400
+    changes = _test_fee_changes()
+    change = changes.get(fee_id)
+    if not change:
+        return jsonify({"error": "Request not found."}), 404
+    if change.get("status") != "PENDING":
+        return jsonify({"request": change})
+    fees = load_test_fees()
+    fee = next((f for f in fees if f.get("id") == fee_id), None)
+    if action == "approve":
+        session_row = next((row for row in load_test_sessions() if row["id"] == change.get("session_id")), None)
+        if not fee or not _fee_is_changeable(fee, session_row):
+            return jsonify({"error": "The fee was paid, removed or is in a payment waiting for approval, or the test has passed. Decline this request or sort the fee out first."}), 409
+        if change["action"] == "skip":
+            fee.update(status="WAIVED", waived_reason="Parent will not sit this test (approved)",
+                       waived_at=pkt_now().isoformat())
+        else:
+            amount, quote_error = _fee_change_quote(fee, session_row, change["subjects"], change.get("class_level"))
+            if quote_error:
+                return jsonify({"error": quote_error}), 409
+            fee.update(subjects=change["subjects"], amount=amount, status="PENDING" if amount else "WAIVED")
+        _fee_store_set("test_fees", fees)
+        change.update(status="APPROVED", reviewed_at=pkt_now().isoformat())
+    else:
+        note = parse_text(data.get("note", ""), "Note", required=False, max_len=200) if isinstance(data.get("note", ""), str) else ""
+        change.update(status="DECLINED", reviewed_at=pkt_now().isoformat(), decline_note=note)
+    _fee_store_set("test_fee_changes", {**changes, fee_id: change})
+    _notify_test_fee_change(change, fee)
+    return jsonify({"request": change})
+
+
+def _notify_test_fee_change(change, fee):
+    who = change.get("student_name") or "your child"
+    test = change.get("session_title") or "the test"
+    if change["status"] == "APPROVED" and change["action"] == "skip":
+        title, body = "Test fee removed", f"{who} is not sitting {test}. The fee is removed."
+    elif change["status"] == "APPROVED":
+        title = "Test fee updated"
+        body = f"{test} for {who} is now Rs. {int(float((fee or {}).get('amount') or 0)):,} for {', '.join(change['subjects'])}."
+    else:
+        title = "Test fee change not approved"
+        body = f"The academy kept the original fee for {who}. " + (change.get("decline_note") or "Please contact the office for details.")
+    family_id = change.get("family_id")
+
+    def _send():
+        try:
+            send_push_to_family(family_id, title, body, url="/parent", tag=f"tfc-{change.get('fee_id')}")
+        except Exception:
+            logging.exception("Could not send test fee change notification")
+
+    if app.config.get("TESTING"):
+        _send()
+    else:
+        threading.Thread(target=_send, daemon=True).start()
 
 
 if __name__ == "__main__":

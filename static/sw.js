@@ -1,5 +1,5 @@
 // PEMS Academy PWA Service Worker (Role-Isolated Offline Caches + Fast Static Cache + Web Push)
-const STATIC_ASSET_VERSION = "20261215-parent-1";
+const STATIC_ASSET_VERSION = "20261216-parent-1";
 const STATIC_CACHE_NAME = "pems-static-v9";
 const PARENT_CACHE_NAME = "pems-parent-v9";
 const TEACHER_CACHE_NAME = "pems-teacher-v9";
