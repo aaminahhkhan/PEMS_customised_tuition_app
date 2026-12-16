@@ -3021,7 +3021,7 @@
         countsEl.innerHTML = `
           <button type="button" onclick="toggleFeeStatusPill('UNPAID')" title="Click to show Pending only" class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 transition cursor-pointer ${unpaidActive}">${totalUnpaidCount} Pending</button>
           <button type="button" onclick="toggleFeeStatusPill('PAID')" title="Click to show Paid only" class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 transition cursor-pointer ${paidActive}">${totalPaidCount} Paid (Rs. ${totalCollected.toLocaleString()})</button>
-          ${feeNotifiedLoaded ? `<button type="button" onclick="toggleFeeStatusPill('NOT_REMINDED')" title="Unpaid families who have not been sent a fee reminder today" class="px-3 py-1 rounded-full bg-slate-100 text-slate-700 transition cursor-pointer ${statusFilter === "NOT_REMINDED" ? "ring-2 ring-slate-500 shadow-sm" : "opacity-90 hover:opacity-100"}">${notRemindedCount} Not reminded today</button>` : ""}
+          ${feeNotifiedLoaded ? `<button type="button" onclick="toggleFeeStatusPill('NOT_REMINDED')" title="Unpaid families who have not had a fee reminder today" class="px-3 py-1 rounded-full bg-slate-100 text-slate-700 transition cursor-pointer ${statusFilter === "NOT_REMINDED" ? "ring-2 ring-slate-500 shadow-sm" : "opacity-90 hover:opacity-100"}">${notRemindedCount} Still to remind</button>` : ""}
         `;
       }
 
@@ -3149,6 +3149,7 @@
       }
       feeTbody.innerHTML = html;
       if (mobFeesEl) mobFeesEl.innerHTML = mobHtml;
+      renderFeeNotifiedSummary();
     }
 
     async function toggleFeePaid(familyId, studentId, checkbox, methodSelectId) {
@@ -4057,41 +4058,45 @@
       try { return new Date(iso).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Karachi" }); }
       catch (e) { return String(iso || "").slice(11, 16); }
     };
-    const feeNotifyType = row => `${row.kind === "overdue" ? "Overdue" : "Reminder"}${row.what === "extra" ? " (test/other fee)" : ""}`;
-    const feeNotifySource = row => row.source === "manual" ? "Sent by you" : "Automatic";
-    const feeNotifyPhone = row => row.phone === "sent"
-      ? `Sent to phone${row.devices > 1 ? ` (${row.devices} devices)` : ""}`
-      : row.phone === "no_device" ? "No phone registered: in-app bell only" : "Phone push failed: in-app bell only";
-    const feeNotifyLine = row => `${feeNotifyTime(row.at)} · ${feeNotifyType(row)} · ${feeNotifySource(row)} · ${feeNotifyPhone(row)}`;
-
+    const feeNotifyOnPhone = rows => rows.some(row => row.phone === "sent");
+    const feeNotifyWhat = row => (row.kind === "overdue" ? "Overdue notice" : "Fee reminder") + (row.what === "extra" ? " (test/other fee)" : "");
+    const feeNotifyBy = row => row.source === "manual" ? "sent by you" : "sent automatically";
+    // Plain one-line history, used in tooltips and pop-ups: "9:30 am, Overdue notice, sent automatically"
+    const feeNotifyLine = row => `${feeNotifyTime(row.at)}, ${feeNotifyWhat(row)}, ${feeNotifyBy(row)}`;
     function feeNotifiedBadge(familyId) {
       const rows = feeNotifiedRows(familyId);
       if (!rows.length) return "";
       const last = rows[rows.length - 1];
-      const phoned = rows.some(row => row.phone === "sent");
-      const tone = phoned ? "bg-sky-50 text-sky-800 border-sky-200" : "bg-amber-50 text-amber-800 border-amber-200";
-      const detail = rows.map(feeNotifyLine).join("\n");
-      const count = rows.length > 1 ? ` · ${rows.length}×` : "";
-      return `<span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${tone}" title="${escapeHtml(detail)}"><i class="fa-solid fa-bell" aria-hidden="true"></i>Reminded ${escapeHtml(feeNotifyTime(last.at))}${count}${phoned ? "" : " · app only"}</span>`;
+      const phoned = feeNotifyOnPhone(rows);
+      const tone = phoned ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-amber-50 text-amber-800 border-amber-200";
+      const tip = rows.map(feeNotifyLine).join("\n") + (phoned ? "\nReached their phone." : "\nNot on their phone: they will see it in the app.");
+      return `<span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${tone}" title="${escapeHtml(tip)}">✓ Reminded ${escapeHtml(feeNotifyTime(last.at))}${rows.length > 1 ? ` (${rows.length} times)` : ""}${phoned ? "" : " · app only"}</span>`;
     }
 
     function renderFeeNotifiedSummary() {
       const box = document.getElementById("fee-notified-summary");
       if (!box) return;
       if (!feeNotifiedLoaded) { box.classList.add("hidden"); return; }
-      const sum = feeNotifiedSummary || {};
       box.classList.remove("hidden");
-      if (!sum.families) {
-        box.innerHTML = `<div class="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"><i class="fa-regular fa-bell" aria-hidden="true"></i><span><b>No fee reminders sent yet today.</b> Automatic reminders and the ones you send will show here.</span></div>`;
+      const families = Object.values(feeNotifiedToday);
+      if (!families.length) {
+        box.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+            <span class="font-bold text-slate-700">🔔 No fee reminders sent today yet</span></div>`;
         return;
       }
-      const parts = [];
-      const kinds = [sum.auto ? `${sum.auto} automatic` : "", sum.manual ? `${sum.manual} sent by you` : ""].filter(Boolean).join(", ");
-      if (kinds) parts.push(`${sum.reminders} ${sum.reminders === 1 ? "reminder" : "reminders"}: ${kinds}`);
-      if (sum.in_app_only) parts.push(`${sum.in_app_only} with no phone alert, app bell only`);
-      box.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-          <span class="flex items-center gap-2"><i class="fa-solid fa-bell" aria-hidden="true"></i><span><b>Reminders sent today to ${sum.families} ${sum.families === 1 ? "family" : "families"}</b>${parts.length ? ` <span class="text-sky-700">(${parts.join("; ")})</span>` : ""}</span></span>
-          <button type="button" onclick="openFeeNotifiedSheet()" class="min-h-[32px] rounded-lg bg-white px-3 py-1 font-bold text-sky-800 border border-sky-200 hover:bg-sky-100">See who</button>
+      const onPhone = families.filter(feeNotifyOnPhone).length;
+      const appOnly = families.length - onPhone;
+      const lastAt = families.map(rows => rows[rows.length - 1].at).sort().pop();
+      box.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+          <div>
+            <p class="text-sm font-extrabold text-emerald-900">🔔 ${families.length} ${families.length === 1 ? "family" : "families"} reminded today</p>
+            <p class="text-xs text-emerald-800">Last one at ${escapeHtml(feeNotifyTime(lastAt))}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            ${onPhone ? `<span class="rounded-full bg-white border border-emerald-200 px-3 py-1 font-bold text-emerald-800">✓ ${onPhone} on phone</span>` : ""}
+            ${appOnly ? `<span class="rounded-full bg-white border border-amber-200 px-3 py-1 font-bold text-amber-800" title="These parents have not turned on phone notifications, so they will see it when they open the app.">${appOnly} in app only</span>` : ""}
+            <button type="button" onclick="openFeeNotifiedSheet()" class="rounded-full bg-emerald-700 px-3 py-1 font-bold text-white hover:bg-emerald-800">See list</button>
+          </div>
         </div>`;
     }
 
@@ -4110,34 +4115,38 @@
       if (typeof renderFeesTable === "function" && currentFeesList.length) renderFeesTable();
     }
 
+    const feeFamilyName = (familyId, rows = feeNotifiedRows(familyId)) =>
+      (rows.length && rows[rows.length - 1].guardian_name) || currentFeesList.find(f => f.family_id === familyId)?.guardian_name || "This family";
+
     function openFeeNotifiedSheet() {
-      const rows = Object.entries(feeNotifiedToday).map(([familyId, entries]) => ({ familyId, entries, last: entries[entries.length - 1] }))
-        .sort((a, b) => String(b.last.at).localeCompare(String(a.last.at)));
-      const body = rows.length ? `<ul class="divide-y divide-slate-100">${rows.map(({ familyId, entries }) => {
-          const name = entries[entries.length - 1].guardian_name || currentFeesList.find(f => f.family_id === familyId)?.guardian_name || "Family";
-          return `<li class="py-2.5"><p class="text-sm font-bold text-slate-900">${escapeHtml(name)}${entries.length > 1 ? ` <span class="text-xs font-semibold text-amber-700">${entries.length} reminders today</span>` : ""}</p>
-            ${entries.slice().reverse().map(row => `<p class="mt-0.5 text-xs ${row.phone === "sent" ? "text-slate-600" : "text-amber-700"}">${escapeHtml(feeNotifyLine(row))}</p>`).join("")}</li>`;
+      const rows = Object.entries(feeNotifiedToday).map(([familyId, entries]) => ({ familyId, entries }))
+        .sort((a, b) => String(b.entries[b.entries.length - 1].at).localeCompare(String(a.entries[a.entries.length - 1].at)));
+      const body = rows.length ? `<ul class="space-y-2">${rows.map(({ familyId, entries }) => {
+          const phoned = feeNotifyOnPhone(entries);
+          return `<li class="rounded-xl border border-slate-200 px-3 py-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-sm font-bold text-slate-900">${escapeHtml(feeFamilyName(familyId, entries))}</p>
+              <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${phoned ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}">${phoned ? "✓ On phone" : "In app only"}</span>
+            </div>
+            ${entries.slice().reverse().map(row => `<p class="mt-0.5 text-xs text-slate-600">${escapeHtml(feeNotifyLine(row))}</p>`).join("")}
+          </li>`;
         }).join("")}</ul>`
-        : `<p class="text-sm text-slate-500">No fee reminders have been sent today.</p>`;
+        : `<p class="text-sm text-slate-500">No fee reminders sent today yet.</p>`;
       return pemsSheet({
-        title: "Fee reminders sent today",
-        subtitle: "Automatic and manual fee reminders. \"Sent to phone\" means the push service accepted it; the parent also sees every reminder in the app's bell.",
+        title: `Reminded today (${rows.length})`,
+        subtitle: "\"In app only\" means the parent has not turned on phone notifications. They still see it when they open the app.",
         body, okText: "Close", onSubmit: () => true,
+        onMount: form => form.querySelectorAll("[data-sheet-cancel]")[1]?.remove(),
       });
     }
 
     function feeReminderResultText(data) {
-      const lines = [];
-      if (data.targets) {
-        lines.push(`Reminder sent to ${data.targets} ${data.targets === 1 ? "family" : "families"}.`);
-        if (data.families_phone) lines.push(`• ${data.families_phone} got a phone notification.`);
-        if (data.families_no_device) lines.push(`• ${data.families_no_device} have no phone registered, so they will see it in the app's bell only.`);
-        if (data.families_failed) lines.push(`• ${data.families_failed} phone push failed; they will see it in the app's bell.`);
-      } else {
-        lines.push("No reminder was sent.");
-      }
-      if (data.skipped_notified_today) lines.push(`Skipped ${data.skipped_notified_today} already reminded today.`);
-      if (data.errors && data.errors.length) lines.push(`\nError details:\n${data.errors.join("\n")}`);
+      if (!data.targets) return data.skipped_notified_today ? "Nothing sent: everyone was already reminded today." : "Nothing sent: no unpaid families to remind.";
+      const lines = [`Done! ${data.targets} ${data.targets === 1 ? "family" : "families"} reminded.`];
+      if (data.families_phone) lines.push(`✓ ${data.families_phone} got it on their phone`);
+      const appOnly = (data.families_no_device || 0) + (data.families_failed || 0);
+      if (appOnly) lines.push(`• ${appOnly} will see it in the app only (phone notifications not on)`);
+      if (data.skipped_notified_today) lines.push(`• ${data.skipped_notified_today} skipped: already reminded today`);
       return lines.join("\n");
     }
 
@@ -4155,10 +4164,10 @@
         if (!sendAll) {
           let { res, data } = await postFeeReminder({ family_id: familyId });
           if (res.status === 409 && data.already_notified_today) {
-            const name = data.last?.guardian_name || currentFeesList.find(f => f.family_id === familyId)?.guardian_name || "This family";
-            const history = (data.entries || []).map(row => `• ${feeNotifyLine(row)}`).join("\n");
-            const again = await appConfirm(`${name} was already sent a fee reminder today:\n${history}\n\nSend another reminder now?`,
-              { title: "Already reminded today", okText: "Send again", cancelText: "Don't send" });
+            const entries = data.entries || [];
+            const times = entries.map(row => feeNotifyTime(row.at)).join(" and ");
+            const again = await appConfirm(`${feeFamilyName(familyId, entries)} was already reminded today at ${times}.\n\nRemind them again?`,
+              { title: "Already reminded today", okText: "Remind again", cancelText: "No, leave it" });
             if (!again) return;
             ({ res, data } = await postFeeReminder({ family_id: familyId, resend_confirmed: true }));
           }
@@ -4170,30 +4179,32 @@
         if (!preview.res.ok) throw new Error(preview.data.error || "Could not check who to remind.");
         const total = preview.data.targets || 0;
         const already = preview.data.already_notified_today || [];
+        const fresh = total - already.length;
         if (!total) { alert("No unpaid families to remind right now."); return; }
         let includeNotified = false;
         if (!already.length) {
-          if (!await appConfirm(`Send a fee reminder to ${total} unpaid ${total === 1 ? "family" : "families"}? None of them has been reminded today.`,
-            { title: "Send fee reminders", okText: `Send to ${total}` })) return;
+          if (!await appConfirm(`Remind ${total} unpaid ${total === 1 ? "family" : "families"}?`,
+            { title: "Send fee reminders", okText: `Remind ${total}`, cancelText: "Cancel" })) return;
+        } else if (!fresh) {
+          if (!await appConfirm(`All ${total} unpaid ${total === 1 ? "family was" : "families were"} already reminded today.\n\nRemind them again?`,
+            { title: "Already reminded today", okText: "Remind all again", cancelText: "No, leave it" })) return;
+          includeNotified = true;
         } else {
-          const fresh = total - already.length;
-          const names = already.map(row => `<li>${escapeHtml(row.guardian_name || "Family")} <span class="text-slate-500">· ${escapeHtml(feeNotifyLine(row.entries[row.entries.length - 1]))}</span></li>`).join("");
+          const names = already.map(row => `<li class="flex justify-between gap-2"><span>${escapeHtml(row.guardian_name || "Family")}</span><span class="text-slate-500">${escapeHtml(feeNotifyTime(row.entries[row.entries.length - 1].at))}</span></li>`).join("");
           const choice = await pemsSheet({
-            title: "Some families were already reminded today",
-            subtitle: `${total} unpaid ${total === 1 ? "family" : "families"} to remind. ${already.length} already got a fee reminder today.`,
-            okText: "Continue",
-            body: `<fieldset class="space-y-2">
-                <label class="flex items-start gap-3 rounded-xl border border-slate-200 p-3 cursor-pointer"><input type="radio" name="who" value="skip" checked class="mt-1">
-                  <span><span class="block text-sm font-bold text-slate-900">${fresh ? "Skip families already reminded today (recommended)" : "Don't remind them again today (recommended)"}</span><span class="block text-xs text-slate-500">${fresh ? `Send to the ${fresh} not reminded yet.` : "Everyone unpaid already got a reminder today, so nothing is sent."}</span></span></label>
-                <label class="flex items-start gap-3 rounded-xl border border-slate-200 p-3 cursor-pointer"><input type="radio" name="who" value="all" class="mt-1">
-                  <span><span class="block text-sm font-bold text-slate-900">Send to all ${total} again</span><span class="block text-xs text-slate-500">The ${already.length} already reminded get a second one today.</span></span></label>
-              </fieldset>
-              <div><p class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Already reminded today</p><ul class="mt-1 space-y-1 text-xs text-slate-800">${names}</ul></div>`,
-            onSubmit: form => form.querySelector("input[name=who]:checked")?.value || "skip",
+            title: "Send fee reminders",
+            okText: `Remind the other ${fresh}`,
+            body: `<input type="hidden" name="who" value="skip">
+              <p class="text-sm text-slate-800"><b>${already.length} of ${total}</b> unpaid families were already reminded today, so they will be skipped.</p>
+              <details class="rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700"><summary class="cursor-pointer font-bold">Show who was already reminded</summary><ul class="mt-2 space-y-1">${names}</ul></details>
+              <button type="button" data-remind-all class="text-xs font-bold text-indigo-700 underline">Remind all ${total} instead (some get a second reminder)</button>`,
+            onMount: form => {
+              form.querySelector("[data-remind-all]").onclick = () => { form.elements.who.value = "all"; form.requestSubmit(); };
+            },
+            onSubmit: form => form.elements.who.value,
           });
           if (!choice) return;
           includeNotified = choice === "all";
-          if (!includeNotified && !fresh) { alert("Everyone unpaid was already reminded today, so nothing was sent."); return; }
         }
         const { res, data } = await postFeeReminder({ send_all: true, include_notified_today: includeNotified });
         if (!res.ok) throw new Error(data.error || "Could not send reminders.");
