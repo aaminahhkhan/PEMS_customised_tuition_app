@@ -5264,6 +5264,7 @@
       const rows = res.ok ? await res.json() : [];
       return rows.filter(s => s.is_active !== false).map(s => ({
         value: s.id,
+        class_level: s.class_level,
         label: `${s.name} — ${s.class_level}${s.families?.guardian_name ? " (" + s.families.guardian_name + ")" : ""}`
       }));
     }
@@ -5887,10 +5888,14 @@
 
     async function enrolStudentsInSession(sessionId) {
       try {
-        const options = await fetchActiveStudentOptions();
+        const session = (window.__testSessionsCache || []).find(x => x.id === sessionId);
+        const sessionClasses = session?.classes || [];
+        // Only students in the classes this test is for. Anyone else would get no fee.
+        const options = (await fetchActiveStudentOptions()).filter(o => !sessionClasses.length || sessionClasses.includes(o.class_level));
+        if (!options.length) throw new Error(`There are no active students in ${sessionClasses.join(", ")} to add.`);
         const [m1, m2] = tfThisAndNext();
-        const f = await appForm("Add students to this test", [
-          { key: "student_ids", label: "Students (test-only students pay the test-only price)", type: "checks", options, required: true },
+        const f = await appForm(`Add students to this test (${sessionClasses.join(", ") || "all classes"})`, [
+          { key: "student_ids", label: `Students in ${sessionClasses.join(", ") || "any class"} only (test-only students pay the test-only price)`, type: "checks", options, required: true },
           { key: "billing", label: "Show fee in", type: "select", value: "this", options: [{ value: "this", label: `This month (${tfMonthLabel(m1)})` }, { value: "next", label: `Next month (${tfMonthLabel(m2)})` }] },
           { key: "due_date", label: "Fee due date (optional)", type: "date" }
         ], { okText: "Add fees" });

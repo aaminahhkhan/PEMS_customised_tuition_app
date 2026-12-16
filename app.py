@@ -8095,6 +8095,12 @@ def _generate_session_fees(session_row, billing_month, due_date, extra_student_i
             student.get("class_level") in session_row["classes"]
             and ((include_compulsory and session_row.get("compulsory") and stype == "TUITION") or sid in extras)
         )
+        if (sid in extras and not application and student.get("class_level") not in session_row["classes"]
+                and skipped is not None):
+            skipped.append({"student_id": sid, "name": student.get("name", sid),
+                            "reason": f"is in {student.get('class_level') or 'no class'}, but this test is only for "
+                                      + ", ".join(session_row["classes"])})
+            continue
         if not in_audience or (session_row["id"], sid) in existing:
             continue
         subjects = (application["subjects"] if application else
@@ -8367,6 +8373,9 @@ def test_session_add_fees(session_id):
     created, err = _generate_session_fees(row, billing_month, due_date, ids, include_compulsory=False, skipped=skipped)
     if err:
         return jsonify({"error": err}), 502
+    if not created and skipped and all("only for" in item["reason"] for item in skipped):
+        return jsonify({"error": "Only students in " + ", ".join(row["classes"]) + " can be added to this test. "
+                                 "The ones you chose are in other classes."}), 400
     return jsonify({"fees_created": len(created), "billing_month": billing_month, "skipped": skipped})
 
 

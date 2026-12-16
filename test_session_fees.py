@@ -20,7 +20,7 @@ class SessionFeeTests(unittest.TestCase):
         self.client = app.app.test_client()
         kid = lambda sid, name, cls, mode="ALL", chosen=(): {"id": sid, "name": name, "class_level": cls, "family_id": "f",
                                                              "subjects_mode": mode, "selected_subjects": list(chosen), "is_active": True}
-        self.students = [kid("a", "Moved", "1st Year"),                                   # changed class, no subjects set
+        self.students = [kid("x", "Tenth", "Class 10", "SPECIFIC", ["Maths"]), kid("a", "Moved", "1st Year"),                                   # changed class, no subjects set
                          kid("b", "Sara", "1st Year", "SPECIFIC", ["Maths", "Physics"]),
                          kid("c", "Hina", "1st Year", "SPECIFIC", ["Maths", "Computer"])]
         self.enterContext(patch.object(app, "fetch_all", side_effect=lambda table, _=None: (
@@ -36,7 +36,7 @@ class SessionFeeTests(unittest.TestCase):
         self.assertNotIn("warning", body)
         self.assertEqual(body["fees_created"], 2)
         fees = {fee["student_id"]: fee for fee in self.app.load_test_fees()}
-        self.assertEqual(sorted(fees), ["b", "c"])
+        self.assertEqual(sorted(fees), ["b", "c"])   # the Class 10 student is not part of a 1st Year test
         self.assertEqual(fees["b"]["subjects"], ["Maths"])
         skipped = {row["student_id"]: row for row in body["skipped"]}
         self.assertEqual(list(skipped), ["a"])
@@ -56,6 +56,21 @@ class SessionFeeTests(unittest.TestCase):
         added = self.client.post(f"/api/test-sessions/{body['session']['id']}/fees", json={"student_ids": ["b", "a"]}).get_json()
         self.assertEqual(added["fees_created"], 1)
         self.assertEqual([row["student_id"] for row in added["skipped"]], ["a"])
+
+    def test_add_students_refuses_students_outside_the_tests_classes_and_says_so(self):
+        body = self.create(compulsory=False, generate_fees=False).get_json()
+        added = self.client.post(f"/api/test-sessions/{body['session']['id']}/fees",
+                                 json={"student_ids": ["x", "b"]}).get_json()
+        self.assertEqual(added["fees_created"], 1)
+        self.assertEqual([row["student_id"] for row in self.app.load_test_fees()], ["b"])
+        wrong = {row["student_id"]: row["reason"] for row in added["skipped"]}
+        self.assertEqual(list(wrong), ["x"])
+        self.assertIn("Class 10", wrong["x"])
+        self.assertIn("1st Year", wrong["x"])
+        # Only wrong-class students picked: a clear error, not a quiet "0 added".
+        only_wrong = self.client.post(f"/api/test-sessions/{body['session']['id']}/fees", json={"student_ids": ["x"]})
+        self.assertEqual(only_wrong.status_code, 400)
+        self.assertIn("1st Year", only_wrong.get_json()["error"])
 
 
 if __name__ == "__main__":
