@@ -236,7 +236,7 @@ self.addEventListener("push", (event) => {
       for (const client of clients) {
         try {
           const path = new URL(client.url).pathname;
-          if (path === "/parent" || path === "/portal") {
+          if (path === "/parent" || path === "/portal" || path === "/") {
             client.postMessage({ type: "PUSH_RECEIVED", tag: payload.tag || "" });
           }
         } catch (_) {}

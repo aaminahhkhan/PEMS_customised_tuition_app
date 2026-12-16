@@ -113,6 +113,7 @@
 
       <!-- Sidebar Footer: Quick Portal Switcher & Logout -->
       <div class="p-3 border-t border-slate-100 space-y-1.5">
+        <div class="admin-push-box" data-admin-push></div>
         <div class="grid grid-cols-2 gap-1.5">
           <a href="/parent" target="_blank" class="py-1.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold rounded-lg border border-indigo-200 text-center transition">
             <i class="fa-solid fa-mobile-screen mr-1"></i>Parent
@@ -1523,6 +1524,7 @@
         <i class="fa-solid fa-mobile-screen text-base"></i><span>Parent Portal</span>
       </a>
     </div>
+    <div class="admin-push-box" data-admin-push></div>
     <a href="/logout" class="w-full py-2.5 rounded-xl bg-rose-50 text-rose-700 font-bold text-xs flex items-center justify-center gap-1.5">
       <i class="fa-solid fa-right-from-bracket"></i><span>Sign Out</span>
     </a>
@@ -6830,6 +6832,109 @@
         loadTeachersTab();
       } catch (e) { alert(e.message); }
     }
+
+
+    // ---------- Admin alerts: push to this device + recent alerts list ----------
+    const adminPush = (() => {
+      const state = { supported: "serviceWorker" in navigator && "PushManager" in window && "Notification" in window, on: false, busy: false, unread: 0, note: "" };
+      const b64 = key => { const pad = "=".repeat((4 - key.length % 4) % 4); const raw = atob((key + pad).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...raw].map(c => c.charCodeAt(0))); };
+      async function registration() {
+        let reg = await navigator.serviceWorker.getRegistration("/");
+        if (!reg) reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => null);
+        if (reg && !reg.active) reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(reg), 3500))]);
+        return reg;
+      }
+      async function post(path, body) {
+        const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        return [res, await res.json().catch(() => ({}))];
+      }
+      function render() {
+        const html = !state.supported
+          ? `<p class="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-900">This browser cannot show alerts. Open the admin app in Chrome, or add it to your Home Screen.</p>`
+          : Notification.permission === "denied"
+            ? `<p class="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-900">Alerts are blocked in this browser. Allow notifications for this site in the browser settings, then reload.</p>`
+            : state.on
+              ? `<div class="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-2.5 py-2"><span class="text-[11px] font-bold text-emerald-800"><i class="fa-solid fa-circle-check mr-1"></i>Request alerts on for this device</span>
+                  <button type="button" data-admin-push-act="off" class="min-h-[32px] rounded-md px-2 text-[11px] font-bold text-slate-600 hover:bg-white">Turn off</button></div>`
+              : `<button type="button" data-admin-push-act="on" ${state.busy ? "disabled" : ""} class="min-h-[40px] w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-2 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"><i class="fa-solid fa-bell mr-1"></i>${state.busy ? "Turning on…" : "Get an alert when a parent sends a request"}</button>`;
+        const recent = `<button type="button" data-admin-push-act="recent" class="mt-1 min-h-[32px] w-full rounded-lg px-2 text-[11px] font-bold text-slate-600 hover:bg-slate-100"><i class="fa-solid fa-clock-rotate-left mr-1"></i>Recent alerts${state.unread ? ` <span class="ml-1 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] text-white">${state.unread}</span>` : ""}</button>`;
+        document.querySelectorAll("[data-admin-push]").forEach(el => { el.innerHTML = html + recent + (state.note ? `<p class="mt-1 text-[11px] font-semibold text-rose-700" role="status">${escapeHtml(state.note)}</p>` : ""); });
+      }
+      async function subscribe(forceNew) {
+        const key = await (await fetch("/api/parent/push/public-key")).json().catch(() => ({}));
+        if (!key.enabled || !key.public_key) throw new Error("Alerts are not set up on the server yet.");
+        const reg = await registration();
+        if (!reg) throw new Error("Could not start the alert service. Reload and try again.");
+        let sub = await reg.pushManager.getSubscription();
+        if (sub && forceNew) { await sub.unsubscribe().catch(() => {}); sub = null; }
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key.public_key) });
+        const [res, data] = await post("/api/admin/push/subscribe", { subscription: sub.toJSON() });
+        if (!res.ok) throw new Error(data.error || "Could not save this device.");
+        return sub;
+      }
+      async function check() {
+        if (!state.supported || Notification.permission !== "granted") { state.on = false; return render(); }
+        try {
+          const reg = await registration();
+          const sub = reg ? await reg.pushManager.getSubscription() : null;
+          if (sub) {
+            const [res, data] = await post("/api/admin/push/status", { endpoint: sub.endpoint });
+            state.on = res.ok && data.subscribed === true;
+            if (res.ok && !state.on) { await subscribe(false); state.on = true; }   // allowed already but not saved: save it quietly
+          }
+        } catch (_) { state.on = false; }
+        render();
+      }
+      async function turnOn() {
+        state.busy = true; state.note = ""; render();
+        try {
+          const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+          if (permission !== "granted") throw new Error("Alerts were not allowed. Tap the button again and choose Allow.");
+          await subscribe(false);
+          state.on = true;
+        } catch (error) { state.note = error.message; state.on = false; }
+        state.busy = false; render();
+      }
+      async function turnOff() {
+        try {
+          const reg = await registration(); const sub = reg ? await reg.pushManager.getSubscription() : null;
+          if (sub) { await post("/api/admin/push/unsubscribe", { endpoint: sub.endpoint }); await sub.unsubscribe().catch(() => {}); }
+          state.on = false; state.note = "";
+        } catch (error) { state.note = "Could not turn off. Try again."; }
+        render();
+      }
+      async function recent() {
+        const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+        const rows = res.ok ? await res.json() : [];
+        try { localStorage.setItem("pems-admin-alerts-seen", rows[0]?.created_at || ""); } catch (_) {}
+        state.unread = 0; render();
+        await pemsSheet({ title: "Recent alerts", subtitle: "The last requests and payments parents sent.", okText: "Close",
+          body: rows.length ? `<ul class="space-y-2">${rows.map(r => `<li class="rounded-xl border border-slate-200 bg-slate-50 p-3"><p class="text-sm font-bold text-slate-900">${escapeHtml(r.title)}</p>
+              <p class="text-xs text-slate-700">${escapeHtml(r.body)}</p><p class="mt-1 text-[11px] text-slate-500">${escapeHtml(new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</p></li>`).join("")}</ul>`
+            : '<p class="rounded-xl bg-slate-50 px-3 py-3 text-xs text-slate-600">No alerts yet. When a parent sends a request or a payment you will see it here.</p>',
+          async onSubmit() { return true; } });
+      }
+      async function refreshUnread() {
+        try {
+          const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+          if (!res.ok) return;
+          const rows = await res.json(); const seen = localStorage.getItem("pems-admin-alerts-seen") || "";
+          state.unread = rows.filter(r => !seen || r.created_at > seen).length; render();
+        } catch (_) {}
+      }
+      document.addEventListener("click", event => {
+        const b = event.target.closest("[data-admin-push-act]"); if (!b) return;
+        ({ on: turnOn, off: turnOff, recent })[b.dataset.adminPushAct]?.();
+      });
+      render(); check(); refreshUnread();
+      setInterval(refreshUnread, 60000);
+      navigator.serviceWorker?.addEventListener("message", event => {
+        if (event.data?.type === "PUSH_RECEIVED") { refreshUnread(); try { loadParentRequests(); } catch (_) {} }
+        if (event.data?.type === "PUSH_NOTIFICATION_CLICK") { try { switchTab("fees"); } catch (_) {} }
+      });
+      return { check, refreshUnread };
+    })();
+    if (/[?&]go=fees/.test(location.search)) setTimeout(() => { try { switchTab("fees"); } catch (_) {} }, 400);
 
     // Load dynamic classes on startup so dropdowns always reflect custom classes
     loadDynamicClasses();

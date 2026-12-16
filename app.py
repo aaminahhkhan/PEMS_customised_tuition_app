@@ -4932,6 +4932,9 @@ def parent_submit_payment():
         return jsonify({"error": error}), status_code
     result = {"success": True, "message": "Payment proof submitted! Admin will verify.", "invoice": invoice}
     result = _payment_request_store(request_id, family_id, current_month_name, result)
+    _notify_admins_async(family_id, "Payment waiting for your check",
+                         f"Rs. {int(float(base_fee or 0) + float(surcharge or 0)):,} for {current_month_name} by {method}"
+                         + (f", reference {tx_ref}" if tx_ref else "") + ".", tag=f"admin-pay-{family_id}-{tx_ref or current_month_name}")
     return jsonify(result)
 
 @app.route("/api/student/<student_id>/details")
@@ -6773,6 +6776,123 @@ TEACHER_REMINDER_SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__
 TEACHER_REMINDER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teacher_reminder_log.json")
 
 
+# ----- admin alerts: a phone/desktop push plus an in-app list for every parent request -----
+
+ADMIN_PUSH_SUBS_KEY = "admin_push_subscriptions"
+ADMIN_ALERTS_KEY = "admin_notifications"
+
+
+def _admin_only():
+    if _auth_enabled() and session.get("role") != "admin":
+        return jsonify({"error": "Admin sign-in required."}), 401
+    return None
+
+
+def load_admin_push_subscriptions():
+    data = _fee_store_get(ADMIN_PUSH_SUBS_KEY, [])
+    return data if isinstance(data, list) else []
+
+
+@app.route("/api/admin/push/status", methods=["POST"])
+def admin_push_status():
+    denied = _admin_only()
+    if denied:
+        return denied
+    endpoint = ((request.json or {}).get("endpoint") or "").strip()
+    enabled = bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY)
+    saved = bool(endpoint) and any((s.get("subscription") or {}).get("endpoint") == endpoint
+                                   for s in load_admin_push_subscriptions())
+    return jsonify({"subscribed": saved, "enabled": enabled, "devices": len(load_admin_push_subscriptions())})
+
+
+@app.route("/api/admin/push/subscribe", methods=["POST"])
+def admin_push_subscribe():
+    denied = _admin_only()
+    if denied:
+        return denied
+    subscription, problem = normalize_push_subscription((request.json or {}).get("subscription"))
+    if problem:
+        return jsonify({"error": problem}), 400
+    endpoint = subscription["endpoint"]
+    with _fee_store_lock:
+        subs = [s for s in load_admin_push_subscriptions() if (s.get("subscription") or {}).get("endpoint") != endpoint]
+        subs.append({"subscription": subscription, "updated_at": datetime.now(timezone.utc).isoformat()})
+        _fee_store_set(ADMIN_PUSH_SUBS_KEY, subs)
+    return jsonify({"success": True, "devices": len(subs)}), 201
+
+
+@app.route("/api/admin/push/unsubscribe", methods=["POST"])
+def admin_push_unsubscribe():
+    denied = _admin_only()
+    if denied:
+        return denied
+    endpoint = ((request.json or {}).get("endpoint") or "").strip()
+    if not endpoint:
+        return jsonify({"error": "endpoint is required."}), 400
+    with _fee_store_lock:
+        subs = load_admin_push_subscriptions()
+        kept = [s for s in subs if (s.get("subscription") or {}).get("endpoint") != endpoint]
+        if len(kept) != len(subs):
+            _fee_store_set(ADMIN_PUSH_SUBS_KEY, kept)
+    return jsonify({"success": True})
+
+
+@app.route("/api/admin/notifications", methods=["GET"])
+def admin_notifications():
+    denied = _admin_only()
+    if denied:
+        return denied
+    rows = _fee_store_get(ADMIN_ALERTS_KEY, [])
+    return jsonify(rows if isinstance(rows, list) else [])
+
+
+def send_push_to_admins(title, body, tag="admin-request", url="/?go=fees"):
+    """Save the alert in the admin's in-app list, then push it to every subscribed admin device.
+    Parents and teachers are never touched: admin devices live in their own list."""
+    with _fee_store_lock:
+        history = _fee_store_get(ADMIN_ALERTS_KEY, [])
+        history = history if isinstance(history, list) else []
+        history.insert(0, {"id": uuid.uuid4().hex[:12], "title": title, "body": body, "tag": tag,
+                           "created_at": pkt_now().isoformat()})
+        _fee_store_set(ADMIN_ALERTS_KEY, history[:50])
+    if not (webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY):
+        return {"sent": 0, "failed": 0}
+    subs = load_admin_push_subscriptions()
+    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
+    sent = failed = 0
+    dead = set()
+    for entry in subs:
+        if not entry.get("subscription"):
+            continue
+        outcome, endpoint, _ = _deliver_single_push(entry["subscription"], payload)
+        if outcome == "sent":
+            sent += 1
+        else:
+            failed += 1
+            if outcome == "expired":
+                dead.add(endpoint)
+    if dead:
+        with _fee_store_lock:
+            _fee_store_set(ADMIN_PUSH_SUBS_KEY, [s for s in load_admin_push_subscriptions()
+                                                 if (s.get("subscription") or {}).get("endpoint") not in dead])
+    return {"sent": sent, "failed": failed}
+
+
+def _notify_admins_async(family_id, title, text, tag):
+    """One alert for a parent request: '<family>: <what they asked for>'. Runs off the request thread."""
+    def _send():
+        try:
+            families, err = fetch_all("families", {"id": f"eq.{family_id}", "select": "id,guardian_name"}) if family_id else (None, True)
+            name = next((f.get("guardian_name") for f in families or [] if f.get("id") == family_id), None) if not err else None
+            send_push_to_admins(title, f"{name}: {text}" if name else text, tag=tag)
+        except Exception:
+            logging.exception("Could not send the admin alert")
+    if app.config.get("TESTING"):
+        _send()
+    else:
+        threading.Thread(target=_send, daemon=True).start()
+
+
 def load_teacher_push_subscriptions():
     remote = supabase_kv_get("teacher_push_subscriptions")
     if isinstance(remote, list):
@@ -7719,7 +7839,18 @@ def parent_enrollment_request(student_id):
             requests = _fee_store_get("parent_enrollment_requests", {})
             if requests.get(key, {}).get("status") in ("APPROVED", "DECLINED"):
                 return jsonify({"error": "This request has already been reviewed."}), 409
+            earlier = requests.get(key) or {}
             _fee_store_set("parent_enrollment_requests", {**requests, key: record})
+        same = earlier and all(earlier.get(k) == record.get(k) for k in ("kind", "package", "bundle_id", "subjects"))
+        if not same:      # one alert per new or changed request, never for a repeat of the same one
+            if kind == "SUBJECTS":
+                what = f"{student['name']} ({student['class_level']}) asked to change next month's subjects to {', '.join(subjects)}."
+                alert_title = "New subject change request"
+            else:
+                what = (f"{student['name']} ({student['class_level']}) asked for {record.get('package_label') or 'a test fee'}"
+                        f" for {record.get('session_title', 'a test')}" + (f": {', '.join(subjects)}" if record.get("picked_fee") is not None else "") + ".")
+                alert_title = "New test package request"
+            _notify_admins_async(family_id, alert_title, what, tag=f"admin-req-{key}")
         response_request = record
     requests = _fee_store_get("parent_enrollment_requests", {})
     return jsonify({
@@ -9081,6 +9212,9 @@ def parent_submit_combined_payment():
                             "transaction_ref": reference, "payment_method": method["code"],
                             "status": "PENDING", "created_at": pkt_now().isoformat()}
     _fee_store_set("combined_online_payments", payments)
+    _notify_admins_async(family_id, "Payment waiting for your check",
+                         f"Rs. {int(float(payments[payment_id].get('total') or 0)):,} online ({method['code'].title()}), reference {reference}.",
+                         tag=f"admin-pay-{payment_id}")
     return jsonify({"success": True}), 201
 
 
@@ -9312,7 +9446,15 @@ def parent_test_fee_change(fee_id):
                 return jsonify({"preview": True, "subjects": chosen, "new_amount": amount, "old_amount": fee.get("amount")})
         elif data.get("preview") is True:
             return jsonify({"preview": True, "new_amount": 0, "old_amount": fee.get("amount")})
+        earlier = changes.get(fee_id) or {}
         _fee_store_set("test_fee_changes", {**changes, fee_id: record})
+    if not (earlier.get("status") == "PENDING" and earlier.get("action") == record["action"]
+            and earlier.get("subjects") == record.get("subjects")):
+        what = (f"{record['student_name']} is not sitting {record['session_title'] or 'the test'} (fee Rs. {int(float(record['old_amount'] or 0)):,} would be removed)."
+                if action == "skip" else
+                f"{record['student_name']} wants only {', '.join(record['subjects'])} for {record['session_title'] or 'the test'} "
+                f"(Rs. {int(float(record['old_amount'] or 0)):,} becomes Rs. {int(float(record['new_amount'] or 0)):,}).")
+        _notify_admins_async(family_id, "Test fee change request", what, tag=f"admin-feechange-{fee_id}")
     return jsonify({"success": True, "request": record})
 
 

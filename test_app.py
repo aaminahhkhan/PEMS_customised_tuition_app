@@ -30,6 +30,7 @@ class AcademyApiTests(unittest.TestCase):
             patch.object(app, "PARENT_ACTIVITY_FILE", str(Path(self._tmp_dir.name) / "parent_activity.json")),
             patch.object(app, "PUSH_SUBS_FILE", str(Path(self._tmp_dir.name) / "push_subscriptions.json")),
             patch.object(app, "FEE_REMINDER_LOG_FILE", str(Path(self._tmp_dir.name) / "fee_reminder_log.json")),
+            patch.object(app, "FEE_STORE_FILE", str(Path(self._tmp_dir.name) / "fee_plan_store.json")),
         ]
         for p in self._file_patchers:
             p.start()
