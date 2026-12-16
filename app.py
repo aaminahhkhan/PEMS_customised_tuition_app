@@ -4444,13 +4444,16 @@ def _build_parent_portal_payload(family, headers):
         r_inv = _fetch_invoices()
         raw_announcements = _fetch_announcements()
     else:
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             f_set = pool.submit(_fetch_settings)
             f_inv = pool.submit(_fetch_invoices)
             f_ann = pool.submit(_fetch_announcements)
+            # Fee plan, pricing, packages and requests: one read instead of one each.
+            f_kv = pool.submit(supabase_kv_prefetch, PARENT_PORTAL_KV_KEYS)
             settings = f_set.result()
             r_inv = f_inv.result()
             raw_announcements = f_ann.result()
+            f_kv.result()
 
     family_classes = {
         (student.get("class_level") or "").strip()
@@ -4516,7 +4519,19 @@ def _build_parent_portal_payload(family, headers):
         if student.get("class_level") in ("Class 9", "Class 10"):
             approved = {k: v for k, v in _approved_subject_changes(enrollment_requests, f_id, next_month).items()
                         if not v.get("removal")}.get(student["id"])
-            student["next_month_subjects"] = approved["subjects"] if approved else _next_month_student_subjects(student, next_plan)
+            student_request = enrollment_requests.get(f'{student["id"]}:{next_month}')
+            # The "Next month's subjects" card is part of the subject-change feature: only
+            # send it when the admin has switched subject changes on, or this child already
+            # has a request or an approved change.
+            if not (options["subject_changes"] or approved or student_request):
+                continue
+            if approved:
+                student["next_month_subjects"] = approved["subjects"]
+            elif student.get("subjects_mode") == "SPECIFIC" and isinstance(student.get("selected_subjects"), list):
+                student["next_month_subjects"] = student["selected_subjects"]
+            else:
+                # Subjects not set for this child: never guess (the full class list has both Computer and Biology).
+                student["next_month_subjects"] = []
             student["next_month_approved_fee"] = approved["monthly_fee"] if approved and "family_monthly_fee" not in approved else None
             student["next_month_family_fee"] = approved.get("family_monthly_fee") if approved else None
             student["subject_change_payment_ready"] = (billing_available and not student["test_only"]
@@ -5509,6 +5524,57 @@ def supabase_kv_get(key, *, timeout=8):
     return None
 
 
+def supabase_kv_prefetch(keys, *, timeout=4):
+    """Load several saved-data keys in ONE Supabase read and fill the 60 s cache.
+
+    Keys already cached are skipped. A key with no stored row is cached as missing,
+    exactly as supabase_kv_get would do. If the read fails nothing is cached, so each
+    key falls back to its own read (and its own failure guard) later."""
+    if not _supabase_kv_enabled():
+        return
+    wanted = [key for key in dict.fromkeys(keys) if _cache_get(f"kv:{key}") is None]
+    if len(wanted) < 2:
+        return
+    titles = ",".join(f'"{key}"' for key in wanted)
+    try:
+        r = _sb_get(
+            f"{SUPABASE_URL}/rest/v1/announcements",
+            headers=get_headers(),
+            params={"target_class": f"eq.{SYS_STORE_CLASS}", "title": f"in.({titles})",
+                    "select": "id,title,message", "order": "created_at.asc"},
+            timeout=timeout,
+        )
+        if not r.ok:
+            return
+        rows = r.json()
+        if not isinstance(rows, list):
+            return
+        found = {}
+        for row in rows:
+            # Same rule as supabase_kv_get: the oldest row for a key wins.
+            if row.get("title") in wanted and row.get("title") not in found:
+                found[row["title"]] = row
+        parsed = {}
+        for key, row in found.items():
+            parsed[key] = (row.get("id"), json.loads(row.get("message") or "null"))
+    except Exception:
+        return
+    for key in wanted:
+        if key in parsed:
+            row_id, val = parsed[key]
+            if row_id:
+                _cache_set(f"kv_id:{key}", row_id, ttl_seconds=3600)
+            _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL if val is None else val, ttl_seconds=60)
+        else:
+            _cache_set(f"kv:{key}", _KV_MISSING_SENTINEL, ttl_seconds=60)
+
+
+PARENT_PORTAL_KV_KEYS = (
+    "parent_enrollment_requests", "student_pricing", "parent_enrollment_options",
+    "fee_plan_versions", "fee_plan", "test_fees", "test_sessions", "combined_online_payments",
+)
+
+
 def _note_kv_read_failure(key):
     """Remember, for this request only, that reading `key` from Supabase failed.
     A save of the same key in this request is then refused instead of overwriting
@@ -6279,6 +6345,20 @@ def _paid_this_month(invoice_rows, family_rows):
     return paid_family_ids, paid_student_ids
 
 
+def _awaiting_tuition_check(invoice_rows, month_name):
+    """Families whose tuition payment for this month is waiting for the academy to check it.
+
+    Covers ordinary online payments (VERIFICATION_PENDING invoices) and combined
+    JazzCash/Easypaisa payments that include tuition. Fee reminders skip these families."""
+    waiting = {inv.get("family_id") for inv in invoice_rows
+               if inv.get("status") == "VERIFICATION_PENDING" and inv.get("family_id")}
+    for row in _combined_payments().values():
+        if (row.get("status") == "PENDING" and row.get("month") == month_name
+                and parse_money(row.get("tuition") or 0) > 0):
+            waiting.add(row.get("family_id"))
+    return waiting
+
+
 @app.route("/api/fees/send-reminder", methods=["POST"])
 def send_fee_push_reminder():
     data = request.json or {}
@@ -6309,14 +6389,18 @@ def send_fee_push_reminder():
         return jsonify({"error": "Could not load fee status for reminders."}), 502
 
     paid_family_ids, paid_student_ids = _paid_this_month(r_inv.json(), r_fam.json())
+    awaiting_check = _awaiting_tuition_check(r_inv.json(), current_month)
     enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
     targets = [_family_with_approved_tuition(row, current_month, enrollment_requests) for row in r_fam.json()]
     if family_id:
         targets = [f for f in targets if f["id"] == family_id]
+        if targets and family_id in awaiting_check:
+            return jsonify({"error": "This family's payment is waiting for your approval. Check it before sending a reminder."}), 409
     else:
         targets = [
             f for f in targets
             if float(f.get("custom_monthly_fee") or 0) > 0 and f["id"] not in paid_family_ids
+            and f["id"] not in awaiting_check
         ]
 
     all_subs = load_push_subscriptions()
@@ -6469,6 +6553,7 @@ def run_due_date_auto_reminders(today=None):
         return {"error": "Could not load fee status."}
 
     paid_family_ids, paid_student_ids = _paid_this_month(r_inv.json(), r_fam.json())
+    awaiting_check = _awaiting_tuition_check(r_inv.json(), current_month)
 
     log_data = load_reminder_log()
     all_subs = load_push_subscriptions()
@@ -6492,7 +6577,7 @@ def run_due_date_auto_reminders(today=None):
                 if st.get("is_active", True) and st.get("id") not in paid_student_ids
             )
         due_day = int(fam.get("custom_due_day") or 5)
-        if fee_amt <= 0 or fid in paid_family_ids:
+        if fee_amt <= 0 or fid in paid_family_ids or fid in awaiting_check:
             continue
         # Start reminding 5 days before due date (e.g. 15th -> 10th; 10th -> 5th; 5th -> 1st)
         reminder_start_day = max(1, due_day - 5)
@@ -8177,12 +8262,38 @@ def test_session_item(session_id):
                     for charge in payment["charges"]}
     if any(row["id"] in included_ids for row in load_test_fees() if row.get("session_id") == session_id):
         return jsonify({"error": "Review the combined payment before deleting this session."}), 409
+    all_fees = load_test_fees()
+    unpaid = [f for f in all_fees if f.get("session_id") == session_id and f.get("status") == "PENDING"]
+    if unpaid and request.args.get("remove_unpaid") != "1":
+        # Families may already have been told this fee was added. Make the admin confirm first.
+        families = {f.get("family_id") for f in unpaid}
+        return jsonify({
+            "error": "This session has unpaid fees. Confirm to remove them.",
+            "needs_confirm": True,
+            "unpaid_fees": len(unpaid),
+            "families": len(families),
+            "total": sum(parse_money(f.get("amount") or 0) for f in unpaid),
+        }), 409
+    session = next((s for s in load_test_sessions() if s.get("id") == session_id), None)
     sessions = [s for s in load_test_sessions() if s.get("id") != session_id]
     _fee_store_set("test_sessions", sessions)
     # Unpaid fees of a deleted session are removed; paid ones are kept for the records.
-    fees = [f for f in load_test_fees() if not (f.get("session_id") == session_id and f.get("status") == "PENDING")]
+    fees = [f for f in all_fees if not (f.get("session_id") == session_id and f.get("status") == "PENDING")]
     _fee_store_set("test_fees", fees)
-    return jsonify({"success": True})
+    notified = 0
+    if unpaid and request.args.get("notify") == "1":
+        title = (session or {}).get("title") or (unpaid[0].get("title") or "Test")
+        per_family = {}
+        for fee in unpaid:
+            per_family[fee.get("family_id")] = per_family.get(fee.get("family_id"), 0) + parse_money(fee.get("amount") or 0)
+        for family_id, amount in per_family.items():
+            if not family_id:
+                continue
+            _notify_family_async(family_id, "Test fee removed",
+                                 f"{title} has been cancelled. Rs. {int(amount):,} is removed from your fees. "
+                                 "Your tuition fee is not changed.", tag=f"fee-removed-{session_id}")
+            notified += 1
+    return jsonify({"success": True, "removed_unpaid": len(unpaid), "notified_families": notified})
 
 
 # ----- test fees -----
@@ -8212,6 +8323,8 @@ def test_fees_collection():
         due_date = _parse_iso_date(data.get("due_date"), "Due date")
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
+    if due_date < pkt_today().isoformat():
+        return jsonify({"error": "The fee due date cannot be in the past."}), 400
     student = _fetch_student_with_family(str(data.get("student_id") or ""))
     if not student:
         return jsonify({"error": "Student not found."}), 404
@@ -8243,7 +8356,7 @@ def test_fees_collection():
     # later month stays hidden from parents until that month, so no alert is sent for it yet.
     if billing_month <= fee_plan.month_key(pkt_today()) and data.get("notify", True) is not False:
         try:
-            nice_due = date.fromisoformat(due_date).strftime("%d %b")
+            nice_due = date.fromisoformat(due_date).strftime("%d %b %Y")
         except ValueError:
             nice_due = due_date
         _notify_family_async(student["family_id"], "New fee added",
@@ -8286,7 +8399,10 @@ def test_fee_item(fee_id):
         if "amount" in data:
             target["amount"] = parse_money(data["amount"], allow_zero=False)
         if "due_date" in data:
-            target["due_date"] = _parse_iso_date(data["due_date"], "Due date")
+            new_due = _parse_iso_date(data["due_date"], "Due date")
+            if new_due != target.get("due_date") and new_due < pkt_today().isoformat():
+                return jsonify({"error": "The fee due date cannot be in the past."}), 400
+            target["due_date"] = new_due
         if "billing_month" in data:
             target["billing_month"] = _parse_month_key(data["billing_month"])
         if "title" in data:

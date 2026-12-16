@@ -5235,7 +5235,19 @@
           if (!res.ok) throw new Error(data.error || "Could not delete.");
         } else if (act === "del-session") {
           if (!await appConfirm("Delete this test session? Unpaid fees created for it are removed; paid ones are kept.", { okText: "Delete" })) return;
-          await fetch(`/api/test-sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+          const url = `/api/test-sessions/${encodeURIComponent(id)}`;
+          let res = await fetch(url, { method: "DELETE" });
+          let data = await res.json().catch(() => ({}));
+          if (res.status === 409 && data.needs_confirm) {
+            const money = Number(data.total || 0).toLocaleString("en-PK");
+            const fees = data.unpaid_fees === 1 ? "1 unpaid fee" : `${data.unpaid_fees} unpaid fees`;
+            const fams = data.families === 1 ? "1 family" : `${data.families} families`;
+            if (!await appConfirm(`This session has ${fees} (Rs. ${money}) for ${fams}. Some may already have been told the fee was added. Delete the session and remove these fees?`, { okText: "Delete and remove fees" })) return;
+            const notify = await appConfirm(`Send ${fams} a notification that the test fee was removed?`, { okText: "Yes, notify", cancelText: "No, just remove", danger: false });
+            res = await fetch(`${url}?remove_unpaid=1${notify ? "&notify=1" : ""}`, { method: "DELETE" });
+            data = await res.json().catch(() => ({}));
+          }
+          if (!res.ok) throw new Error(data.error || "Could not delete the session.");
         } else if (act === "enrol") {
           await enrolStudentsInSession(id); return;
         } else if (act === "pkg-toggle") {
