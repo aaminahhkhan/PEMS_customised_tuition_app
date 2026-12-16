@@ -3037,7 +3037,7 @@
         return `
           <tr class="${rowBg}">
             <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(f.guardian_name)}<br><span class="text-xs text-slate-400 font-normal">${escapeHtml(f.guardian_phone || "")}</span></td>
-            <td class="py-3 px-4 text-xs">${(f.kids || []).map(escapeHtml).join("<br>")}</td>
+            <td class="py-3 px-4 text-xs">${(f.kids || []).map(escapeHtml).join("<br>")}${f.inactive ? '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">Inactive family</span>' : ""}</td>
             <td class="py-3 px-4 font-semibold">${formatOrdinalDay(f.due_day)}</td>
             <td class="py-3 px-4">
               <strong class="whitespace-nowrap">Rs. ${Number(f.base_fee).toLocaleString("en-PK")}</strong>

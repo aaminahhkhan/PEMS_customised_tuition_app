@@ -215,6 +215,69 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(self.client.patch(f"/api/test-fees/{fee_id}", json={"due_date": "2027-01-01"}).status_code, 400)
         self.assertEqual(self.client.patch(f"/api/test-fees/{fee_id}", json={"due_date": "2027-01-20"}).status_code, 200)
 
+    # ---- Deactivation: fees, reminders, stats ----
+    def _fee_ledger(self, families, invoices=()):
+        def fake_get(url, **kwargs):
+            if "academy_settings" in url:
+                return response([{"online_extra_fee": 100}])
+            if "fee_invoices" in url:
+                return response(list(invoices))
+            return response(families)
+        with patch.object(self.app, "_sb_get", side_effect=fake_get), \
+             patch.object(self.app, "pkt_now", return_value=__import__("datetime").datetime(2027, 1, 5, 10, 0)):
+            return self.client.get("/api/fees").get_json()
+
+    def _deactivation_families(self):
+        kid = lambda sid, active=True: {"id": sid, "name": sid, "class_level": "Class 9",
+                                         "custom_monthly_fee": 1500, "is_active": active}
+        base = {"guardian_phone": "0300", "custom_due_day": 10, "custom_monthly_fee": 3000}
+        return [
+            {**base, "id": "ok", "guardian_name": "Active", "is_active": True, "students": [kid("a1"), kid("a2")]},
+            {**base, "id": "half", "guardian_name": "OneLeft", "is_active": True, "students": [kid("h1"), kid("h2", False)]},
+            {**base, "id": "off", "guardian_name": "FamilyOff", "is_active": False, "students": [kid("o1", False), kid("o2", False)]},
+            {**base, "id": "allkids", "guardian_name": "KidsOff", "is_active": True, "students": [kid("k1", False)]},
+            {**base, "id": "paidoff", "guardian_name": "PaidThenOff", "is_active": False, "students": [kid("p1", False)]},
+            {**base, "id": "nokids", "guardian_name": "NoKids", "is_active": True, "students": []},
+        ]
+
+    def test_fee_ledger_leaves_out_deactivated_families(self):
+        paid = {"family_id": "paidoff", "student_id": None, "month_year": "January 2027", "status": "PAID"}
+        ledger = self._fee_ledger(self._deactivation_families(), [paid])
+        shown = {row["family_id"]: row for row in ledger["fees"]}
+        self.assertEqual(sorted(shown), ["half", "nokids", "ok", "paidoff"])
+        self.assertEqual(shown["half"]["kids"], ["h1 (Class 9)"])
+        self.assertFalse(shown["ok"]["inactive"])
+        # A payment already received stays listed, labelled inactive, so totals add up.
+        self.assertTrue(shown["paidoff"]["inactive"])
+        self.assertEqual(shown["paidoff"]["status"], "PAID")
+
+    def test_reminders_skip_deactivated_families(self):
+        families = self._families()
+        families[0]["students"] = [{"id": "x1", "custom_monthly_fee": 3000, "is_active": False}]
+        families[1]["is_active"] = False
+        with patch.object(self.app, "_sb_get", side_effect=self._fake_get([])), \
+             patch.object(self.app, "pkt_now", return_value=__import__("datetime").datetime(2027, 1, 5, 10, 0)), \
+             patch.object(self.app, "load_push_subscriptions", return_value=[]):
+            self._families = lambda: families
+            bulk = self.client.post("/api/fees/send-reminder", json={"send_all": True})
+            single = self.client.post("/api/fees/send-reminder", json={"family_id": "fam-a"})
+        self.assertEqual(bulk.get_json()["targets"], 1)
+        self.assertEqual(single.status_code, 409)
+        self.pushes.clear()
+        self.assertEqual(self._auto([]), ["fam-c"])
+
+    def test_stats_count_only_active_families(self):
+        def fake_fetch(table, params=None):
+            if table == "students":
+                return [{"id": "s1", "is_active": True}, {"id": "s2", "is_active": False}], None
+            if table == "families":
+                return [{"id": "f1", "is_active": True}, {"id": "f2", "is_active": False}, {"id": "f3"}], None
+            return [], None
+        with patch.object(self.app, "fetch_all", side_effect=fake_fetch), \
+             patch.object(self.app, "get_cached_academy_settings", return_value=({}, True)):
+            stats = self.client.get("/api/stats").get_json()
+        self.assertEqual((stats["total_students"], stats["total_families"]), (1, 2))
+
 
 if __name__ == "__main__":
     unittest.main()

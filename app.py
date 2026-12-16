@@ -1320,6 +1320,17 @@ def family_billing_mode(family):
     return "FAMILY"
 
 
+def _family_is_billable(family):
+    """False for a deactivated family, or one whose children are all deactivated.
+
+    Such a family has nobody to bill, so fee lists and reminders leave it out. A family
+    with no students on file at all is not touched by this rule."""
+    if family.get("is_active") is False:
+        return False
+    students = family.get("students") or []
+    return not students or any(student.get("is_active", True) for student in students)
+
+
 def summarize_family_fee(family, family_invoice, student_invoices):
     students = [student for student in family.get("students", []) if student.get("is_active", True)]
     billing_mode = family_billing_mode(family)
@@ -1943,6 +1954,14 @@ def teacher_portal():
         push_enabled=bool(webpush and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
     )
 
+def _fetch_stat_families():
+    rows, error = fetch_all("families", {"select": "id,is_active,custom_monthly_fee,custom_due_day"})
+    if error:
+        # Older databases without the deactivation columns: count every family as before.
+        rows, error = fetch_all("families", {"select": "id,custom_monthly_fee,custom_due_day"})
+    return rows, error
+
+
 # ----------------- STATS OVERVIEW -----------------
 @app.route("/api/stats")
 def get_stats():
@@ -1951,13 +1970,13 @@ def get_stats():
 
     if app.config.get("TESTING"):
         students, students_error = fetch_all("students", {"select": "id,is_active"})
-        families, families_error = fetch_all("families", {"select": "id,custom_monthly_fee,custom_due_day"})
+        families, families_error = _fetch_stat_families()
         attendance, attendance_error = fetch_all("attendance", {"attendance_date": f"eq.{today_str}", "select": "status,marked_by"})
         settings, set_ok = get_cached_academy_settings(headers)
     else:
         with ThreadPoolExecutor(max_workers=4) as pool:
             f_std = pool.submit(fetch_all, "students", {"select": "id,is_active"})
-            f_fam = pool.submit(fetch_all, "families", {"select": "id,custom_monthly_fee,custom_due_day"})
+            f_fam = pool.submit(_fetch_stat_families)
             f_att = pool.submit(fetch_all, "attendance", {"attendance_date": f"eq.{today_str}", "select": "status,marked_by"})
             f_set = pool.submit(get_cached_academy_settings, headers)
             students, students_error = f_std.result()
@@ -1980,7 +1999,7 @@ def get_stats():
 
     return jsonify({
         "total_students": len(active_students),
-        "total_families": len(families),
+        "total_families": len([f for f in families if f.get("is_active") is not False]),
         "present_today": present_today,
         "absent_today": absent_today,
         "defaulters_count": 0,
@@ -3321,6 +3340,11 @@ def get_fees():
         f_id = f["id"]
         due_day = f.get("custom_due_day", 10)
         family_invoice = family_invoices.get(f_id)
+        inactive_family = not _family_is_billable(f)
+        if inactive_family and not (family_invoice and family_invoice.get("status") == "PAID"):
+            # Deactivated families are not billed. A payment already received this month
+            # stays listed (marked Inactive) so the month's totals still add up.
+            continue
         student_invoices_for_family = {
             student["id"]: student_invoices[student["id"]]
             for student in f.get("students", [])
@@ -3337,7 +3361,7 @@ def get_fees():
             if s.get("is_active", True)
         ]
 
-        is_overdue = is_fee_overdue(f, family_invoice)
+        is_overdue = is_fee_overdue(f, family_invoice) and not inactive_family
         days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
         active = [student for student in f.get("students", []) if student.get("is_active", True)]
@@ -3347,6 +3371,7 @@ def get_fees():
             "family_id": f_id,
             "guardian_name": f["guardian_name"],
             "test_only_family": test_only_family,
+            "inactive": inactive_family,
             "guardian_phone": f["guardian_phone"],
             "kids": kids,
             "base_fee": base_fee,
@@ -6394,13 +6419,15 @@ def send_fee_push_reminder():
     targets = [_family_with_approved_tuition(row, current_month, enrollment_requests) for row in r_fam.json()]
     if family_id:
         targets = [f for f in targets if f["id"] == family_id]
+        if targets and not _family_is_billable(targets[0]):
+            return jsonify({"error": "This family is deactivated, so no fee reminder was sent."}), 409
         if targets and family_id in awaiting_check:
             return jsonify({"error": "This family's payment is waiting for your approval. Check it before sending a reminder."}), 409
     else:
         targets = [
             f for f in targets
             if float(f.get("custom_monthly_fee") or 0) > 0 and f["id"] not in paid_family_ids
-            and f["id"] not in awaiting_check
+            and f["id"] not in awaiting_check and _family_is_billable(f)
         ]
 
     all_subs = load_push_subscriptions()
@@ -6577,7 +6604,7 @@ def run_due_date_auto_reminders(today=None):
                 if st.get("is_active", True) and st.get("id") not in paid_student_ids
             )
         due_day = int(fam.get("custom_due_day") or 5)
-        if fee_amt <= 0 or fid in paid_family_ids or fid in awaiting_check:
+        if fee_amt <= 0 or fid in paid_family_ids or fid in awaiting_check or not _family_is_billable(fam):
             continue
         # Start reminding 5 days before due date (e.g. 15th -> 10th; 10th -> 5th; 5th -> 1st)
         reminder_start_day = max(1, due_day - 5)
