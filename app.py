@@ -7607,7 +7607,7 @@ def parent_enrollment_request(student_id):
                 record["package"] = package_choice
                 if package_choice in bundles:
                     record["bundle_id"] = package_choice
-                picked_fee = _picked_package_fee(test, package_choice, subjects)
+                picked_fee = _picked_package_fee(test, package_choice, subjects, student["class_level"])
                 if picked_fee is not None:
                     record["picked_fee"] = picked_fee
         record["sent_at"] = pkt_now().isoformat()
@@ -7625,7 +7625,7 @@ def parent_enrollment_request(student_id):
         "sessions": [{**{k: row[k] for k in ("id", "title", "date", "subjects")},
                       "packages": _public_packages(row, known_subjects, plan["choice_groups"]) or None,
                       "allow_pick": bool((row.get("packages") or {}).get("allow_pick")),
-                      "splits": ({key: value["lines"] for key, value in (_session_package_breakdowns(row) or {}).items()}
+                      "splits": ({key: value["lines"] for key, value in (_session_package_breakdowns(row, student["class_level"]) or {}).items()}
                                  if (row.get("packages") or {}).get("allow_pick") else None)}
                      for row in sessions],
         "current": _next_month_student_subjects(student, plan),
@@ -7700,7 +7700,7 @@ def _test_subject_preferences(student_id, family_id=None):
         audience = "walkin" if student_type == "TEST_ONLY" else "member"
         price_list = fee_plan.pick_test_price_list(load_test_prices(), pkt_today())
         if price_list:
-            pricing = price_list.get(audience)
+            pricing = fee_plan.price_block(price_list, student.get("class_level"), audience)
     return jsonify({
         "student": {k: student.get(k) for k in ("id", "name", "class_level")},
         "test_subjects": _fee_store_get("test_subject_preferences", {}).get(student_id, []),
@@ -7726,7 +7726,7 @@ def _offered_test_subjects(class_level):
     religion = cfg.get("religion")
     prices = fee_plan.pick_test_price_list(load_test_prices(), pkt_today()) or {}
     offered = {subject for audience in ("member", "walkin")
-               for subject in prices.get(audience, {}).get("rates", {})}
+               for subject in fee_plan.price_block(prices, class_level, audience).get("rates", {})}
     if religion:
         offered -= {"Islamiat", "Pak Studies"} - {religion}
     return sorted(offered)
@@ -7919,13 +7919,13 @@ def _package_breakdown(price, subjects, rates, choice_groups, custom=None):
             "lines": lines}
 
 
-def _session_package_breakdowns(row):
+def _session_package_breakdowns(row, class_level=None):
     packages = row.get("packages")
     if not packages or packages.get("mode") != "PACKAGES":
         return None
     entry = fee_plan.pick_test_price_list(load_test_prices(), date.fromisoformat(row["date"])) or {}
-    member = (entry.get("member") or {}).get("rates") or {}
-    walkin = (entry.get("walkin") or {}).get("rates") or {}
+    member = fee_plan.price_block(entry, class_level, "member").get("rates") or {}
+    walkin = fee_plan.price_block(entry, class_level, "walkin").get("rates") or {}
     groups = load_fee_plan()["choice_groups"]
     splits = packages.get("splits") or {}
     out = {"TUITION_TEST": _package_breakdown(packages["tuition_test_price"], row["subjects"], member, groups, splits.get("TUITION_TEST")),
@@ -7935,13 +7935,13 @@ def _session_package_breakdowns(row):
     return out
 
 
-def _picked_package_fee(row, package_key, subjects):
+def _picked_package_fee(row, package_key, subjects, class_level=None):
     """Fee when a parent picked only some of a package's subjects: the sum of those subjects'
     shares of the package split, never more than the full package price. None = full package."""
     packages = row.get("packages") or {}
     if not packages.get("allow_pick") or not package_key:
         return None
-    breakdown = (_session_package_breakdowns(row) or {}).get(package_key)
+    breakdown = (_session_package_breakdowns(row, class_level) or {}).get(package_key)
     if not breakdown:
         return None
     chosen = set(subjects or [])
@@ -7951,12 +7951,14 @@ def _picked_package_fee(row, package_key, subjects):
     return min(sum(line["share"] for line in picked), breakdown["price"])
 
 
-def _session_fee_quote(row, audience, subjects, bundle_id=None, package_key=None):
-    """Fee for one student in one session. Flat package prices when the session has them."""
+def _session_fee_quote(row, audience, subjects, bundle_id=None, package_key=None, class_level=None):
+    """Fee for one student in one session. Flat package prices when the session has them.
+    class_level picks that class's own test prices where the admin has set them."""
     packages = row.get("packages")
     if not packages:
-        return fee_plan.compute_test_fee(load_test_prices(), date.fromisoformat(row["date"]), audience, subjects)
-    picked = _picked_package_fee(row, package_key, subjects)
+        return fee_plan.compute_test_fee(load_test_prices(), date.fromisoformat(row["date"]), audience, subjects,
+                                         class_level)
+    picked = _picked_package_fee(row, package_key, subjects, class_level)
     if picked is not None:
         return {"ok": True, "fee": picked, "raw_total": picked, "cap": None, "lines": [], "list_effective_from": None}
     if packages["mode"] == "TOPUP" or audience == "member":
@@ -8009,7 +8011,7 @@ def _generate_session_fees(session_row, billing_month, due_date, extra_student_i
         if not session_row.get("packages") and any(len(set(subjects).intersection(group)) > 1 for group in plan["choice_groups"]):
             return None, f"Choose one test subject for {student.get('name', sid)} from each choice group."
         result = _session_fee_quote(session_row, audience, subjects, (application or {}).get("bundle_id"),
-                                    (application or {}).get("package"))
+                                    (application or {}).get("package"), student.get("class_level"))
         if not result.get("ok"):
             return None, f"{student.get('name', sid)}: {result['error']}"
         family = families.get(student.get("family_id")) or {}
@@ -8062,7 +8064,7 @@ def review_test_application():
             return jsonify({"error": "The test or student enrollment changed. Review the application."}), 409
         audience = "walkin" if application["kind"] == "TEST_ONLY" else "member"
         quote = _session_fee_quote(row, audience, application["subjects"], application.get("bundle_id"),
-                                   application.get("package"))
+                                   application.get("package"), student.get("class_level"))
         if not quote["ok"]:
             return jsonify({"error": quote["error"]}), 400
         # Where the fee line shows: the admin may bill it this month (so the parent sees and pays it
