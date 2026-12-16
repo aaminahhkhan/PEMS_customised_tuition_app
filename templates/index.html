@@ -5249,7 +5249,9 @@
           }
           if (!res.ok) throw new Error(data.error || "Could not delete the session.");
         } else if (act === "enrol") {
-          await enrolStudentsInSession(id); return;
+          await openSessionRoster(id); return;
+        } else if (act === "edit-session") {
+          await editTestSession(id); return;
         } else if (act === "pkg-toggle") {
           await tfSavePackages(id, { show_to_parents: b.checked });
         } else if (act === "pkg-edit") {
@@ -5395,6 +5397,48 @@
       });
     }
 
+    // "Who gets the fee now?" list in the New test session sheet.
+    function tfWireRoster(form) {
+      const list = form.querySelector("[data-roster-list]"), hint = form.querySelector("[data-roster-hint]");
+      let candidates = [], touched = false, loadedFor = "";
+      const autoMode = () => form.elements.package_mode.value === "TOPUP" || (form.elements.package_mode.value === "NONE" && form.elements.compulsory?.checked);
+      const writeHint = () => {
+        hint.textContent = autoMode()
+          ? "Everyone below gets the fee. Untick anyone who should not (they pay nothing and see nothing)."
+          : "Nobody is charged automatically: parents ask for the test and you approve. Tick a student to add their fee right now.";
+      };
+      const render = () => {
+        const kept = new Set(tfChecked(form, "roster"));
+        list.innerHTML = candidates.length ? candidates.map(c => {
+          const on = touched ? kept.has(c.student_id) : autoMode() && c.type === "TUITION";
+          return `<label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <input type="checkbox" name="roster" value="${escapeHtml(c.student_id)}" ${on ? "checked" : ""} class="h-4 w-4 accent-indigo-700">
+            <span class="min-w-0 flex-1 truncate font-semibold text-slate-800">${escapeHtml(c.name)}</span>
+            <span class="text-xs text-slate-500">${escapeHtml(c.class_level)}${c.type === "TEST_ONLY" ? " · test-only" : ""}${c.family_name ? " · " + escapeHtml(c.family_name) : ""}</span></label>`;
+        }).join("") : '<p class="px-2 py-3 text-xs text-slate-500">Choose a class to see its students.</p>';
+        writeHint();
+      };
+      const load = async () => {
+        const classes = tfChecked(form, "classes");
+        const key = classes.join(",");
+        if (key === loadedFor) return;
+        loadedFor = key;
+        if (!classes.length) { candidates = []; render(); return; }
+        try {
+          const res = await fetch(`/api/test-sessions/candidates?classes=${encodeURIComponent(key)}`, { cache: "no-store" });
+          candidates = res.ok ? await res.json() : [];
+        } catch (_) { candidates = []; }
+        render();
+      };
+      form.addEventListener("change", event => {
+        if (event.target.name === "classes") load();
+        else if (event.target.name === "roster") touched = true;
+        else if (event.target.name === "compulsory") render();
+      });
+      form.addEventListener("rosterModeChange", render);
+      load();
+    }
+
     async function openNewTestSession() {
       try {
         const setRes = await fetch("/api/fee-plan/settings", { cache: "no-store" });
@@ -5428,6 +5472,10 @@
               ${globalNote}
             </div>
           </section>
+          <section class="space-y-2" data-roster-section>${tfSection("5", "Who gets the fee now?")}
+            <p class="text-xs text-slate-500" data-roster-hint></p>
+            <div data-roster-list class="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2 text-sm"></div>
+          </section>
           <details class="rounded-xl border border-slate-200 p-3">
             <summary class="cursor-pointer text-sm font-bold text-slate-700">More options</summary>
             <div class="mt-3 space-y-3">
@@ -5456,6 +5504,7 @@
               form.querySelector('[data-pkg-row="TEST_ONLY"] [data-pkg-price]').value = b;
             }));
             const mode = form.elements.package_mode;
+            tfWireRoster(form);
             const syncMode = () => {
               const value = mode.value;
               form.querySelector("[data-pk-section]").classList.toggle("hidden", value === "NONE");
@@ -5464,6 +5513,7 @@
               form.querySelector("[data-pk-visible]").classList.toggle("hidden", value === "TOPUP");
               form.querySelector("[data-template]").parentElement.classList.toggle("hidden", value === "TOPUP");
               form.querySelector('[data-pkg-row="TUITION_TEST"] p').textContent = value === "TOPUP" ? "Top-up amount" : "Tuition + Test";
+              form.dispatchEvent(new Event("rosterModeChange"));
             };
             mode.addEventListener("change", syncMode);
           },
@@ -5497,6 +5547,7 @@
               }
             }
             payload.generate_fees = payload.package_mode === "TOPUP" || payload.compulsory;
+            payload.student_ids = tfChecked(form, "roster");
             const res = await fetch("/api/test-sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || "Could not create the test.");
@@ -5508,8 +5559,9 @@
         const skippedNote = (data.skipped || []).length
           ? ` ${data.skipped.length} student(s) got NO fee: ` + data.skipped.map(x => `${x.name} (${x.reason})`).join("; ") + "."
           : "";
+        const excludedCount = (data.session?.excluded_student_ids || []).length;
         await alert(data.warning ? `Test saved. Fee generation needs attention. ${data.warning}` :
-          skippedNote && payload.generate_fees ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.${skippedNote}` :
+          payload.student_ids.length || excludedCount ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.${excludedCount ? ` ${excludedCount} student(s) excluded.` : ""}${skippedNote} You can change who gets the fee any time from “Students” on the test card.` :
           payload.package_mode === "PACKAGES" ? (payload.show_to_parents ? "Test created. Parents of the chosen classes can now pick a package." :
             "Test created. It is hidden from parents until you switch on “Visible to parents” on its card.") :
           payload.generate_fees ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.` :
@@ -5670,7 +5722,8 @@
             ${c.APPROVED ? `<span class="mr-2">${c.APPROVED} approved</span>` : ""}
             <span>${s.fee_count} ${s.fee_count === 1 ? "fee" : "fees"} added</span></p>
           ${packages ? `<button type="button" data-tf-act="pkg-edit" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-pen mr-1"></i>Edit packages</button>` : ""}
-          <button type="button" data-tf-act="enrol" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-user-plus mr-1"></i>Add students</button>
+          <button type="button" data-tf-act="enrol" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-user-plus mr-1"></i>Students</button>
+          <button type="button" data-tf-act="edit-session" data-id="${escapeHtml(s.id)}" class="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-pen-to-square mr-1"></i>Edit test</button>
           <button type="button" data-tf-act="del-session" data-id="${escapeHtml(s.id)}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50" aria-label="Delete test"><i class="fa-solid fa-trash"></i></button>
         </div>
       </article>`;
@@ -5886,28 +5939,103 @@
       }
     });
 
-    async function enrolStudentsInSession(sessionId) {
+    async function openSessionRoster(sessionId) {
       try {
-        const session = (window.__testSessionsCache || []).find(x => x.id === sessionId);
-        const sessionClasses = session?.classes || [];
-        // Only students in the classes this test is for. Anyone else would get no fee.
-        const options = (await fetchActiveStudentOptions()).filter(o => !sessionClasses.length || sessionClasses.includes(o.class_level));
-        if (!options.length) throw new Error(`There are no active students in ${sessionClasses.join(", ")} to add.`);
-        const [m1, m2] = tfThisAndNext();
-        const f = await appForm(`Add students to this test (${sessionClasses.join(", ") || "all classes"})`, [
-          { key: "student_ids", label: `Students in ${sessionClasses.join(", ") || "any class"} only (test-only students pay the test-only price)`, type: "checks", options, required: true },
-          { key: "billing", label: "Show fee in", type: "select", value: "this", options: [{ value: "this", label: `This month (${tfMonthLabel(m1)})` }, { value: "next", label: `Next month (${tfMonthLabel(m2)})` }] },
-          { key: "due_date", label: "Fee due date (optional)", type: "date" }
-        ], { okText: "Add fees" });
-        if (!f) return;
-        const res = await fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}/fees`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+        const res = await fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}/roster`, { cache: "no-store" });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not add fees.");
-        const noFee = (data.skipped || []).length
-          ? ` ${data.skipped.length} student(s) got NO fee: ` + data.skipped.map(x => `${x.name} (${x.reason})`).join("; ") + "." : "";
-        await alert(`${data.fees_created} test fee(s) added.${noFee}`);
+        if (!res.ok) throw new Error(data.error || "Could not load the students.");
+        const [m1, m2] = tfThisAndNext();
+        const badge = r => {
+          if (!r.in_classes) return `<span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Now in ${escapeHtml(r.class_level)}</span>`;
+          if (r.status === "fee") return `<span class="rounded-full ${r.fee.status === "PAID" ? "bg-emerald-100 text-emerald-800" : "bg-indigo-100 text-indigo-800"} px-2 py-0.5 text-[10px] font-bold">${tfMoney(r.fee.amount)} · ${r.fee.status === "PAID" ? "Paid" : r.fee.in_review ? "Payment waiting" : "Unpaid"}</span>`;
+          if (r.status === "excluded") return '<span class="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Excluded</span>';
+          if (r.status === "requested") return '<span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Parent applied</span>';
+          return '<span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">Not included yet</span>';
+        };
+        const rows = data.students.map(r => {
+          const locked = r.fee && (r.fee.status !== "PENDING" || r.fee.in_review);
+          return `<label class="flex items-center gap-2 rounded-lg px-2 py-1.5 ${locked ? "opacity-70" : "cursor-pointer hover:bg-slate-50"}">
+            <input type="checkbox" name="roster" value="${escapeHtml(r.student_id)}" data-status="${r.status}" ${r.status === "fee" ? "checked" : ""} ${locked ? "disabled" : ""} class="h-4 w-4 accent-indigo-700">
+            <span class="min-w-0 flex-1 truncate font-semibold text-slate-800">${escapeHtml(r.name)}</span>
+            <span class="text-xs text-slate-500">${escapeHtml(r.class_level)}${r.type === "TEST_ONLY" ? " · test-only" : ""}${r.family_name ? " · " + escapeHtml(r.family_name) : ""}</span>${badge(r)}</label>`;
+        }).join("");
+        const notYet = data.students.filter(r => r.in_classes && r.status === "not_yet").length;
+        const result = await pemsSheet({
+          title: `Students · ${data.session.title}`, wide: true, okText: "Save changes",
+          subtitle: `${escapeHtml(data.session.classes.join(", "))}. Tick = gets the fee. Paid fees and fees in a waiting payment cannot be removed.`,
+          body: `${notYet ? `<p class="rounded-xl bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800">${notYet} student(s) are in these classes but not included yet (they joined or changed class later). Tick them to add the fee.</p>` : ""}
+            <div class="max-h-72 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2 text-sm">${rows || '<p class="px-2 py-3 text-xs text-slate-500">No students in these classes.</p>'}</div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="text-xs font-semibold text-slate-600">Show new fees in
+                <select name="billing" class="${tfInput} mt-1"><option value="this">This month (${tfMonthLabel(m1)})</option><option value="next">Next month (${tfMonthLabel(m2)})</option></select></label>
+              <label class="text-xs font-semibold text-slate-600">New fees due date<input name="due_date" type="date" class="${tfInput} mt-1"><span class="mt-0.5 block font-normal text-slate-500">Empty = each family's usual due day.</span></label>
+            </div>`,
+          async onSubmit(form) {
+            const boxes = Array.from(form.querySelectorAll('input[name="roster"]:not(:disabled)'));
+            const include = boxes.filter(b => b.checked && b.dataset.status !== "fee").map(b => b.value);
+            const exclude = boxes.filter(b => !b.checked && b.dataset.status === "fee").map(b => b.value);
+            if (!include.length && !exclude.length) return null;
+            const send = confirmed => fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}/roster`, { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ include, exclude, billing: form.elements.billing.value, due_date: form.elements.due_date.value, confirm_remove_unpaid: confirmed }) });
+            let res = await send(false), body = await res.json();
+            if (res.status === 409 && body.needs_confirm) {
+              if (!await appConfirm(`This removes ${body.unpaid_fees} unpaid fee(s) (${tfMoney(body.total)}) from ${body.families} family(ies). Some may already have been told. Remove them?`, { okText: "Remove fees" })) return undefined;
+              res = await send(true); body = await res.json();
+            }
+            if (!res.ok) throw new Error(body.error || "Could not save.");
+            return body;
+          },
+        });
+        if (!result) return;
+        const notes = [...(result.refused || []).map(x => `${x.name} (${x.reason})`), ...(result.skipped || []).map(x => `${x.name} (${x.reason})`)];
+        await alert(`${result.added} fee(s) added, ${result.removed} removed.${notes.length ? " Not changed: " + notes.join("; ") + "." : ""}`);
         loadTestFees();
-      } catch (e) { alert(e.message || "Could not add fees."); }
+      } catch (e) { alert(e.message || "Could not open the students list."); }
+    }
+
+    async function editTestSession(sessionId) {
+      try {
+        const [sessRes, setRes] = await Promise.all([fetch("/api/test-sessions", { cache: "no-store" }), fetch("/api/fee-plan/settings", { cache: "no-store" })]);
+        const session = (await sessRes.json()).find(x => x.id === sessionId);
+        const settings = await setRes.json();
+        if (!session) throw new Error("Test not found.");
+        const classNames = settings.classes || [];
+        const subjects = Array.from(new Set([...(settings.test_prices || []).flatMap(p => [...Object.keys(p.member.rates), ...Object.keys(p.walkin.rates)]), ...session.subjects])).sort();
+        const result = await pemsSheet({
+          title: `Edit test · ${session.title}`, wide: true, okText: "Save changes",
+          subtitle: "Paid fees and invoices are never changed. If a change would touch unpaid fees you are asked first. Prices and packages: use “Edit packages”.",
+          body: `<div class="grid gap-3 sm:grid-cols-3">
+              <label class="sm:col-span-3 text-xs font-semibold text-slate-600">Title<input name="title" required maxlength="120" value="${escapeHtml(session.title)}" class="${tfInput} mt-1"></label>
+              <label class="sm:col-span-2 text-xs font-semibold text-slate-600">Test date<input name="date" type="date" required value="${escapeHtml(session.date)}" class="${tfInput} mt-1"></label>
+              <label class="text-xs font-semibold text-slate-600">Time<input name="time" maxlength="20" value="${escapeHtml(session.time || "")}" class="${tfInput} mt-1"></label>
+              <label class="sm:col-span-3 text-xs font-semibold text-slate-600">Change the due date of unpaid fees (optional)<input name="due_date" type="date" class="${tfInput} mt-1"></label>
+            </div>
+            <section class="space-y-2">${tfSection("", "Classes")}${tfChips("classes", classNames, session.classes)}</section>
+            <section class="space-y-2">${tfSection("", "Subjects in this test")}${tfChips("subjects", subjects, session.subjects)}</section>`,
+          async onSubmit(form) {
+            const el = form.elements;
+            const payload = { title: el.title.value.trim(), date: el.date.value, time: el.time.value.trim(),
+              classes: tfChecked(form, "classes"), subjects: tfChecked(form, "subjects") };
+            if (el.due_date.value) payload.due_date = el.due_date.value;
+            if (!payload.classes.length) throw new Error("Choose at least one class.");
+            if (!payload.subjects.length) throw new Error("Choose at least one subject.");
+            const send = confirm => fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, ...(confirm ? { confirm: true } : {}) }) });
+            let res = await send(false), body = await res.json();
+            if (res.status === 409 && body.needs_confirm) {
+              const lines = [];
+              if (body.remove_unpaid_fees) lines.push(`${body.remove_unpaid_fees} unpaid fee(s) of students in removed classes will be deleted.`);
+              if (body.change_due_date) lines.push(`${body.change_due_date} unpaid fee(s) get the new due date.`);
+              if (body.subjects_note) lines.push(body.subjects_note);
+              if (!await appConfirm(lines.join(" ") + " Paid fees are not changed. Continue?", { okText: "Yes, save" })) return undefined;
+              res = await send(true); body = await res.json();
+            }
+            if (!res.ok) throw new Error(body.error || "Could not save.");
+            return body;
+          },
+        });
+        if (!result) return;
+        loadTestFees();
+      } catch (e) { alert(e.message || "Could not edit the test."); }
     }
 
     async function openAddTestFee() {

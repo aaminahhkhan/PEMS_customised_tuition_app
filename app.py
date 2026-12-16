@@ -8333,7 +8333,25 @@ def test_sessions_collection():
     _fee_store_set("test_sessions", sessions)
     created_count = 0
     skipped = []
-    if data.get("generate_fees", True):
+    chosen_ids = data.get("student_ids")
+    explicit_roster = isinstance(chosen_ids, list)
+    if explicit_roster:
+        # The admin ticked exactly who gets the fee. Everyone else in the classes is "excluded"
+        # (automatic tests) or "not included yet" (optional and package tests, which wait for the parent).
+        chosen_ids = [i for i in chosen_ids if isinstance(i, str)]
+        candidates, cand_err = _session_candidates(classes)
+        if cand_err:
+            return jsonify({"error": cand_err}), 502
+        if row["compulsory"] or (packages and packages["mode"] == "TOPUP"):
+            row["excluded_student_ids"] = [c["student_id"] for c in candidates if c["student_id"] not in chosen_ids]
+            _fee_store_set("test_sessions", sessions)
+    if explicit_roster and chosen_ids:
+        created, gen_err = _generate_session_fees(row, billing_month, due_date, chosen_ids, include_compulsory=False,
+                                                  skipped=skipped)
+        if gen_err:
+            return jsonify({"session": row, "warning": gen_err}), 201
+        created_count = len(created)
+    elif not explicit_roster and data.get("generate_fees", True):
         extras = data.get("extra_student_ids") if isinstance(data.get("extra_student_ids"), list) else []
         if packages and packages["mode"] == "TOPUP":
             data["generate_fees"] = True
@@ -8345,6 +8363,220 @@ def test_sessions_collection():
     if skipped:
         result["skipped"] = skipped
     return jsonify(result), 201
+
+
+def _session_candidates(classes):
+    """Active students in the given classes, for the 'who gets the fee' lists."""
+    students, err = fetch_all("students", {"is_active": "eq.true", "select": "id,name,class_level,family_id"})
+    if err:
+        return None, "Could not load students."
+    families, err = fetch_all("families", {"select": "id,guardian_name"})
+    if err:
+        return None, "Could not load families."
+    names = {f["id"]: f.get("guardian_name", "") for f in families or []}
+    pricing = load_student_pricing()
+    rows = [{"student_id": s["id"], "name": s.get("name", ""), "class_level": s.get("class_level", ""),
+             "family_name": names.get(s.get("family_id"), ""),
+             "type": (pricing.get(s["id"]) or {}).get("type") or "TUITION"}
+            for s in students or [] if s.get("class_level") in set(classes)]
+    return sorted(rows, key=lambda r: (r["class_level"], r["name"].lower())), None
+
+
+@app.route("/api/test-sessions/candidates", methods=["GET"])
+def test_session_candidates():
+    classes = [c for c in (request.args.get("classes") or "").split(",") if c.strip()]
+    rows, err = _session_candidates([c.strip() for c in classes])
+    if err:
+        return jsonify({"error": err}), 502
+    return jsonify(rows)
+
+
+def _fees_in_review():
+    return {charge["id"] for payment in _combined_payments().values() if payment.get("status") == "PENDING"
+            for charge in payment.get("charges", [])}
+
+
+def _removable_unpaid(fee, in_review):
+    return fee.get("status") == "PENDING" and fee.get("id") not in in_review
+
+
+@app.route("/api/test-sessions/<session_id>/roster", methods=["GET", "POST"])
+@_lock_test_updates
+def test_session_roster(session_id):
+    """Who has, or has not, got this test's fee. POST includes or excludes students."""
+    row = next((s for s in load_test_sessions() if s.get("id") == session_id), None)
+    if not row:
+        return jsonify({"error": "Test session not found."}), 404
+    all_students, err = fetch_all("students", {"select": "id,name,class_level,family_id,is_active"})
+    if err:
+        return jsonify({"error": "Could not load students."}), 502
+    by_id = {s["id"]: s for s in all_students or []}
+    fees = load_test_fees()
+    fee_of = {f.get("student_id"): f for f in fees if f.get("session_id") == session_id}
+    excluded = set(row.get("excluded_student_ids") or [])
+    in_review = _fees_in_review()
+
+    if request.method == "GET":
+        families, ferr = fetch_all("families", {"select": "id,guardian_name"})
+        names = {f["id"]: f.get("guardian_name", "") for f in (families or [])}
+        pricing = load_student_pricing()
+        requests_ = _fee_store_get("parent_enrollment_requests", {})
+        out = []
+        for sid, student in by_id.items():
+            in_classes = student.get("class_level") in row["classes"]
+            fee = fee_of.get(sid)
+            if not fee and (not in_classes or student.get("is_active") is False):
+                continue
+            if fee:
+                status = "fee"
+            elif sid in excluded:
+                status = "excluded"
+            elif (requests_.get(f"{sid}:test:{session_id}") or {}).get("status") == "PENDING":
+                status = "requested"
+            else:
+                status = "not_yet"
+            out.append({"student_id": sid, "name": student.get("name", ""), "class_level": student.get("class_level", ""),
+                        "family_name": names.get(student.get("family_id"), ""),
+                        "type": (pricing.get(sid) or {}).get("type") or "TUITION",
+                        "in_classes": in_classes, "active": student.get("is_active") is not False, "status": status,
+                        "fee": ({"id": fee["id"], "amount": fee["amount"], "status": fee["status"],
+                                 "in_review": fee["id"] in in_review} if fee else None)})
+        return jsonify({"session": {k: row.get(k) for k in ("id", "title", "date", "classes", "subjects", "compulsory")},
+                        "students": sorted(out, key=lambda r: (not r["in_classes"], r["class_level"], r["name"].lower()))})
+
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    include = [i for i in (data.get("include") or []) if isinstance(i, str)]
+    exclude = [i for i in (data.get("exclude") or []) if isinstance(i, str)]
+    if set(include) & set(exclude):
+        return jsonify({"error": "A student cannot be included and excluded at once."}), 400
+    try:
+        due_date = _parse_iso_date(data.get("due_date"), "Fee due date", required=False)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    if due_date and due_date < pkt_today().isoformat():
+        return jsonify({"error": "The fee due date cannot be in the past."}), 400
+    today = pkt_today()
+    billing_month = fee_plan.next_month_key(today) if str(data.get("billing") or "this").lower() == "next" else fee_plan.month_key(today)
+
+    refused, removable = [], []
+    for sid in exclude:
+        fee = fee_of.get(sid)
+        if not fee:
+            continue
+        if _removable_unpaid(fee, in_review):
+            removable.append(fee)
+        else:
+            why = "already paid" if fee.get("status") == "PAID" else ("waived" if fee.get("status") == "WAIVED" else "in a payment waiting for approval")
+            refused.append({"student_id": sid, "name": by_id.get(sid, {}).get("name", sid), "reason": f"their fee is {why}, so it was kept"})
+    if removable and data.get("confirm_remove_unpaid") is not True:
+        return jsonify({"error": "Excluding these students removes their unpaid fee. Confirm to continue.",
+                        "needs_confirm": True, "unpaid_fees": len(removable),
+                        "families": len({f.get("family_id") for f in removable}),
+                        "total": sum(parse_money(f.get("amount") or 0) for f in removable)}), 409
+
+    removed_ids = {f["id"] for f in removable}
+    if removed_ids:
+        _fee_store_set("test_fees", [f for f in fees if f.get("id") not in removed_ids])
+    skipped = []
+    created = []
+    to_add = [sid for sid in include if sid not in fee_of]
+    if to_add:
+        created, gen_err = _generate_session_fees(row, billing_month, due_date, to_add, include_compulsory=False, skipped=skipped)
+        if gen_err:
+            return jsonify({"error": gen_err}), 502
+    sessions = load_test_sessions()
+    stored = next(s for s in sessions if s["id"] == session_id)
+    kept = {sid for sid in (set(stored.get("excluded_student_ids") or []) | set(exclude)) if sid not in set(include)}
+    # A student who was refused (fee kept) is not "excluded": they still have a fee.
+    kept -= {item["student_id"] for item in refused}
+    if kept or "excluded_student_ids" in stored:
+        stored["excluded_student_ids"] = sorted(kept)
+        _fee_store_set("test_sessions", sessions)
+    return jsonify({"added": len(created), "removed": len(removed_ids), "excluded": len(kept),
+                    "refused": refused, "skipped": skipped, "billing_month": billing_month})
+
+
+@app.route("/api/test-sessions/<session_id>", methods=["PATCH"])
+@_lock_test_updates
+def test_session_edit(session_id):
+    """Edit a session's title, date, time, classes, subjects and the due date of its unpaid fees.
+
+    Paid fees, fees in a payment waiting for approval and invoices are never touched. Anything that
+    would change unpaid fees is described first and only done after the admin confirms."""
+    sessions = load_test_sessions()
+    row = next((s for s in sessions if s.get("id") == session_id), None)
+    if not row:
+        return jsonify({"error": "Test session not found."}), 404
+    data, json_err = require_json_object()
+    if json_err:
+        return json_err
+    try:
+        title = parse_text(data["title"], "Title", required=True, max_len=120) if "title" in data else row["title"]
+        test_date = _parse_iso_date(data["date"], "Test date") if "date" in data else row["date"]
+        test_time = parse_text(data.get("time", ""), "Time", required=False, max_len=20) if "time" in data else row.get("time", "")
+        new_due = _parse_iso_date(data.get("due_date"), "Fee due date", required=False) if "due_date" in data else None
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    if "date" in data and test_date != row["date"] and test_date < pkt_today().isoformat():
+        return jsonify({"error": "The test date cannot be in the past."}), 400
+    if new_due and new_due < pkt_today().isoformat():
+        return jsonify({"error": "The fee due date cannot be in the past."}), 400
+    classes, subjects = row["classes"], row["subjects"]
+    if "classes" in data:
+        if not isinstance(data["classes"], list):
+            return jsonify({"error": "Classes must be a list."}), 400
+        valid = set(load_classes())
+        classes = [str(c).strip() for c in data["classes"] if str(c).strip() in valid]
+        if not classes:
+            return jsonify({"error": "Choose at least one class."}), 400
+    if "subjects" in data:
+        if not isinstance(data["subjects"], list):
+            return jsonify({"error": "Subjects must be a list."}), 400
+        subjects = list(dict.fromkeys(str(s).strip()[:60] for s in data["subjects"] if str(s).strip()))
+        if not subjects:
+            return jsonify({"error": "Choose at least one subject."}), 400
+        removed_subjects = set(row["subjects"]) - set(subjects)
+        used = {name for bundle in (row.get("packages") or {}).get("bundles", []) for name in bundle["subjects"]} & removed_subjects
+        if used:
+            return jsonify({"error": "Remove " + ", ".join(sorted(used)) + " from the packages first (Edit packages), then take it out of the test."}), 400
+
+    fees = load_test_fees()
+    mine = [f for f in fees if f.get("session_id") == session_id]
+    in_review = _fees_in_review()
+    unpaid = [f for f in mine if _removable_unpaid(f, in_review)]
+    dropped_classes = set(row["classes"]) - set(classes)
+    leaving = []
+    if dropped_classes and unpaid:
+        students, err = fetch_all("students", {"select": "id,class_level"})
+        if err:
+            return jsonify({"error": "Could not load students."}), 502
+        klass = {s["id"]: s.get("class_level") for s in students or []}
+        leaving = [f for f in unpaid if klass.get(f.get("student_id")) in dropped_classes]
+    due_changes = [f for f in unpaid if new_due and f not in leaving and f.get("due_date") != new_due]
+    subjects_changed = "subjects" in data and set(subjects) != set(row["subjects"]) and bool(unpaid)
+    if (leaving or due_changes or subjects_changed) and data.get("confirm") is not True:
+        return jsonify({"error": "This change affects fees already added. Confirm to continue.", "needs_confirm": True,
+                        "remove_unpaid_fees": len(leaving), "change_due_date": len(due_changes),
+                        "subjects_note": ("Fees already added keep their amounts. Only new fees use the new subjects."
+                                          if subjects_changed else None)}), 409
+    leaving_ids = {f["id"] for f in leaving}
+    old_title = row["title"]
+    for fee in fees:
+        if fee.get("session_id") != session_id or fee.get("id") in leaving_ids or not _removable_unpaid(fee, in_review):
+            continue
+        if title != old_title and str(fee.get("title", "")).startswith(old_title):
+            fee["title"] = title + fee["title"][len(old_title):]
+        if new_due:
+            fee["due_date"] = new_due
+    fees = [f for f in fees if f.get("id") not in leaving_ids]
+    row.update(title=title, date=test_date, time=test_time, classes=classes, subjects=subjects)
+    if leaving_ids:
+        row["excluded_student_ids"] = sorted(set(row.get("excluded_student_ids") or []) | {f["student_id"] for f in leaving})
+    _fee_store_set("test_sessions", sessions)
+    _fee_store_set("test_fees", fees)
+    return jsonify({"session": row, "removed_unpaid_fees": len(leaving_ids), "due_date_changed": len(due_changes)})
 
 
 @app.route("/api/test-sessions/<session_id>/fees", methods=["POST"])
