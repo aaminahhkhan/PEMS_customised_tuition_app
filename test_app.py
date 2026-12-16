@@ -94,19 +94,23 @@ class AcademyApiTests(unittest.TestCase):
                     sunday = self.client.get("/api/attendance?date=2026-12-06").get_json()
                     self.assertEqual([student["student_id"] for student in sunday], ["s7"])
 
-    def test_overdue_mode_is_disabled_and_enabled_mode_uses_current_month(self):
+    def test_overdue_mode_can_be_switched_off_and_on_uses_current_month(self):
         family = {"custom_monthly_fee": 1000, "custom_due_day": 10}
         invoice = {"month_year": "January 2026", "status": "PENDING"}
         today = date(2026, 1, 11)
-        self.assertFalse(app.is_fee_overdue(family, invoice, today))
+        with patch.object(app, "OVERDUE_MODE_ENABLED", False):
+            self.assertFalse(app.is_fee_overdue(family, invoice, today))
 
         with patch.object(app, "OVERDUE_MODE_ENABLED", True):
             self.assertTrue(app.is_fee_overdue(family, invoice, today))
+            self.assertTrue(app.is_fee_overdue(family, None, today, month_name="January 2026"))
+            self.assertFalse(app.is_fee_overdue(family, {**invoice, "status": "VERIFICATION_PENDING"}, today))
+            self.assertFalse(app.is_fee_overdue(family, None, date(2026, 1, 10), month_name="January 2026"))
             self.assertFalse(app.is_fee_overdue(family, {**invoice, "status": "PAID"}, today))
             self.assertFalse(app.is_fee_overdue({"custom_monthly_fee": 0, "custom_due_day": 1}, invoice, today))
             self.assertFalse(app.is_fee_overdue(family, invoice, date(2026, 2, 1)))
 
-    def test_fee_ledger_never_reports_overdue_while_mode_is_disabled(self):
+    def test_fee_ledger_reports_no_overdue_while_mode_is_switched_off(self):
         current_month = date.today().strftime("%B %Y")
 
         def supabase_get(url, **kwargs):
@@ -124,12 +128,12 @@ class AcademyApiTests(unittest.TestCase):
                 "students": [],
             }])
 
-        with patch.object(app.requests, "get", side_effect=supabase_get):
+        with patch.object(app, "OVERDUE_MODE_ENABLED", False), patch.object(app.requests, "get", side_effect=supabase_get):
             result = self.client.get("/api/fees").get_json()
         self.assertEqual(result["defaulters"], [])
         self.assertFalse(result["fees"][0]["is_overdue"])
 
-    def test_parent_billing_reports_no_overdue_and_hides_inactive_students(self):
+    def test_parent_billing_hides_inactive_students_and_can_report_no_overdue(self):
         family = {
             "id": "family-1",
             "guardian_phone": "03000000000",
@@ -151,7 +155,7 @@ class AcademyApiTests(unittest.TestCase):
                 return response([{"online_extra_fee": 200}])
             return response([])
 
-        with patch.object(app.requests, "get", side_effect=supabase_get):
+        with patch.object(app, "OVERDUE_MODE_ENABLED", False), patch.object(app.requests, "get", side_effect=supabase_get):
             result = self.client.post(
                 "/api/parent/login",
                 json={"phone": "03000000000", "password": "654321"},

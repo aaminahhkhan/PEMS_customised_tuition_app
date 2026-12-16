@@ -5504,11 +5504,15 @@
         });
         if (!result) return;
         const { payload, data } = result;
+        const skippedNote = (data.skipped || []).length
+          ? ` ${data.skipped.length} student(s) got NO fee: ` + data.skipped.map(x => `${x.name} (${x.reason})`).join("; ") + "."
+          : "";
         await alert(data.warning ? `Test saved. Fee generation needs attention. ${data.warning}` :
+          skippedNote && payload.generate_fees ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.${skippedNote}` :
           payload.package_mode === "PACKAGES" ? (payload.show_to_parents ? "Test created. Parents of the chosen classes can now pick a package." :
             "Test created. It is hidden from parents until you switch on “Visible to parents” on its card.") :
           payload.generate_fees ? `Test created. ${data.fees_created} test fee(s) added for ${tfMonthLabel(data.billing_month)}.` :
-          "Test created. Use “Add students” to enroll specific students.");
+          "Test created. No fees were added yet: this test is optional, so parents see a fee only after you use “Add students”, or after a parent applies and you approve.");
         loadTestFees();
       } catch (e) { alert(e.message || "Could not create the test."); }
     }
@@ -5894,7 +5898,9 @@
         const res = await fetch(`/api/test-sessions/${encodeURIComponent(sessionId)}/fees`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not add fees.");
-        await alert(`${data.fees_created} test fee(s) added.`);
+        const noFee = (data.skipped || []).length
+          ? ` ${data.skipped.length} student(s) got NO fee: ` + data.skipped.map(x => `${x.name} (${x.reason})`).join("; ") + "." : "";
+        await alert(`${data.fees_created} test fee(s) added.${noFee}`);
         loadTestFees();
       } catch (e) { alert(e.message || "Could not add fees."); }
     }

@@ -1291,19 +1291,23 @@ def _public_whatsapp_config(cfg):
         "has_access_token": bool(token),
         "access_token_masked": masked,
     }
-OVERDUE_MODE_ENABLED = False
+# On by default. Set the environment variable OVERDUE_MODE_ENABLED=0 to switch it off again.
+OVERDUE_MODE_ENABLED = os.environ.get("OVERDUE_MODE_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def is_fee_overdue(family, invoice, today=None):
-    """Keep overdue status disabled until the academy explicitly enables it."""
+def is_fee_overdue(family, invoice, today=None, month_name=None):
+    """True when this month's tuition is unpaid and the due day has passed.
+
+    A family with no invoice row yet is unpaid. A payment waiting for approval is not overdue."""
     if not OVERDUE_MODE_ENABLED:
         return False
     today = today or pkt_today()
-    if today.strftime("%B %Y") != (invoice or {}).get("month_year"):
+    month = month_name or (invoice or {}).get("month_year") or today.strftime("%B %Y")
+    if today.strftime("%B %Y") != month:
         return False
     if float((family or {}).get("custom_monthly_fee") or 0) <= 0:
         return False
-    if (invoice or {}).get("status") == "PAID":
+    if (invoice or {}).get("status") in ("PAID", "VERIFICATION_PENDING"):
         return False
     due_day = int((family or {}).get("custom_due_day") or 10)
     return today.day > due_day
@@ -3361,7 +3365,7 @@ def get_fees():
             if s.get("is_active", True)
         ]
 
-        is_overdue = is_fee_overdue(f, family_invoice) and not inactive_family
+        is_overdue = is_fee_overdue(f, family_invoice, month_name=current_month_name) and not inactive_family
         days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
         active = [student for student in f.get("students", []) if student.get("is_active", True)]
@@ -4516,7 +4520,7 @@ def _build_parent_portal_payload(family, headers):
 
     base_fee = summary["base_fee"]
     online_fee = base_fee + surcharge
-    is_overdue = is_fee_overdue(family, family_invoice)
+    is_overdue = is_fee_overdue(family, family_invoice, month_name=current_month_name)
     days_overdue = (pkt_today().day - due_day) if is_overdue else 0
 
     pricing = load_student_pricing()
@@ -6384,6 +6388,59 @@ def _awaiting_tuition_check(invoice_rows, month_name):
     return waiting
 
 
+def _fee_reminder_text(month_name, amount, due_day, today, manual=False):
+    """(title, body) for a tuition reminder: a gentle one before the due day, an overdue one after it."""
+    amount = int(float(amount or 0))
+    if today.day > due_day:
+        return ("PEMS Academy — Fee Overdue",
+                f"Assalam-o-Alaikum, your {month_name} tuition fee (Rs. {amount:,}) is overdue. It was due on the "
+                f"{format_ordinal_day(due_day)}. Please pay it as soon as possible.")
+    tail = "Please submit it on time." if manual else "Please submit it."
+    return ("PEMS Academy — Fee Reminder",
+            f"Assalam-o-Alaikum, your {month_name} tuition fee (Rs. {amount:,}) is due on the {format_ordinal_day(due_day)}. {tail}")
+
+
+def _unpaid_extra_fees_by_family(today, exclude_family_ids=()):
+    """Unpaid test fees and one-off fees that are visible to parents, grouped by family.
+
+    Fees inside a combined payment that is waiting for approval are left out."""
+    month = fee_plan.month_key(today)
+    in_review = {charge["id"] for payment in _combined_payments().values() if payment.get("status") == "PENDING"
+                 for charge in payment.get("charges", [])}
+    grouped = {}
+    for fee in load_test_fees():
+        if (fee.get("status") != "PENDING" or fee.get("id") in in_review
+                or str(fee.get("billing_month") or "") > month
+                or fee.get("family_id") in exclude_family_ids or not fee.get("family_id")):
+            continue
+        grouped.setdefault(fee["family_id"], []).append(fee)
+    return grouped
+
+
+def _extra_fee_reminder_text(fees, today):
+    """(title, body, overdue) for a family's unpaid test and one-off fees."""
+    total = int(sum(parse_money(fee.get("amount") or 0) for fee in fees))
+    dated = sorted(fee.get("due_date") or "9999-12-31" for fee in fees)
+    overdue = dated[0] < today.isoformat()
+    if len(fees) == 1:
+        fee = fees[0]
+        what = f"{fee.get('title') or 'Test fee'} for {fee.get('student_name') or 'your child'} (Rs. {total:,})"
+        when = fee.get("due_date")
+    else:
+        what = f"{len(fees)} test or other fees (Rs. {total:,} in total)"
+        when = dated[0] if dated[0] != "9999-12-31" else None
+    try:
+        nice = date.fromisoformat(when).strftime("%d %b %Y") if when else None
+    except ValueError:
+        nice = when
+    if overdue:
+        return ("PEMS Academy — Fee Overdue",
+                f"Assalam-o-Alaikum, {what} is overdue" + (f". It was due on {nice}." if nice else ".") + " Please pay it as soon as possible.",
+                True)
+    return ("PEMS Academy — Fee Reminder",
+            f"Assalam-o-Alaikum, {what} is due" + (f" on {nice}." if nice else ".") + " Please submit it on time.", False)
+
+
 @app.route("/api/fees/send-reminder", methods=["POST"])
 def send_fee_push_reminder():
     data = request.json or {}
@@ -6417,16 +6474,21 @@ def send_fee_push_reminder():
     awaiting_check = _awaiting_tuition_check(r_inv.json(), current_month)
     enrollment_requests = _fee_store_get("parent_enrollment_requests", {})
     targets = [_family_with_approved_tuition(row, current_month, enrollment_requests) for row in r_fam.json()]
+    today = pkt_today()
+    extra_fees = _unpaid_extra_fees_by_family(today)
+    owes_tuition = lambda f: float(f.get("custom_monthly_fee") or 0) > 0 and f["id"] not in paid_family_ids
     if family_id:
         targets = [f for f in targets if f["id"] == family_id]
         if targets and not _family_is_billable(targets[0]):
             return jsonify({"error": "This family is deactivated, so no fee reminder was sent."}), 409
         if targets and family_id in awaiting_check:
             return jsonify({"error": "This family's payment is waiting for your approval. Check it before sending a reminder."}), 409
+        if targets and not owes_tuition(targets[0]) and not extra_fees.get(family_id):
+            return jsonify({"error": "This family has nothing unpaid, so no reminder was sent."}), 409
     else:
         targets = [
             f for f in targets
-            if float(f.get("custom_monthly_fee") or 0) > 0 and f["id"] not in paid_family_ids
+            if (owes_tuition(f) or extra_fees.get(f["id"]))
             and f["id"] not in awaiting_check and _family_is_billable(f)
         ]
 
@@ -6438,8 +6500,10 @@ def send_fee_push_reminder():
     for fam in targets:
         fee_amt = int(float(fam.get("custom_monthly_fee") or 0))
         due_day = int(fam.get("custom_due_day") or 10)
-        title = "PEMS Academy — Fee Reminder"
-        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {fee_amt:,}) is due on the {format_ordinal_day(due_day)}. Please submit it on time."
+        if owes_tuition(fam):
+            title, body = _fee_reminder_text(current_month, fee_amt, due_day, today, manual=True)
+        else:
+            title, body, _ = _extra_fee_reminder_text(extra_fees[fam["id"]], today)
         res = send_push_to_family(fam["id"], title, body, url="/parent", tag=f"fee-{current_month}", preloaded_subs=all_subs)
         total_sent += res["sent"]
         total_failed += res["failed"]
@@ -6624,8 +6688,7 @@ def run_due_date_auto_reminders(today=None):
                     skipped += 1
                     continue
 
-        title = "PEMS Academy — Fee Reminder"
-        body = f"Assalam-o-Alaikum, your {current_month} tuition fee (Rs. {int(fee_amt):,}) is due on the {format_ordinal_day(due_day)}. Please submit it."
+        title, body = _fee_reminder_text(current_month, fee_amt, due_day, today)
         res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-auto-{today_iso}", preloaded_subs=all_subs)
         if res["sent"] > 0 or res.get("no_subscription"):
             log_data[fid] = today_iso
@@ -6636,6 +6699,36 @@ def run_due_date_auto_reminders(today=None):
             in_app_only += 1
         else:
             failed_today += 1
+
+    # Unpaid test fees and one-off fees: same every-second-day rhythm, starting 3 days before the
+    # earliest due date, for every active family, including families whose tuition is Rs. 0 or already paid.
+    extra_sent = 0
+    family_rows = {f.get("id"): f for f in r_fam.json()}
+    for fid, fees in _unpaid_extra_fees_by_family(today).items():
+        family = family_rows.get(fid)
+        if family is None or fid in awaiting_check or not _family_is_billable(family):
+            continue
+        earliest = min(fee.get("due_date") or today_iso for fee in fees)
+        try:
+            start = date.fromisoformat(earliest) - timedelta(days=3)
+        except ValueError:
+            continue
+        if today < start:
+            continue
+        log_key = f"extra:{fid}"
+        last = log_data.get(log_key)
+        try:
+            if last and (today - date.fromisoformat(last)).days < 2:
+                continue
+        except ValueError:
+            if last == today_iso:
+                continue
+        title, body, _ = _extra_fee_reminder_text(fees, today)
+        res = send_push_to_family(fid, title, body, url="/parent", tag=f"fee-extra-{today_iso}", preloaded_subs=all_subs)
+        if res["sent"] > 0 or res.get("no_subscription"):
+            log_data[log_key] = today_iso
+            log_dirty = True
+            extra_sent += 1
 
     if log_dirty:
         save_reminder_log(log_data)
@@ -6651,6 +6744,7 @@ def run_due_date_auto_reminders(today=None):
         "in_app_only": in_app_only,
         "failed": failed_today,
         "skipped_already_sent": skipped,
+        "extra_fee_reminders": extra_sent,
     }
 
 
@@ -7971,7 +8065,12 @@ def _session_fee_quote(row, audience, subjects, bundle_id=None, package_key=None
     return {"ok": True, "fee": fee, "raw_total": fee, "cap": None, "lines": [], "list_effective_from": None}
 
 
-def _generate_session_fees(session_row, billing_month, due_date, extra_student_ids, *, include_compulsory=True, application=None):
+def _generate_session_fees(session_row, billing_month, due_date, extra_student_ids, *, include_compulsory=True, application=None,
+                           skipped=None):
+    """Create the test fee for every student the session covers.
+
+    For a whole-class batch (no `application`) a student who cannot be priced is skipped and listed in
+    `skipped` (if given), so one student's problem never blocks everybody else's fee."""
     plan = load_fee_plan()
     prices = load_test_prices()
     pricing = load_student_pricing()
@@ -8005,12 +8104,25 @@ def _generate_session_fees(session_row, billing_month, due_date, extra_student_i
         if session_row.get("packages") and not application:
             subjects = _subjects_for_student(session_row["subjects"], _student_known_subjects(student), plan["choice_groups"])
         if not subjects:
+            if skipped is not None and not application:
+                skipped.append({"student_id": sid, "name": student.get("name", sid),
+                                "reason": "none of the test's subjects are in this student's subject list"})
             continue
-        if not session_row.get("packages") and any(len(set(subjects).intersection(group)) > 1 for group in plan["choice_groups"]):
-            return None, f"Choose one test subject for {student.get('name', sid)} from each choice group."
+        if not session_row.get("packages"):
+            clash = next((g for g in plan["choice_groups"] if len(set(subjects).intersection(g)) > 1), None)
+            if clash:
+                if skipped is not None and not application:
+                    skipped.append({"student_id": sid, "name": student.get("name", sid),
+                                    "reason": "takes only one of " + " / ".join(clash)
+                                              + ", so set this student's subjects and add the fee again"})
+                    continue
+                return None, f"Choose one test subject for {student.get('name', sid)} from each choice group."
         result = _session_fee_quote(session_row, audience, subjects, (application or {}).get("bundle_id"),
                                     (application or {}).get("package"))
         if not result.get("ok"):
+            if skipped is not None and not application:
+                skipped.append({"student_id": sid, "name": student.get("name", sid), "reason": result["error"]})
+                continue
             return None, f"{student.get('name', sid)}: {result['error']}"
         family = families.get(student.get("family_id")) or {}
         created.append({
@@ -8214,15 +8326,19 @@ def test_sessions_collection():
     sessions.append(row)
     _fee_store_set("test_sessions", sessions)
     created_count = 0
+    skipped = []
     if data.get("generate_fees", True):
         extras = data.get("extra_student_ids") if isinstance(data.get("extra_student_ids"), list) else []
         if packages and packages["mode"] == "TOPUP":
             data["generate_fees"] = True
-        created, gen_err = _generate_session_fees(row, billing_month, due_date, extras)
+        created, gen_err = _generate_session_fees(row, billing_month, due_date, extras, skipped=skipped)
         if gen_err:
             return jsonify({"session": row, "warning": gen_err}), 201
         created_count = len(created)
-    return jsonify({"session": row, "fees_created": created_count, "billing_month": billing_month}), 201
+    result = {"session": row, "fees_created": created_count, "billing_month": billing_month}
+    if skipped:
+        result["skipped"] = skipped
+    return jsonify(result), 201
 
 
 @app.route("/api/test-sessions/<session_id>/fees", methods=["POST"])
@@ -8247,10 +8363,11 @@ def test_session_add_fees(session_id):
     today = pkt_today()
     billing_month = fee_plan.next_month_key(today) if str(data.get("billing") or "this").lower() == "next" else fee_plan.month_key(today)
     # Enrolled students are charged even if the session is optional.
-    created, err = _generate_session_fees(row, billing_month, due_date, ids, include_compulsory=False)
+    skipped = []
+    created, err = _generate_session_fees(row, billing_month, due_date, ids, include_compulsory=False, skipped=skipped)
     if err:
         return jsonify({"error": err}), 502
-    return jsonify({"fees_created": len(created), "billing_month": billing_month})
+    return jsonify({"fees_created": len(created), "billing_month": billing_month, "skipped": skipped})
 
 
 @app.route("/api/test-sessions/<session_id>/packages", methods=["PUT"])
